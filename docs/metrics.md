@@ -56,3 +56,24 @@ Own 1:46.168 vs ref 1:42.179 at Daytona Road, Corvette Z06 GT3.R:
 Total gap 3.99s. Coast: own 176m, ref 104m. Ref off-track flag at 68.9%.
 Note: the prototype used a fixed 5729m track length; GPS gives about 5695m, so meter values will
 shift by under 1%. Time values should match within 0.02s.
+
+## Coaching flags (aar_lib/coach.py)
+
+| Flag | Trigger |
+|---|---|
+| overdriving_entry | brakes over 5m later than ref AND min speed over 3 km/h lower AND full throttle over 8m later |
+| overbraking | peak brake over 0.10 above ref AND min speed over 5 km/h lower |
+| coasting | corner coast over 30m more than ref |
+| late_throttle | full throttle over 20m later than ref |
+| ref_curb_use | ref off-track flag in the corner AND over 0.3s lost |
+| inconsistent_sector | session's highest sector sigma AND over 0.2s |
+| lockup (own lap only) | min front wheel speed under 85% of car speed for 0.1s while brake over 0.3 |
+| wheelspin (own lap only) | max rear wheel speed over 108% of car speed for 0.1s while throttle over 0.5 |
+
+FIX = corner with the most time at stake (problems that repeated from the previous session win ties),
+using its highest-priority flag. STOP = the habit flag (overdriving_entry, overbraking, coasting) seen
+in the most other corners. Training block = 3 planned sessions on the FIX metric; done after 2
+sessions in a row that hit the target.
+
+Sample data result: FIX C5 (bus stop) overbraking with ref curb note; STOP overdriving_entry at C3, C4;
+no lockups or wheelspin on the 1:46.168 lap.

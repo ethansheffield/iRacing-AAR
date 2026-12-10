@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup
 
 _TEMPLATES = Path(__file__).parent / "templates"
 
@@ -13,7 +14,7 @@ def _env() -> Environment:
     env = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=select_autoescape(["html", "j2"]))
     env.filters["laptime"] = fmt_laptime
     env.filters["signed"] = lambda v, d=2: "" if v is None else (f"+{v:.{d}f}" if v > 0 else f"{v:.{d}f}")
-    env.filters["tojson_safe"] = lambda v: json.dumps(v).replace("</", "<\\/")
+    env.filters["tojson_safe"] = lambda v: Markup(json.dumps(v).replace("</", "<\\/"))
     return env
 
 

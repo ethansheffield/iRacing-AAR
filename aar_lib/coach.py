@@ -1,0 +1,363 @@
+"""Coaching layer. Code decides, the LLM (optional) only rewords. Works fully without Ollama.
+
+TODO (later worker): setup-symptom flags from own-lap channels (tire temp spread, ride height, bottoming).
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+
+import numpy as np
+
+# ---------- thresholds (documented in docs/metrics.md) ----------
+OVERDRIVE_BRAKE_LATER_M = 5        # brake_diff_m below minus this
+OVERDRIVE_MIN_SPEED_KPH = 3        # min speed lower than ref by more than this
+OVERDRIVE_THROTTLE_LATE_M = 8
+OVERBRAKE_PEAK_DIFF = 0.10
+OVERBRAKE_MIN_SPEED_KPH = 5
+COAST_EXTRA_M = 30
+LATE_THROTTLE_M = 20
+CURB_LOSS_S = 0.3
+SECTOR_SIGMA_S = 0.2
+LOCKUP_RATIO = 0.85                # front wheel speed under 85% of car speed
+LOCKUP_BRAKE = 0.3
+WHEELSPIN_RATIO = 1.08             # rear wheel speed over 108% of car speed
+WHEELSPIN_THROTTLE = 0.5
+MIN_EVENT_SAMPLES = 6              # 0.1s at 60 Hz
+
+HABIT_FLAGS = ("overdriving_entry", "overbraking", "coasting")
+PRIORITY = ["overbraking", "overdriving_entry", "coasting", "late_throttle", "lockup", "wheelspin", "ref_curb_use"]
+
+
+@dataclass
+class Flag:
+    id: str
+    corner: str | None
+    severity_s: float
+    evidence: dict = field(default_factory=dict)
+    text: str = ""
+
+
+# ---------- rules ----------
+
+def corner_flags(rows: list[dict]) -> list[Flag]:
+    out: list[Flag] = []
+    for r in rows:
+        name, lost = r["name"], max(float(r["time_lost_s"]), 0.0)
+        dmin = r["ref_min_kph"] - r["me_min_kph"]
+        bd, tl = r.get("brake_diff_m"), r.get("throttle_late_m")
+        ev = {"corner": name, "time_lost_s": round(lost, 2), "me_min_kph": round(r["me_min_kph"]),
+              "ref_min_kph": round(r["ref_min_kph"])}
+        if bd is not None and tl is not None and bd < -OVERDRIVE_BRAKE_LATER_M and dmin > OVERDRIVE_MIN_SPEED_KPH \
+                and tl > OVERDRIVE_THROTTLE_LATE_M:
+            e = ev | {"brake_later_m": round(-bd), "throttle_late_m": round(tl)}
+            out.append(Flag("overdriving_entry", name, lost, e,
+                            f"You brake {e['brake_later_m']}m later than the reference but apex "
+                            f"{round(dmin)} km/h slower ({e['me_min_kph']} vs {e['ref_min_kph']}) and reach full "
+                            f"throttle {e['throttle_late_m']}m later. Brake a touch earlier and carry speed to the apex."))
+        if r["me_peak_brake"] - r["ref_peak_brake"] > OVERBRAKE_PEAK_DIFF and dmin > OVERBRAKE_MIN_SPEED_KPH:
+            e = ev | {"me_peak_pct": round(r["me_peak_brake"] * 100), "ref_peak_pct": round(r["ref_peak_brake"] * 100)}
+            out.append(Flag("overbraking", name, lost, e,
+                            f"Peak brake {e['me_peak_pct']}% vs {e['ref_peak_pct']}% and minimum speed "
+                            f"{e['me_min_kph']} vs {e['ref_min_kph']} km/h. Brake lighter and release earlier."))
+        if r["me_coast_m"] - r["ref_coast_m"] > COAST_EXTRA_M:
+            e = ev | {"me_coast_m": round(r["me_coast_m"]), "ref_coast_m": round(r["ref_coast_m"])}
+            avg_ms = max((r["me_min_kph"] + r["ref_min_kph"]) / 2 / 3.6, 1)
+            sev = (r["me_coast_m"] - r["ref_coast_m"]) / avg_ms * 0.1   # rough: coasting costs about 10% of that time
+            out.append(Flag("coasting", name, sev, e,
+                            f"{e['me_coast_m']}m with no pedal input vs {e['ref_coast_m']}m for the reference. "
+                            f"Go from brake straight to throttle."))
+        if tl is not None and tl > LATE_THROTTLE_M:
+            e = ev | {"throttle_late_m": round(tl)}
+            out.append(Flag("late_throttle", name, lost * 0.5, e,
+                            f"Full throttle {e['throttle_late_m']}m later than the reference on exit."))
+        if r.get("ref_off_track") and lost > CURB_LOSS_S:
+            out.append(Flag("ref_curb_use", name, lost * 0.5, ev,
+                            f"The reference goes over the curbs or past track limits here. Watch the ghost "
+                            f"through {name} before changing your braking."))
+    return out
+
+
+def sector_flags(sectors: list[dict] | None) -> list[Flag]:
+    if not sectors:
+        return []
+    worst = max(sectors, key=lambda s: s["sigma"])
+    if worst["sigma"] <= SECTOR_SIGMA_S:
+        return []
+    e = {"sector": worst["name"], "sigma_s": round(worst["sigma"], 2), "best_s": round(worst["best"], 3),
+         "median_s": round(worst["median"], 3)}
+    return [Flag("inconsistent_sector", None, worst["median"] - worst["best"], e,
+                 f"{worst['name']} varies the most (sigma {e['sigma_s']}s). Median {e['median_s']}s vs best "
+                 f"{e['best_s']}s: repeat your best line there before chasing new time.")]
+
+
+def _events(mask: np.ndarray, min_len: int) -> list[int]:
+    """Start indexes of runs of True at least min_len long."""
+    starts, run = [], 0
+    for i, v in enumerate(mask):
+        run = run + 1 if v else 0
+        if run == min_len:
+            starts.append(i - min_len + 1)
+    return starts
+
+
+def wheel_flags(own_df, corners: list[dict]) -> list[Flag]:
+    """Lockups and wheelspin from wheel speeds. Own laps only (reference CSVs lack wheel speeds)."""
+    need = {"LFspeed", "RFspeed", "LRspeed", "RRspeed", "Speed", "Brake", "Throttle", "LapDistPct"}
+    if own_df is None or not need.issubset(own_df.columns):
+        return []
+    v = own_df["Speed"].to_numpy()
+    fast = v > 15
+    front = np.minimum(own_df["LFspeed"].to_numpy(), own_df["RFspeed"].to_numpy())
+    rear = np.maximum(own_df["LRspeed"].to_numpy(), own_df["RRspeed"].to_numpy())
+    lock = fast & (own_df["Brake"].to_numpy() > LOCKUP_BRAKE) & (front < v * LOCKUP_RATIO)
+    spin = fast & (own_df["Throttle"].to_numpy() > WHEELSPIN_THROTTLE) & (rear > v * WHEELSPIN_RATIO)
+    pct = own_df["LapDistPct"].to_numpy()
+
+    def corner_at(p):
+        best = min(corners, key=lambda c: abs(c["lap_pct"] - p), default=None)
+        return best["name"] if best and abs(best["lap_pct"] - p) < 0.05 else None
+
+    out = []
+    for kind, mask, verb in (("lockup", lock, "Front lockup"), ("wheelspin", spin, "Rear wheelspin")):
+        for s in _events(mask, MIN_EVENT_SAMPLES):
+            name = corner_at(pct[s])
+            e = {"lap_pct": round(float(pct[s]) * 100), "corner": name}
+            out.append(Flag(kind, name, 0.1, e, f"{verb} at {e['lap_pct']}% of the lap"
+                                                 f"{' (' + name + ')' if name else ''}."))
+    return out
+
+
+def all_flags(compare: dict, session: dict | None) -> list[Flag]:
+    rows = compare["corners"]
+    return corner_flags(rows) + sector_flags(session["sectors"] if session else None) + \
+        wheel_flags(compare.get("_me_df"), rows)
+
+
+# ---------- choosing what to say ----------
+
+def _prev_corner_flags(con, s: dict) -> set[tuple[str, str]]:
+    """(flag_id, corner) pairs that fired in the previous session on this combo."""
+    prev = con.execute("""SELECT id FROM sessions WHERE combo=? AND started_at < ? ORDER BY started_at DESC LIMIT 1""",
+                       (s["combo"], s["started_at"])).fetchone()
+    if not prev:
+        return set()
+    lap = con.execute("SELECT lap_id FROM laps WHERE session_id=? AND is_own=1 ORDER BY lap_time_s LIMIT 1",
+                      (prev["id"],)).fetchone()
+    ref = con.execute("SELECT lap_id FROM refs WHERE combo=?", (s["combo"],)).fetchone()
+    if not lap or not ref:
+        return set()
+    rows = []
+    for c in con.execute("SELECT * FROM lap_corners WHERE lap_id=? AND ref_lap_id=?", (lap["lap_id"], ref["lap_id"])):
+        rows.append({"name": c["corner_name"], "time_lost_s": c["time_lost_s"], "me_min_kph": c["min_speed_kph"],
+                     "ref_min_kph": c["ref_min_speed_kph"], "brake_diff_m": c["brake_diff_m"],
+                     "throttle_late_m": c["throttle_late_m"], "me_peak_brake": c["peak_brake"],
+                     "ref_peak_brake": c["ref_peak_brake"], "me_coast_m": c["coast_m"], "ref_coast_m": c["ref_coast_m"],
+                     "ref_off_track": bool(c["ref_off_track"])})
+    return {(f.id, f.corner) for f in corner_flags(rows)}
+
+
+def pick_focus(flags: list[Flag], repeated: set[tuple[str, str]]) -> dict:
+    corner_level = [f for f in flags if f.corner and f.id in PRIORITY]
+    fix = None
+    if corner_level:
+        by_corner: dict[str, list[Flag]] = {}
+        for f in corner_level:
+            by_corner.setdefault(f.corner, []).append(f)
+        # rank corners by time at stake, repeated problems first
+        def corner_score(name):
+            fs = by_corner[name]
+            rep = any((f.id, f.corner) in repeated for f in fs)
+            return (rep, max(f.evidence.get("time_lost_s", 0) for f in fs))
+        top = max(by_corner, key=corner_score)
+        fs = sorted(by_corner[top], key=lambda f: PRIORITY.index(f.id))
+        fix = {"flag": fs[0], "corner": top, "extra": fs[1:]}
+
+    stop = None
+    habits = [f for f in flags if f.id in HABIT_FLAGS and not (fix and f is fix["flag"])]
+    if habits:
+        counts: dict[str, list[Flag]] = {}
+        for f in habits:
+            counts.setdefault(f.id, []).append(f)
+        hid = max(counts, key=lambda k: (len(counts[k]), sum(f.severity_s for f in counts[k])))
+        stop = {"flag_id": hid, "flags": counts[hid]}
+    return {"fix": fix, "stop": stop}
+
+
+_STOP_TITLES = {
+    "overdriving_entry": "Stop braking late and over-slowing",
+    "overbraking": "Stop stamping on the brake",
+    "coasting": "Stop coasting between pedals",
+}
+_FIX_TITLES = {
+    "overbraking": "Brake lighter, carry more speed",
+    "overdriving_entry": "Brake earlier, apex faster",
+    "coasting": "Close the gap between brake and throttle",
+    "late_throttle": "Get to full throttle sooner",
+    "lockup": "Stop the front locking",
+    "wheelspin": "Smoother throttle on exit",
+    "ref_curb_use": "Study the reference line",
+}
+
+
+def compose(focus: dict) -> dict:
+    out = {"fix": None, "stop": None}
+    if focus["fix"]:
+        f = focus["fix"]["flag"]
+        text = f.text
+        for x in focus["fix"]["extra"]:
+            if x.id == "ref_curb_use":
+                text += " " + x.text.split(". ")[0] + "."
+        out["fix"] = {"title": f"{f.corner}: {_FIX_TITLES[f.id]}", "text": text,
+                      "evidence": {k: v for k, v in f.evidence.items()}, "flag_id": f.id, "corner": f.corner,
+                      "time_lost_s": f.evidence.get("time_lost_s")}
+    if focus["stop"]:
+        fs = focus["stop"]["flags"]
+        names = ", ".join(f.corner for f in fs if f.corner)
+        text, ev = _stop_text(focus["stop"]["flag_id"], fs)
+        out["stop"] = {"title": _STOP_TITLES[focus["stop"]["flag_id"]], "text": f"{text} ({names})",
+                       "evidence": {"corners": names} | ev}
+    return out
+
+
+def _rng(vals: list[float]) -> str:
+    lo, hi = round(min(vals)), round(max(vals))
+    return f"{lo}" if lo == hi else f"{lo} to {hi}"
+
+
+def _stop_text(fid: str, fs: list[Flag]) -> tuple[str, dict]:
+    """One sentence covering every corner where the habit showed up."""
+    if len(fs) == 1:
+        return fs[0].text, fs[0].evidence
+    E = [f.evidence for f in fs]
+    if fid == "overdriving_entry":
+        ev = {"brake_later_m": _rng([e["brake_later_m"] for e in E]),
+              "slower_kph": _rng([e["ref_min_kph"] - e["me_min_kph"] for e in E]),
+              "throttle_late_m": _rng([e["throttle_late_m"] for e in E])}
+        return (f"You brake {ev['brake_later_m']}m later than the reference, then apex {ev['slower_kph']} km/h slower "
+                f"and reach full throttle {ev['throttle_late_m']}m later. Brake a touch earlier and carry speed to the apex."), ev
+    if fid == "overbraking":
+        ev = {"extra_peak_pct": _rng([e["me_peak_pct"] - e["ref_peak_pct"] for e in E]),
+              "slower_kph": _rng([e["ref_min_kph"] - e["me_min_kph"] for e in E])}
+        return (f"Your peak brake is {ev['extra_peak_pct']} points above the reference and you apex "
+                f"{ev['slower_kph']} km/h slower. Brake lighter and release earlier."), ev
+    ev = {"extra_coast_m": _rng([e["me_coast_m"] - e["ref_coast_m"] for e in E])}
+    return f"{ev['extra_coast_m']}m more coasting than the reference per corner. Go from brake straight to throttle.", ev
+
+
+# ---------- optional LLM wording ----------
+
+_NUM = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def numbers_ok(reply: str, evidence: dict) -> bool:
+    """Every number in the reply must appear in the evidence (as written there)."""
+    allowed = set()
+    for v in evidence.values():
+        allowed.update(_NUM.findall(str(v)))
+    return all(n in allowed for n in _NUM.findall(reply))
+
+
+def word_it(item: dict, cfg: dict) -> tuple[str, str]:
+    """Return (text, source). Falls back to the template text on any problem."""
+    if not item or not cfg.get("ollama_enabled"):
+        return (item or {}).get("text", ""), "rules"
+    try:
+        import requests
+        prompt = ("You are a concise sim racing coach. Rewrite the advice below for the driver in at most 25 words. "
+                  "Use only numbers that appear in the evidence. No new numbers, no hedging.\n"
+                  f"Evidence: {json.dumps(item['evidence'])}\nAdvice: {item['text']}\nRewrite:")
+        r = requests.post(f"{cfg['ollama_url'].rstrip('/')}/api/generate",
+                          json={"model": cfg["ollama_model"], "prompt": prompt, "stream": False,
+                                "options": {"temperature": 0.2}},
+                          timeout=cfg.get("ollama_timeout_s", 60))
+        r.raise_for_status()
+        reply = r.json().get("response", "").strip()
+        if reply and len(reply.split()) <= 40 and numbers_ok(reply, item["evidence"]):
+            return reply, f"rules, worded by {cfg['ollama_model']}"
+    except Exception:
+        pass
+    return item["text"], "rules"
+
+
+# ---------- training blocks ----------
+
+def _block_target(fix: dict) -> tuple[str, float, str]:
+    ev, fid = fix["evidence"], fix["flag_id"]
+    if fid == "overbraking":
+        return "peak_brake_gap", 0.05, f"peak brake within 5 points of the reference at {fix['corner']}"
+    if fid == "coasting":
+        return "coast_gap_m", 15, f"coasting within 15m of the reference at {fix['corner']}"
+    if fid == "overdriving_entry":
+        return "min_speed_gap_kph", 3, f"minimum speed within 3 km/h of the reference at {fix['corner']}"
+    if fid == "late_throttle":
+        return "throttle_late_m", 10, f"full throttle within 10m of the reference at {fix['corner']}"
+    half = round(ev.get("time_lost_s", 0.5) / 2, 2)
+    return "time_lost_s", half, f"lose under {half}s at {fix['corner']}"
+
+
+def _metric_value(con, metric: str, corner: str, lap_id: str, ref_lap_id: str):
+    c = con.execute("SELECT * FROM lap_corners WHERE lap_id=? AND ref_lap_id=? AND corner_name=?",
+                    (lap_id, ref_lap_id, corner)).fetchone()
+    if not c:
+        return None
+    return {"peak_brake_gap": c["peak_brake"] - c["ref_peak_brake"],
+            "coast_gap_m": c["coast_m"] - c["ref_coast_m"],
+            "min_speed_gap_kph": c["ref_min_speed_kph"] - c["min_speed_kph"],
+            "throttle_late_m": c["throttle_late_m"] if c["throttle_late_m"] is not None else 999,
+            "time_lost_s": c["time_lost_s"]}[metric]
+
+
+def update_block(con, s: dict, fix: dict | None, lap_id: str, ref_lap_id: str) -> dict | None:
+    """Advance or start the training block for this combo. Safe to call repeatedly for one session."""
+    blk = con.execute("SELECT * FROM focus_blocks WHERE combo=? AND status='active' ORDER BY id DESC LIMIT 1",
+                      (s["combo"],)).fetchone()
+    if blk and blk["last_session_id"] != s["id"] and blk["started_session_id"] != s["id"]:
+        val = _metric_value(con, blk["metric"], blk["corner_name"], lap_id, ref_lap_id)
+        hit = val is not None and val <= blk["target"]
+        hits = blk["hits_in_row"] + 1 if hit else 0
+        done = blk["sessions_done"] + 1
+        status = "done" if hits >= 2 else ("expired" if done >= blk["sessions_planned"] + 2 else "active")
+        con.execute("UPDATE focus_blocks SET hits_in_row=?, sessions_done=?, last_session_id=?, status=? WHERE id=?",
+                    (hits, done, s["id"], status, blk["id"]))
+        con.commit()
+        blk = con.execute("SELECT * FROM focus_blocks WHERE id=?", (blk["id"],)).fetchone()
+        if blk["status"] != "active":
+            blk = None
+    if not blk and fix:
+        metric, target, text = _block_target(fix)
+        bid = con.execute("""INSERT INTO focus_blocks (combo, flag_id, corner_name, label, metric, target,
+                             started_session_id, sessions_planned, sessions_done, hits_in_row, last_session_id)
+                             VALUES (?,?,?,?,?,?,?,3,1,0,?)""",
+                          (s["combo"], fix["flag_id"], fix["corner"], text, metric, target, s["id"], s["id"])).lastrowid
+        con.commit()
+        blk = con.execute("SELECT * FROM focus_blocks WHERE id=?", (bid,)).fetchone()
+    if not blk:
+        return None
+    return {"session_no": min(blk["sessions_done"], blk["sessions_planned"]), "sessions_planned": blk["sessions_planned"],
+            "label": f"{blk['corner_name']}", "target_text": blk["label"], "flag_id": blk["flag_id"]}
+
+
+# ---------- entry point used by the pipeline ----------
+
+def build_coach(con, s: dict, session: dict | None, compare: dict, trend: dict | None, cfg: dict) -> dict:
+    flags = all_flags(compare, session)
+    focus = pick_focus(flags, _prev_corner_flags(con, s))
+    items = compose(focus)
+    block = update_block(con, s, items["fix"], compare["me"]["lap_id"], compare["ref"]["lap_id"])
+
+    sources = set()
+    for k in ("fix", "stop"):
+        if items[k]:
+            items[k]["text"], src = word_it(items[k], cfg)
+            sources.add(src)
+    focus_item = None
+    if block:
+        focus_item = {"title": f"Block {block['session_no']} of {block['sessions_planned']}: {block['label']}",
+                      "text": f"Target: {block['target_text']}. Make every lap of the next session about this."}
+    elif session:
+        st = session["stats"]
+        focus_item = {"title": "Consistency", "text": f"Average of best 5 is {st['avg5_s'] - st['best_lap_s']:.2f}s off your best."}
+    return {"fix": items["fix"], "stop": items["stop"], "focus": focus_item, "block": None,
+            "source": ", ".join(sorted(sources)) if sources else None, "flags": flags}

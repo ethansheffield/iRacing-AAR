@@ -99,9 +99,9 @@ def stint_stats(d: pd.DataFrame, cutoff_pct: float = 107) -> list[dict]:
     out = []
     for run, g in c.groupby("Run"):
         g = g.sort_values("Lap")
-        trend = float(np.polyfit(np.arange(len(g)), g["Lap time"].to_numpy(), 1)[0]) if len(g) >= 3 else 0.0
+        trend = float(np.polyfit(np.arange(len(g)), g["Lap time"].to_numpy(), 1)[0]) if len(g) >= 3 else None
         out.append({"run": int(run), "laps": int(len(g)), "best_s": float(g["Lap time"].min()),
-                    "avg_s": float(g["Lap time"].mean()), "trend_s_per_lap": round(trend, 3)})
+                    "avg_s": float(g["Lap time"].mean()), "trend_s_per_lap": round(trend, 3) if trend is not None else None})
     return out
 
 

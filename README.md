@@ -13,7 +13,7 @@ trend vs previous sessions on the same car and track, and one fix / one stop / n
 | 1. Lap vs reference report | `workers/W1-lap-compare-report.md` | Done |
 | 2. Session stats from export | `workers/W2-session-stats.md` | Done |
 | 3. SQLite history and trends | `workers/W3-history-sqlite.md` | Done |
-| 4. Coaching layer (rules + Ollama) | `workers/W4-coaching-layer.md` | Not started |
+| 4. Coaching layer (rules + Ollama) | `workers/W4-coaching-layer.md` | Done |
 | 5. Garage 61 API sync | `workers/W5-g61-api-sync.md` | Blocked: waiting on G61 app approval |
 
 Run order and parallelism: see `workers/README.md`.
@@ -25,7 +25,7 @@ Run order and parallelism: see `workers/README.md`.
 - Static HTML report per session, Chart.js from CDN
 - Optional: Ollama for the written coaching lines
 
-## Layout (target)
+## Layout
 
 ```
 aar.py                 entrypoint, ALL user config constants at the top
@@ -35,6 +35,8 @@ aar_lib/
   corners.py           corner detection, per-corner metrics, track corner maps
   session.py           session export parsing, clean-lap filter, theoretical best, consistency
   report.py            HTML rendering (jinja2 template in aar_lib/templates/)
+  compare.py           builds the lap vs reference section
+  pipeline.py          inbox -> SQLite -> reports
   db.py                SQLite schema + queries (phase 3)
   coach.py             rule flags + LLM wording (phase 4)
   g61_api.py           Garage 61 API client (phase 5)
@@ -44,12 +46,24 @@ docs/                  data scope, metric definitions
 prototype/             the analysis that proved the approach
 ```
 
-## Usage (target)
+## Usage
 
 ```
-python aar.py run            # process everything in data/inbox/, write reports/<session>.html
-python aar.py report <id>    # re-render one session
+pip install -r requirements.txt
+python aar.py run                         # process data/inbox/, store in data/aar.db, write reports/<session>.html
+python aar.py report <session_id>         # re-render one session from the DB
+python aar.py compare --me A.csv --ref B.csv
+python aar.py session --export E.csv
+python -m pytest -q
 ```
+
+After a session: export from Garage 61 (session export + your best lap + a reference lap for the
+car and track, only needed once per combo) into `data/inbox/`, then `python aar.py run`.
+Processed files move to `data/processed/<date>/`. Nothing is deleted.
+
+Name your corners once in `data/tracks/<track>.json` (C1, C2... to whatever you call them).
+Config lives at the top of `aar.py`. Set `OLLAMA_ENABLED = True` to let a local model reword the
+coaching lines (numbers are validated against the computed evidence; it falls back to the rule text).
 
 ## Data privacy
 

@@ -20,7 +20,7 @@ CORNER_PROMINENCE_KPH = 6
 CORNER_MIN_SPACING = 40
 SLOW_LAP_CUTOFF_PCT = 107        # laps slower than this % of session best are excluded
 
-COACH_ENABLED = False            # FIX / STOP / FOCUS card and training blocks
+COACH_ENABLED = True             # FIX / STOP / FOCUS card and training blocks
 OLLAMA_ENABLED = False           # optional: let a local model word the coaching lines
 OLLAMA_URL = "http://localhost:11434"
 OLLAMA_MODEL = "qwen2.5:14b"

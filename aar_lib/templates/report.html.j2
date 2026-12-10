@@ -79,7 +79,7 @@ details{margin-top:10px;color:var(--sub);font-size:13px}
 <div class="tw"><table style="margin-top:12px">
 <tr><th>Stint</th><th>Laps</th><th>Best</th><th>Average</th><th>Pace trend</th></tr>
 {% for r in session.stints %}<tr><td>Run {{ r.run }}</td><td>{{ r.laps }}</td><td>{{ r.best_s|laptime }}</td><td>{{ r.avg_s|laptime }}</td>
-<td class="{{ 'good' if r.trend_s_per_lap < 0 else 'bad' }}">{{ r.trend_s_per_lap|signed(3) }} s/lap</td></tr>{% endfor %}
+{% if r.trend_s_per_lap is none %}<td class="sub">too few laps</td>{% else %}<td class="{{ 'good' if r.trend_s_per_lap < 0 else 'bad' }}">{{ r.trend_s_per_lap|signed(3) }} s/lap</td>{% endif %}</tr>{% endfor %}
 </table></div>
 {% endif %}
 {% if session.rejected %}
