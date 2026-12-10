@@ -28,8 +28,8 @@ WHEELSPIN_RATIO = 1.08             # rear wheel speed over 108% of car speed
 WHEELSPIN_THROTTLE = 0.5
 MIN_EVENT_SAMPLES = 6              # 0.1s at 60 Hz
 
-HABIT_FLAGS = ("overdriving_entry", "overbraking", "coasting")
-PRIORITY = ["overbraking", "overdriving_entry", "coasting", "late_throttle", "lockup", "wheelspin", "instability", "ref_curb_use"]
+HABIT_FLAGS = ("overdriving_entry", "overbraking", "coasting", "low_gear")
+PRIORITY = ["overbraking", "overdriving_entry", "low_gear", "coasting", "late_throttle", "lockup", "wheelspin", "instability", "ref_curb_use"]
 
 
 @dataclass
@@ -75,6 +75,12 @@ def corner_flags(rows: list[dict]) -> list[Flag]:
             e = ev | {"throttle_late_m": round(tl)}
             out.append(Flag("late_throttle", name, lost * 0.5, e,
                             f"Full throttle {e['throttle_late_m']}m later than the reference on exit."))
+        mg, rg = r.get("me_apex_gear"), r.get("ref_apex_gear")
+        if mg and rg and mg < rg:
+            e = ev | {"me_gear": mg, "ref_gear": rg, "steer_extra_pct": r.get("steer_extra_pct")}
+            out.append(Flag("low_gear", name, lost * 0.4, e,
+                            f"You take {name} in gear {mg}, the reference in gear {rg}. One gear too low drags the "
+                            f"rear on entry and makes you slow the car more than needed."))
         if r.get("ref_off_track") and lost > CURB_LOSS_S:
             out.append(Flag("ref_curb_use", name, lost * 0.5, ev,
                             f"The reference goes over the curbs or past track limits here. Watch the ghost "
@@ -207,6 +213,7 @@ _STOP_TITLES = {
     "overdriving_entry": "Stop braking late and over-slowing",
     "overbraking": "Stop stamping on the brake",
     "coasting": "Stop coasting between pedals",
+    "low_gear": "Stop going down one gear too many",
 }
 _FIX_TITLES = {
     "overbraking": "Brake lighter, carry more speed",
@@ -216,6 +223,7 @@ _FIX_TITLES = {
     "lockup": "Stop the front locking",
     "wheelspin": "Smoother throttle on exit",
     "instability": "Settle the car on entry",
+    "low_gear": "Hold one gear higher",
     "ref_curb_use": "Study the reference line",
 }
 
@@ -232,6 +240,10 @@ def compose(focus: dict) -> dict:
         curb = next((x for x in focus["fix"]["extra"] if x.id == "ref_curb_use"), None)
         if how and curb:
             how["steps"] = [techniques.LIBRARY["ref_curb_use"]["steps"][0]] + how["steps"]
+        gear = next((x for x in focus["fix"]["extra"] if x.id == "low_gear"), None)
+        if how and gear:
+            how["steps"] = [f"Stay in gear {gear.evidence['ref_gear']} (one fewer downshift). The car settles and needs less braking."] + how["steps"]
+            how["targets"] = [f"Gear {gear.evidence['ref_gear']} at the apex"] + how["targets"]
         out["fix"] = {"title": f"{f.corner}: {_FIX_TITLES[f.id]}", "text": text, "how": how,
                       "evidence": {k: v for k, v in f.evidence.items()}, "flag_id": f.id, "corner": f.corner,
                       "time_lost_s": f.evidence.get("time_lost_s")}
@@ -269,6 +281,10 @@ def _stop_text(fid: str, fs: list[Flag]) -> tuple[str, dict]:
               "slower_kph": _rng([e["ref_min_kph"] - e["me_min_kph"] for e in E])}
         return (f"Your peak brake is {ev['extra_peak_pct']} points above the reference and you apex "
                 f"{ev['slower_kph']} km/h slower. Lower peak, then bleed the brake off into the apex."), ev
+    if fid == "low_gear":
+        ev = {"me_gear": _rng([e["me_gear"] for e in E]), "ref_gear": _rng([e["ref_gear"] for e in E])}
+        return ("You are one gear lower than the reference at the apex. Stop one downshift earlier and let the "
+                "higher gear carry speed through the corner."), ev
     ev = {"extra_coast_m": _rng([e["me_coast_m"] - e["ref_coast_m"] for e in E])}
     return f"{ev['extra_coast_m']}m more coasting than the reference per corner. Go from brake straight to throttle.", ev
 

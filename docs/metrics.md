@@ -29,6 +29,9 @@ with editable names.
 | throttle_late_m | own full_throttle minus ref full_throttle (positive = you are later) |
 | corner_coast_m | coast_m inside the window |
 | ref_off_track | true if reference PositionType == 4 anywhere in window (curb or track limits use) |
+| apex_gear | most common gear within 20 grid points (about 30m) of the reference apex |
+| max_steer_deg | max absolute steering wheel angle in the window, degrees |
+| steer_extra_pct | your summed absolute steering in the window vs the reference's, percent extra |
 
 ## Session level
 
@@ -65,6 +68,7 @@ shift by under 1%. Time values should match within 0.02s.
 | overbraking | peak brake over 0.10 above ref AND min speed over 5 km/h lower |
 | coasting | corner coast over 30m more than ref |
 | late_throttle | full throttle over 20m later than ref |
+| low_gear | your apex gear lower than the reference's |
 | ref_curb_use | ref off-track flag in the corner AND over 0.3s lost |
 | inconsistent_sector | session's highest sector sigma AND over 0.2s |
 | lockup (own lap only) | min front wheel speed under 85% of car speed for 0.1s while brake over 0.3 |
@@ -76,7 +80,8 @@ using its highest-priority flag. STOP = the habit flag (overdriving_entry, overb
 in the most other corners. Training block = 3 planned sessions on the FIX metric; done after 2
 sessions in a row that hit the target.
 
-Sample data result: FIX C5 (bus stop) overbraking with ref curb note; STOP overdriving_entry at C3, C4;
+Sample data result: FIX C5 (bus stop) overbraking, with stay-in-4th and ref curb notes folded in; STOP low_gear at C2, C3, C4, C5
+(you are one gear lower than the reference at the apex in each);
 no lockups or wheelspin on the 1:46.168 lap.
 
 ## Report visuals

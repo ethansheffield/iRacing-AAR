@@ -94,6 +94,16 @@ LIBRARY = {
                   "Raise traction control one step and repeat.", "Shift up a touch earlier on exit if the car is in a low gear."],
         "targets": lambda e: ["No wheelspin flag at this corner for a full 5 lap block"],
     },
+    "low_gear": {
+        "why": ("An extra downshift adds engine braking on the rear wheels exactly when you turn in. The car gets "
+                "nervous, so you brake harder to compensate and the apex speed drops."),
+        "steps": [
+            "Do one fewer downshift into this corner. Nothing else changes for the first 3 laps.",
+            "Expect the car to feel lazy at the apex. That is the higher gear carrying speed, not a mistake.",
+            "Once it feels normal, ease the brake peak and aim for a higher apex speed.",
+        ],
+        "targets": lambda e: [f"Gear {e['ref_gear']} at the apex (now gear {e['me_gear']})"],
+    },
     "instability": {
         "why": "The rear stepped out and you had to catch it. Usually the brake came off too fast, a downshift was too early, or throttle came before the car finished rotating.",
         "steps": ["Release the brake over a count of two instead of all at once.",

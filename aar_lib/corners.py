@@ -57,6 +57,21 @@ def corner_metrics(aligned: dict, corners: list[dict]) -> list[dict]:
             row[f"{who}_full_throttle_m"] = round(float(dist[p + ti]), 1) if ti is not None else None
             row[f"{who}_peak_brake"] = round(float(brk[a:p].max()), 2) if p > a else 0.0
             row[f"{who}_coast_m"] = round(float(coast_mask(thr[a:b], brk[a:b]).sum() * step_m), 1)
+            gear = aligned.get(f"{who}_Gear")
+            if gear is not None and not np.isnan(gear).all():
+                lo, hi = max(a, p - 20), min(b, p + 20)
+                g = np.rint(gear[lo:hi]).astype(int)
+                g = g[g > 0]
+                row[f"{who}_apex_gear"] = int(np.bincount(g).argmax()) if len(g) else None
+            else:
+                row[f"{who}_apex_gear"] = None
+            st = aligned.get(f"{who}_SteeringWheelAngle")
+            if st is not None and not np.isnan(st).all():
+                row[f"{who}_max_steer_deg"] = round(float(np.degrees(np.abs(st[a:b]).max())))
+                row[f"{who}_steer_total"] = float(np.abs(st[a:b]).sum())
+            else:
+                row[f"{who}_max_steer_deg"] = None
+                row[f"{who}_steer_total"] = None
         apex_m = float(dist[p])
         row["apex_m"] = round(apex_m, 1)
         for who in ("me", "ref"):
@@ -66,6 +81,11 @@ def corner_metrics(aligned: dict, corners: list[dict]) -> list[dict]:
         row["throttle_late_m"] = _diff(row["me_full_throttle_m"], row["ref_full_throttle_m"])
         row["min_speed_diff_kph"] = round(row["me_min_kph"] - row["ref_min_kph"], 1)
         row["ref_off_track"] = bool(aligned["ref_offtrack"][a:b].any())
+        if row["me_steer_total"] and row["ref_steer_total"]:
+            row["steer_extra_pct"] = round((row["me_steer_total"] / row["ref_steer_total"] - 1) * 100)
+        else:
+            row["steer_extra_pct"] = None
+        row.pop("me_steer_total"); row.pop("ref_steer_total")
         rows.append(row)
     return rows
 

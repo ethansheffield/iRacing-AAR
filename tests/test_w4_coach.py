@@ -98,3 +98,9 @@ def test_training_block_lifecycle():
                     (lap, "R", "C5", 0.68, 0.5, 160, 167, 0, 0, peak, 0.68, 30, 30, 1))
         coach.update_block(con, {"id": sid, "combo": "x", "started_at": f"2026-12-0{sid}"}, None, lap, "R")
     assert con.execute("SELECT status FROM focus_blocks").fetchone()[0] == "done"
+
+
+def test_low_gear_flag():
+    assert "low_gear" in ids([row(me_apex_gear=3, ref_apex_gear=4)])
+    assert "low_gear" not in ids([row(me_apex_gear=4, ref_apex_gear=4)])
+    assert "low_gear" not in ids([row(me_apex_gear=None, ref_apex_gear=4)])
