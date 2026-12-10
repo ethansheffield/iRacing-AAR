@@ -28,7 +28,29 @@ SYNC_VERSION = "2"     # bump when export building changes: forces a re-pull of 
 SYNC_SCHEMA = """
 CREATE TABLE IF NOT EXISTS synced_events (event_id TEXT PRIMARY KEY, lap_count INTEGER, synced_at TEXT);
 CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS api_usage (day TEXT PRIMARY KEY, requests INTEGER NOT NULL DEFAULT 0);
 """
+
+
+def _today() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def requests_today(con) -> int:
+    con.executescript(SYNC_SCHEMA)
+    r = con.execute("SELECT requests FROM api_usage WHERE day=?", (_today(),)).fetchone()
+    return r["requests"] if r else 0
+
+
+def make_spender(con, budget: int):
+    """Counts every API request per UTC day and refuses once the budget is used."""
+    def spend() -> bool:
+        if requests_today(con) >= budget:
+            return False
+        con.execute("INSERT INTO api_usage VALUES (?,1) ON CONFLICT(day) DO UPDATE SET requests=requests+1", (_today(),))
+        con.commit()
+        return True
+    return spend
 
 _BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
@@ -115,14 +137,25 @@ def _best_lap(laps: list[dict]) -> dict | None:
 
 
 def sync(con, *, token: str, inbox_dir: str, base_url: str, days: int, max_requests: int,
-         reference_lap_ids: list[str] | None = None, save_raw_dir: str | None = None, log=print) -> list[Path]:
+         reference_lap_ids: list[str] | None = None, save_raw_dir: str | None = None, log=print,
+         daily_budget: int = 150, min_interval_s: float = 1.5, status: dict | None = None) -> list[Path]:
     con.executescript(SYNC_SCHEMA)
-    api = G61(token, base_url, max_requests=max_requests, log=log)
+    api = G61(token, base_url, max_requests=max_requests, log=log, min_interval_s=min_interval_s,
+              spend=make_spender(con, daily_budget))
+    if status is not None:
+        status["api"] = api
     inbox = Path(inbox_dir)
     inbox.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
 
-    me = api.me()
+    cached = con.execute("SELECT value FROM sync_state WHERE key='me'").fetchone()
+    if cached and not save_raw_dir:
+        me = json.loads(cached["value"])          # who you are does not change: one request saved per sync
+    else:
+        me = api.me()
+        con.execute("INSERT OR REPLACE INTO sync_state VALUES ('me', ?)",
+                    (json.dumps({k: me.get(k) for k in ("id", "slug", "firstName", "lastName")}),))
+        con.commit()
     my_id, my_name = me.get("id"), driver_name(me)
     _save(save_raw_dir, "me.json", me)
 

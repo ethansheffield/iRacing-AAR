@@ -65,7 +65,8 @@ def run(cfg: Cfg, log=print) -> list[Path]:
     laps = [m for m in metas if m["kind"] == "lap"]
     for m in metas:
         if m["kind"] == "unknown":
-            log(f"Skipped (not a Garage 61 export name): {Path(m['path']).name}")
+            _move(Path(m["path"]), str(Path(cfg.processed_dir).parent / "failed"))
+            log(f"Skipped (not a Garage 61 export name, moved to data/failed): {Path(m['path']).name}")
 
     touched_sessions: set[int] = set()
     combos_with_new_ref: set[str] = set()

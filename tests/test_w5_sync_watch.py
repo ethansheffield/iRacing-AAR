@@ -60,6 +60,7 @@ def test_ms_or_seconds():
 
 
 def test_sync_writes_export_and_best_lap(tmp_path, monkeypatch):
+    monkeypatch.setattr(g61_api.time, "sleep", lambda s: None)
     laps = [lap(0, 131.9, clean=False, pit_out=True, sectors=(40, 40, 51.9)),
             lap(1, 90.0), lap(2, 89.5, sectors=(29.8, 29.9, 29.8)), lap(3, 90.4),
             lap(4, 88.0, sectors=(29, 29, 30), driver_id="someone-else")]

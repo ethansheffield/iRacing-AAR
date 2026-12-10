@@ -67,6 +67,8 @@ python aar.py sync --run                  # pull from the Garage 61 API, then pr
 python aar.py check-api                   # test the token, save raw API responses to data/api-samples
 python aar.py watch                       # background mode
 python aar.py stop
+python aar.py ui                          # status window, closing it stops the app
+python aar.py doctor [--offline]          # health checks
 python -m pytest -q
 ```
 
@@ -75,7 +77,7 @@ car and track, only needed once per combo) into `data/inbox/`, then `python aar.
 Processed files move to `data/processed/<date>/`. Nothing is deleted.
 
 Name your corners once in `data/tracks/<track>.json` (C1, C2... to whatever you call them).
-Config lives at the top of `aar.py`. Set `OLLAMA_ENABLED = True` to let a local model reword the
+Settings live in `config.py` (created from `config.example.py`). Set `OLLAMA_ENABLED = True` to let a local model reword the
 coaching lines (numbers are validated against the computed evidence; it falls back to the rule text).
 
 ## Data privacy

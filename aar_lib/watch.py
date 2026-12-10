@@ -93,25 +93,51 @@ def _alive(pid: int) -> bool:
 
 
 def run_watch(wcfg: WatchCfg, do_sync, do_run, inbox_dir: str, log=print, sleep=time.sleep, clock=time.time,
-              max_loops: int | None = None) -> None:
-    """do_sync() -> int (files pulled). do_run() -> list[Path] (reports written)."""
+              max_loops: int | None = None, stop_event=None, sync_now=None, on_state=None) -> None:
+    """do_sync() -> int (files pulled). do_run() -> list[Path] (reports written).
+
+    stop_event / sync_now: threading.Event-like objects (used by the status window).
+    on_state(state: str, info: dict): called when the state changes. States: idle, driving, waiting, syncing,
+    ready, error, stopped.
+    """
     lock, stop = Path(wcfg.lock_file), Path(wcfg.stop_file)
+    state = {"name": None}
+
+    def set_state(name, **info):
+        if on_state and (name != state["name"] or info):
+            on_state(name, info)
+        state["name"] = name
+
     if not _lock(lock):
         log("Already running. Close the other one first (python aar.py stop).")
+        set_state("error", message="Another copy is already running")
         return
     stop.unlink(missing_ok=True)
     ir = IRacingState(log)
-    log("Watching. Leave a session and the report opens on its own. Stop with: python aar.py stop")
+    log("Watching. Leave a session and the report opens on its own.")
+    set_state("idle", detection=ir.available)
 
     was_driving = False
     left_at = None              # when you stopped driving
     pending_since = None        # when a post-session sync window started
     next_try = None
-    next_poll = clock() + (0 if not ir.available else wcfg.poll_minutes * 60)
+    # Timed syncs only when we cannot see iRacing. With detection on, the API is only called after a session.
+    next_poll = clock() if not ir.available else float("inf")
     next_inbox = clock()
     loops = 0
+
+    def sync_and_process(reason: str) -> int:
+        set_state("syncing", reason=reason)
+        got = _safe(do_sync, log)
+        reports = _process(do_run, wcfg, log)
+        if reports:
+            set_state("ready", report=str(reports[0]))
+        else:
+            set_state("idle", detection=ir.available)
+        return got
+
     try:
-        while not stop.exists():
+        while not stop.exists() and not (stop_event and stop_event.is_set()):
             loops += 1
             if max_loops and loops > max_loops:
                 break
@@ -122,6 +148,7 @@ def run_watch(wcfg: WatchCfg, do_sync, do_run, inbox_dir: str, log=print, sleep=
                 if d:
                     if not was_driving:
                         log("On track.")
+                        set_state("driving")
                     was_driving, left_at = True, None
                 elif was_driving:
                     left_at = left_at or now
@@ -129,26 +156,37 @@ def run_watch(wcfg: WatchCfg, do_sync, do_run, inbox_dir: str, log=print, sleep=
                         was_driving = False
                         pending_since, next_try = now, now + wcfg.sync_delay_s
                         log(f"Left the session. Syncing in {wcfg.sync_delay_s}s (Garage 61 upload time).")
+                        set_state("waiting", sync_at=next_try)
+
+            if sync_now and sync_now.is_set():
+                sync_now.clear()
+                sync_and_process("manual")
+                pending_since = next_try = None
 
             if pending_since and now >= next_try:
+                set_state("syncing", reason="session")
                 got = _safe(do_sync, log)
                 if got:
-                    _process(do_run, wcfg, log)
+                    reports = _process(do_run, wcfg, log)
+                    set_state("ready", report=str(reports[0])) if reports else set_state("idle", detection=ir.available)
                     pending_since = next_try = None
                 elif now - pending_since >= wcfg.sync_delay_s + wcfg.retry_minutes * 60:
                     log("No new laps showed up on Garage 61. Is the Garage 61 agent running?")
+                    set_state("error", message="No new laps on Garage 61. Is the Garage 61 agent running?")
                     pending_since = next_try = None
                 else:
                     next_try = now + 60
+                    set_state("waiting", sync_at=next_try, retry=True)
 
             if now >= next_poll and not pending_since and not was_driving:
-                if _safe(do_sync, log):
-                    _process(do_run, wcfg, log)
-                next_poll = now + wcfg.poll_minutes * 60
+                sync_and_process("timed")
+                next_poll = now + wcfg.poll_minutes * 60 if not ir.available else float("inf")
 
-            if now >= next_inbox and not was_driving:
+            if now >= next_inbox and not was_driving and not pending_since:
                 if any(Path(inbox_dir).glob("*.csv")):
-                    _process(do_run, wcfg, log)
+                    reports = _process(do_run, wcfg, log)
+                    if reports:
+                        set_state("ready", report=str(reports[0]))
                 next_inbox = now + 30
 
             sleep(1)
@@ -156,6 +194,7 @@ def run_watch(wcfg: WatchCfg, do_sync, do_run, inbox_dir: str, log=print, sleep=
         lock.unlink(missing_ok=True)
         stop.unlink(missing_ok=True)
         log("Watcher stopped.")
+        set_state("stopped")
 
 
 def _safe(fn, log):
@@ -166,13 +205,15 @@ def _safe(fn, log):
         return 0
 
 
-def _process(do_run, wcfg: WatchCfg, log) -> None:
+def _process(do_run, wcfg: WatchCfg, log) -> list:
+    """Runs the pipeline, opens the newest report. Returns report paths, newest first."""
     try:
         reports = do_run() or []
     except Exception as e:
         log(f"Report failed: {e}")
-        return
+        return []
+    reports = sorted(reports, key=lambda p: Path(p).stat().st_mtime, reverse=True)
     if reports and wcfg.auto_open:
-        newest = max(reports, key=lambda p: Path(p).stat().st_mtime)
-        webbrowser.open(Path(newest).resolve().as_uri())
-        log(f"Opened {Path(newest).name}")
+        webbrowser.open(Path(reports[0]).resolve().as_uri())
+        log(f"Opened {Path(reports[0]).name}")
+    return reports

@@ -11,18 +11,24 @@ iRacing After Action Report - install on Windows
    The installer finds Python 3.11+ (or offers to install 3.12 with winget), installs the
    packages into a private .venv folder, checks the token, makes desktop shortcuts and can
    pull your last 14 days of sessions right away.
-4. Double-click "iRacing AAR" on the desktop. Nothing pops up: it runs in the background.
-   Drive, leave the session, and about 2 minutes later the report opens in your browser.
+4. Double-click "iRacing AAR" on the desktop. A small window shows what it is doing:
+   Watching, On track, Session over (with a countdown), Syncing, Report ready.
+   Keep it open while you drive. Closing the window stops the app.
+   Leave the session and about 2 minutes later the report opens in your browser.
 
 Needs: the Garage 61 agent running while you drive (that is what uploads your laps).
 
-Stop it:        "Stop iRacing AAR" on the desktop
+Stop it:        close the window
+Health check:   Checks button in the window, or: .venv\Scripts\python.exe aar.py doctor
 Reports:        "iRacing AAR reports" on the desktop, or the reports folder
 Log:            data\aar.log
-Settings:       CONFIG block at the top of aar.py
-Update:         unzip the new version over this folder, run install.bat again (data is kept)
+Settings:       config.py (updates never touch it)
+Update:         close the window, unzip the new version over this folder, run install.bat again
+                (data, reports and config.py are kept)
+API use:        about 3 requests per session. Hard caps: 25 per sync, 150 per day (config.py).
+                Nothing is called while you sit idle with iRacing detection working.
 Remove:         uninstall.bat, then delete the folder
 
-Reference laps: add Garage 61 lap ids to REFERENCE_LAP_IDS at the top of aar.py, or drop a
+Reference laps: add Garage 61 lap ids to REFERENCE_LAP_IDS in config.py, or drop a
 reference lap CSV downloaded from the Garage 61 website into data\inbox.
 Corner names:   rename C1, C2... in data\tracks\<track>.json once.

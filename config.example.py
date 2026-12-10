@@ -1,0 +1,42 @@
+"""Your settings for iracing-aar. This file is yours: updates never overwrite it.
+
+Created from config.example.py on first run (or by the installer). Edit the values below, then restart the app.
+"""
+# ===================== SETTINGS =====================
+MY_DRIVER_NAME = "Ethan Sheffield"
+
+# Garage 61 API (personal access token from garage61.net/developer/applications). The installer fills this in.
+G61_TOKEN = ""
+G61_BASE_URL = "https://garage61.net/api/v1"
+G61_SYNC_DAYS = 7                   # how far back the first sync looks
+G61_MAX_REQUESTS_PER_RUN = 25         # hard cap per sync
+G61_DAILY_REQUEST_BUDGET = 150         # hard cap per day across all syncs (your own safety net)
+G61_MIN_SECONDS_BETWEEN_REQUESTS = 1.5 # spacing between API calls
+REFERENCE_LAP_IDS = [               # Garage 61 lap ids to use as references (last part of the lap's filename or URL)
+    "01JXTHAG7Y8K1BJX2PYJNWGMH8",   # Soren Broby 1:42.179, Corvette Z06 GT3.R, Daytona Road Course
+]
+
+# Background watcher
+AUTO_OPEN_REPORT = True
+SYNC_DELAY_AFTER_SESSION_S = 90     # wait for the Garage 61 agent to upload after you leave the car
+SYNC_RETRY_MINUTES = 10             # keep checking this long if the laps are not there yet
+POLL_MINUTES = 30                   # timed sync, only used when iRacing detection is not available
+
+INBOX_DIR = "data/inbox"
+SAMPLES_DIR = "data/samples"
+TRACKS_DIR = "data/tracks"
+PROCESSED_DIR = "data/processed"
+REPORTS_DIR = "reports"
+DB_PATH = "data/aar.db"
+
+GRID_POINTS = 4000
+CORNER_PROMINENCE_KPH = 6
+CORNER_MIN_SPACING = 40
+SLOW_LAP_CUTOFF_PCT = 107        # laps slower than this % of session best are excluded
+
+COACH_ENABLED = True             # FIX / STOP / FOCUS card and training blocks
+OLLAMA_ENABLED = False           # optional: let a local model word the coaching lines
+OLLAMA_URL = "http://localhost:11434"
+OLLAMA_MODEL = "qwen2.5:14b"
+OLLAMA_TIMEOUT_S = 60
+# ==================================================

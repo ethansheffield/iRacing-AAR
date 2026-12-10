@@ -69,11 +69,20 @@ if (-not (Test-Path $venvPy)) { & $pyExe @pyArgs -m venv .venv }
 if ($LASTEXITCODE -ne 0) { Say "  Package install failed. See the messages above." "Red"; Read-Host "Press Enter to close"; exit 1 }
 Say "  Packages ready." "Green"
 
-# ---------------------------------------------------------------- 3. Settings (written into the CONFIG block of aar.py)
+# ---------------------------------------------------------------- 3. Settings (config.py, never overwritten by updates)
 Step 3 "Settings"
-$cfgPath = Join-Path $App "aar.py"
+$cfgPath = Join-Path $App "config.py"
 $utf8 = New-Object System.Text.UTF8Encoding($false)
+if (-not (Test-Path $cfgPath)) { Copy-Item (Join-Path $App "config.example.py") $cfgPath }
 $cfg = [IO.File]::ReadAllText($cfgPath, $utf8)
+
+# One-time move: older versions kept the token at the top of aar.py.
+$oldMain = [IO.File]::ReadAllText((Join-Path $App "aar.py"), $utf8)
+$oldTok = [regex]::Match($oldMain, '(?m)^G61_TOKEN = "(.+)"')
+if ($oldTok.Success -and -not ([regex]::Match($cfg, '(?m)^G61_TOKEN = "(.+)"')).Success) {
+    $cfg = [regex]::Replace($cfg, '(?m)^G61_TOKEN = ".*"', ('G61_TOKEN = "' + $oldTok.Groups[1].Value + '"'))
+    Say "  Moved your saved token into config.py." "Green"
+}
 
 function Get-Const($name) {
     $m = [regex]::Match($cfg, "(?m)^$name = `"(.*)`"")
@@ -137,15 +146,16 @@ function New-Shortcut($path, $target, $arguments, $desc) {
     $s.Save()
 }
 
-New-Shortcut (Join-Path $desktop "iRacing AAR.lnk") $venvPyw "aar.py watch" "Start the iRacing after action report watcher"
-New-Shortcut (Join-Path $desktop "Stop iRacing AAR.lnk") $venvPyw "aar.py stop" "Stop the watcher"
+New-Shortcut (Join-Path $desktop "iRacing AAR.lnk") $venvPyw "aar.py ui" "Open iRacing AAR (closing the window stops it)"
 New-Shortcut (Join-Path $desktop "iRacing AAR reports.lnk") (Join-Path $App "reports") "" "Your reports"
-Say "  Desktop: 'iRacing AAR' (start), 'Stop iRacing AAR', 'iRacing AAR reports'." "Green"
+$oldStop = Join-Path $desktop "Stop iRacing AAR.lnk"
+if (Test-Path $oldStop) { Remove-Item $oldStop }
+Say "  Desktop: 'iRacing AAR' (opens the status window) and 'iRacing AAR reports'." "Green"
 
 $startup = Join-Path ([Environment]::GetFolderPath("Startup")) "iRacing AAR.lnk"
 $ans = Read-Host "  Start automatically when you log in to Windows? (y/N)"
 if ($ans -match "^[Yy]") {
-    New-Shortcut $startup $venvPyw "aar.py watch" "Start the iRacing after action report watcher"
+    New-Shortcut $startup $venvPyw "aar.py ui" "Open iRacing AAR (closing the window stops it)"
     Say "  Will start at login." "Green"
 } elseif (Test-Path $startup) {
     Remove-Item $startup
@@ -155,7 +165,7 @@ if ($ans -match "^[Yy]") {
 # ---------------------------------------------------------------- 6. First sync
 Step 6 "First sync"
 if ($token) {
-    $ans = Read-Host "  Pull your last 14 days from Garage 61 and build reports now? (Y/n)"
+    $ans = Read-Host "  Pull your last 7 days from Garage 61 and build reports now? (Y/n)"
     if ($ans -eq "" -or $ans -match "^[Yy]") {
         & $venvPy aar.py sync --run
         $latest = Get-ChildItem (Join-Path $App "reports") -Filter *.html -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -164,10 +174,13 @@ if ($token) {
 }
 
 Say ""
+Say "  Health check:" "Cyan"
+& $venvPy aar.py doctor --offline
+Say ""
 Say "  All set." "Green"
-Say "  Double-click 'iRacing AAR' on the desktop. It runs in the background with no window."
-Say "  Drive, leave the session, and the report opens about 2 minutes later."
+Say "  Double-click 'iRacing AAR' on the desktop. A small window shows what it is doing."
+Say "  Keep it open while you drive. Closing it stops the app."
 Say "  Log file: $App\data\aar.log"
 Say ""
-$ans = Read-Host "  Start the watcher now? (Y/n)"
-if ($ans -eq "" -or $ans -match "^[Yy]") { Start-Process $venvPyw -ArgumentList "aar.py watch" -WorkingDirectory $App }
+$ans = Read-Host "  Open it now? (Y/n)"
+if ($ans -eq "" -or $ans -match "^[Yy]") { Start-Process $venvPyw -ArgumentList "aar.py ui" -WorkingDirectory $App }
