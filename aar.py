@@ -2,7 +2,8 @@
 
 python aar.py compare --me <lap.csv> --ref <lap.csv> [--out report.html]
 python aar.py session --export <export.csv> [--out report.html]
-python aar.py run        process everything in INBOX_DIR
+python aar.py run        process everything in INBOX_DIR into SQLite and write session reports
+python aar.py report <session_id>   re-render one session report
 """
 # ===================== CONFIG =====================
 MY_DRIVER_NAME = "Ethan Sheffield"
@@ -19,7 +20,8 @@ CORNER_PROMINENCE_KPH = 6
 CORNER_MIN_SPACING = 40
 SLOW_LAP_CUTOFF_PCT = 107        # laps slower than this % of session best are excluded
 
-OLLAMA_ENABLED = False
+COACH_ENABLED = False            # FIX / STOP / FOCUS card and training blocks
+OLLAMA_ENABLED = False           # optional: let a local model word the coaching lines
 OLLAMA_URL = "http://localhost:11434"
 OLLAMA_MODEL = "qwen2.5:14b"
 OLLAMA_TIMEOUT_S = 60
@@ -33,6 +35,7 @@ from aar_lib import report
 from aar_lib.compare import build_compare
 from aar_lib.loaders import slug
 from aar_lib.session import build_session
+from aar_lib import db, pipeline
 
 
 def cmd_compare(a) -> None:
@@ -54,6 +57,30 @@ def cmd_session(a) -> None:
           f"{st['valid_clean_laps']} clean laps, sigma {st['consistency_sigma_s']:.2f}s")
 
 
+def _cfg() -> pipeline.Cfg:
+    coach = None
+    if COACH_ENABLED:
+        coach = {"ollama_enabled": OLLAMA_ENABLED, "ollama_url": OLLAMA_URL,
+                 "ollama_model": OLLAMA_MODEL, "ollama_timeout_s": OLLAMA_TIMEOUT_S}
+    return pipeline.Cfg(my_driver_name=MY_DRIVER_NAME, inbox_dir=INBOX_DIR, processed_dir=PROCESSED_DIR,
+                        tracks_dir=TRACKS_DIR, reports_dir=REPORTS_DIR, db_path=DB_PATH,
+                        grid_points=GRID_POINTS, prominence_kph=CORNER_PROMINENCE_KPH,
+                        spacing=CORNER_MIN_SPACING, slow_cutoff_pct=SLOW_LAP_CUTOFF_PCT, coach=coach)
+
+
+def cmd_run(a) -> None:
+    cfg = _cfg()
+    paths = pipeline.run(cfg)
+    con = db.connect(cfg.db_path)
+    print(f"{len(paths)} report(s) written. DB rows: {db.counts(con)}")
+
+
+def cmd_report(a) -> None:
+    cfg = _cfg()
+    con = db.connect(cfg.db_path)
+    pipeline.render_session(con, cfg, a.session_id)
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="aar")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -70,6 +97,13 @@ def main(argv=None) -> int:
     s.add_argument("--export", required=True)
     s.add_argument("--out")
     s.set_defaults(fn=cmd_session)
+
+    r = sub.add_parser("run", help="process the inbox")
+    r.set_defaults(fn=cmd_run)
+
+    rp = sub.add_parser("report", help="re-render one session report from the DB")
+    rp.add_argument("session_id", type=int)
+    rp.set_defaults(fn=cmd_report)
 
     a = p.parse_args(argv)
     a.fn(a)

@@ -12,7 +12,7 @@ trend vs previous sessions on the same car and track, and one fix / one stop / n
 |---|---|---|
 | 1. Lap vs reference report | `workers/W1-lap-compare-report.md` | Done |
 | 2. Session stats from export | `workers/W2-session-stats.md` | Done |
-| 3. SQLite history and trends | `workers/W3-history-sqlite.md` | Not started |
+| 3. SQLite history and trends | `workers/W3-history-sqlite.md` | Done |
 | 4. Coaching layer (rules + Ollama) | `workers/W4-coaching-layer.md` | Not started |
 | 5. Garage 61 API sync | `workers/W5-g61-api-sync.md` | Blocked: waiting on G61 app approval |
 
