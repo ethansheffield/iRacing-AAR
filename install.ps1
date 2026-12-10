@@ -69,12 +69,19 @@ if (-not (Test-Path $venvPy)) { & $pyExe @pyArgs -m venv .venv }
 if ($LASTEXITCODE -ne 0) { Say "  Package install failed. See the messages above." "Red"; Read-Host "Press Enter to close"; exit 1 }
 Say "  Packages ready." "Green"
 
-# ---------------------------------------------------------------- 3. Settings (config.py, never overwritten by updates)
+# ---------------------------------------------------------------- 3. Settings (Documents\iRacing AAR\config.py, never touched by updates)
 Step 3 "Settings"
-$cfgPath = Join-Path $App "config.py"
+$DataDir = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "iRacing AAR"
+New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+$cfgPath = Join-Path $DataDir "config.py"
 $utf8 = New-Object System.Text.UTF8Encoding($false)
-if (-not (Test-Path $cfgPath)) { Copy-Item (Join-Path $App "config.example.py") $cfgPath }
+if (-not (Test-Path $cfgPath)) {
+    $seed = Join-Path $App "config.py"
+    if (-not (Test-Path $seed)) { $seed = Join-Path $App "config.example.py" }
+    Copy-Item $seed $cfgPath
+}
 $cfg = [IO.File]::ReadAllText($cfgPath, $utf8)
+Say "  Settings file: $cfgPath"
 
 # One-time move: older versions kept the token at the top of aar.py.
 $oldMain = [IO.File]::ReadAllText((Join-Path $App "aar.py"), $utf8)
@@ -107,6 +114,7 @@ if ($token) {
 }
 if (-not $keep) {
     Say "  Get it from garage61.net/developer/applications: click your app, then show personal access token."
+    Say "  The token is optional now: your own laps come from iRacing's telemetry files. Press Enter to skip."
     $sec = Read-Host "  Paste your Garage 61 personal access token (input hidden)" -AsSecureString
     $token = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)).Trim()
     if ($token) { Set-Const "G61_TOKEN" $token }
@@ -123,12 +131,12 @@ if ($token) {
         Say "  You can fix it later: edit G61_TOKEN at the top of aar.py, or run install.bat again." "Yellow"
     }
 } else {
-    Say "  No token saved. Reports will still work from CSVs you drop into data\inbox." "Yellow"
+    Say "  No token saved. That is fine: your laps come from iRacing's telemetry files." "Yellow"
 }
 
 # ---------------------------------------------------------------- 4. Folders
 Step 4 "Creating folders"
-foreach ($d in "data\inbox", "data\processed", "data\tracks", "reports") { New-Item -ItemType Directory -Force -Path (Join-Path $App $d) | Out-Null }
+foreach ($d in "inbox", "processed", "tracks", "reports", "cars") { New-Item -ItemType Directory -Force -Path (Join-Path $DataDir $d) | Out-Null }
 Say "  Done." "Green"
 
 # ---------------------------------------------------------------- 5. Shortcuts
@@ -147,7 +155,7 @@ function New-Shortcut($path, $target, $arguments, $desc) {
 }
 
 New-Shortcut (Join-Path $desktop "iRacing AAR.lnk") $venvPyw "aar.py ui" "Open iRacing AAR (closing the window stops it)"
-New-Shortcut (Join-Path $desktop "iRacing AAR reports.lnk") (Join-Path $App "reports") "" "Your reports"
+New-Shortcut (Join-Path $desktop "iRacing AAR reports.lnk") (Join-Path $DataDir "reports") "" "Your reports"
 $oldStop = Join-Path $desktop "Stop iRacing AAR.lnk"
 if (Test-Path $oldStop) { Remove-Item $oldStop }
 Say "  Desktop: 'iRacing AAR' (opens the status window) and 'iRacing AAR reports'." "Green"
@@ -162,25 +170,18 @@ if ($ans -match "^[Yy]") {
     Say "  Removed from login startup."
 }
 
-# ---------------------------------------------------------------- 6. First sync
-Step 6 "First sync"
-if ($token) {
-    $ans = Read-Host "  Pull your last 7 days from Garage 61 and build reports now? (Y/n)"
-    if ($ans -eq "" -or $ans -match "^[Yy]") {
-        & $venvPy aar.py sync --run
-        $latest = Get-ChildItem (Join-Path $App "reports") -Filter *.html -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        if ($latest) { Start-Process $latest.FullName }
-    }
-}
+# ---------------------------------------------------------------- 6. History
+Step 6 "History"
+Say "  Your iRacing telemetry history is read inside the app, in the background, a few files at a time."
+Say "  Progress shows under History import. No Garage 61 requests are used for it."
 
 Say ""
 Say "  Health check:" "Cyan"
 & $venvPy aar.py doctor --offline
 Say ""
 Say "  All set." "Green"
-Say "  Double-click 'iRacing AAR' on the desktop. A small window shows what it is doing."
-Say "  Keep it open while you drive. Closing it stops the app."
-Say "  Log file: $App\data\aar.log"
+Say "  Double-click 'iRacing AAR' on the desktop. Keep the window open while you drive; closing it stops the app."
+Say "  Your data, settings and reports live in $DataDir"
 Say ""
 $ans = Read-Host "  Open it now? (Y/n)"
 if ($ans -eq "" -or $ans -match "^[Yy]") { Start-Process $venvPyw -ArgumentList "aar.py ui" -WorkingDirectory $App }

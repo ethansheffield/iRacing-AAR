@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>iRacing AAR</title>
+<style>
+:root{--bg:#0b0c0f;--card:#111318;--card2:#16181e;--ink:#eceef2;--sub:#8a8f99;--line:#23262d;--chip:#1a1c21;
+--red:#e10600;--me:#f5d000;--ref:#b46bff;--good:#2ecc71;--bad:#ff5c5c;--mono:"JetBrains Mono",Consolas,Menlo,monospace}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.5 "Segoe UI",-apple-system,Inter,Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.app{display:grid;grid-template-columns:200px minmax(0,1fr);height:100vh}
+aside{background:var(--card);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.brand{padding:18px 16px 16px}
+.brand span{display:inline-block;background:var(--red);transform:skewX(-12deg);padding:3px 12px}
+.brand b{display:inline-block;transform:skewX(12deg);font-size:12px;letter-spacing:.16em;font-style:italic}
+nav a{display:block;padding:9px 16px;color:var(--sub);text-decoration:none;font-size:12px;letter-spacing:.1em;text-transform:uppercase;font-style:italic;font-weight:600;border-left:3px solid transparent;cursor:pointer}
+nav a:hover{color:var(--ink);background:var(--card2)}
+nav a.on{color:var(--ink);border-left-color:var(--red);background:var(--card2)}
+.status{margin-top:auto;padding:14px 16px;border-top:1px solid var(--line);font-size:12px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:0}
+.status .head{font-weight:600}
+.status .sub{color:var(--sub);font-size:11px;margin-top:3px}
+.bar{height:4px;background:var(--chip);margin-top:6px}.bar i{display:block;height:100%;background:var(--ref)}
+main{overflow:auto;position:relative}
+.view{padding:22px 26px 60px;display:none}.view.on{display:block}
+.st{display:flex;align-items:center;gap:12px;margin:6px 0 14px}
+.st i{width:6px;height:20px;background:var(--red);transform:skewX(-14deg)}
+.st h2{margin:0;font-size:15px;font-weight:700;font-style:italic;letter-spacing:.12em;text-transform:uppercase}
+.lab{font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--sub)}
+.hero{position:relative;overflow:hidden;border:1px solid var(--line);background:linear-gradient(120deg,var(--tint,#171a21),#0b0c0f 70%);padding:18px 22px;margin-bottom:16px}
+.hero::before{content:"";position:absolute;left:0;top:0;bottom:0;width:7px;background:linear-gradient(var(--b1,var(--red)),var(--b2,var(--red)))}
+.hero .t{font-size:18px;font-weight:600;font-style:italic;margin:3px 0}
+.hero .big{font-size:38px;font-weight:700;font-style:italic;color:var(--me);line-height:1.05}
+.hero .row{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-end;margin-top:6px}
+.btn{display:inline-block;border:1px solid var(--line);background:var(--card2);color:var(--ink);padding:7px 13px;font:600 12px "Segoe UI",sans-serif;cursor:pointer;letter-spacing:.04em}
+.btn:hover{border-color:#3a3f49}.btn.pri{background:var(--red);border-color:var(--red);color:#fff}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{font-weight:500;color:var(--sub);font-size:10px;letter-spacing:.12em;text-transform:uppercase;text-align:left;padding:8px;border-bottom:1px solid var(--line)}
+td{padding:9px 8px;border-bottom:1px solid #1a1c21}
+tr.click{cursor:pointer}tr.click:hover td{background:#14161b}
+.chip{display:inline-block;font:600 10px var(--mono);letter-spacing:.08em;padding:2px 7px;margin-right:4px}
+.pb{background:rgba(46,204,113,.14);color:var(--good)}.hot{background:rgba(245,208,0,.12);color:var(--me)}
+.src{background:var(--chip);color:var(--sub)}
+.drop{border:1.5px dashed #2f343d;padding:22px;text-align:center;color:var(--sub);margin:14px 0;transition:all .15s}
+.drop.over{border-color:var(--ref);color:var(--ink);background:rgba(180,107,255,.06)}
+.card{background:var(--card);border:1px solid var(--line);padding:14px 16px;margin-bottom:12px}
+.combos{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.combo{border-left:5px solid var(--c1,var(--red))}
+.sw{display:inline-block;width:12px;height:12px;margin-right:3px;vertical-align:-1px;border:1px solid #2a2e36}
+input.cn{background:var(--chip);border:1px solid var(--line);color:var(--ink);padding:5px 7px;font:12px var(--mono);width:100%}
+.log{background:var(--card);border:1px solid var(--line);font:12px var(--mono);color:#c9ccd3;padding:10px;white-space:pre-wrap;max-height:60vh;overflow:auto}
+.toast{position:fixed;right:18px;bottom:18px;background:var(--card2);border:1px solid var(--line);border-left:4px solid var(--good);padding:12px 16px;display:none;max-width:380px;box-shadow:0 8px 24px rgba(0,0,0,.4);z-index:9}
+.viewer{position:absolute;inset:0;display:none;background:var(--bg);flex-direction:column}
+.viewer.on{display:flex}
+.viewer .top{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--card)}
+.viewer iframe{border:0;flex:1;width:100%;background:var(--bg)}
+.muted{color:var(--sub)}
+.kv{display:grid;grid-template-columns:200px 1fr;gap:6px 14px;font-size:13px}
+.kv div:nth-child(odd){color:var(--sub)}
+.check td:first-child{font:700 11px var(--mono)}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand"><span><b>AFTER ACTION REPORT</b></span></div>
+    <nav>
+      <a data-v="sessions" class="on">Sessions</a>
+      <a data-v="cars">Cars and tracks</a>
+      <a data-v="import">History import</a>
+      <a data-v="settings">Settings</a>
+      <a data-v="log">Log</a>
+    </nav>
+    <div class="status">
+      <div class="head"><span class="dot" id="dot"></span><span id="state">Starting</span></div>
+      <div class="sub" id="stateSub"></div>
+      <div class="sub" id="histLine"></div><div class="bar"><i id="histBar" style="width:0"></i></div>
+      <div style="margin-top:10px;display:flex;gap:6px"><button class="btn" onclick="post('/api/sync').then(()=>toast('Checking for new sessions'))">Sync now</button><button class="btn" onclick="quit()">Quit</button></div>
+    </div>
+  </aside>
+  <main>
+    <section class="view on" id="v-sessions">
+      <div id="hero"></div>
+      <div class="drop" id="drop">Drop a Garage 61 lap CSV here to use it as the reference lap for that car and track</div>
+      <div class="st"><i></i><h2>Session library</h2></div>
+      <table><thead><tr><th>Date</th><th>Car</th><th>Track</th><th>Type</th><th>Best</th><th>Theoretical</th><th>σ</th><th></th></tr></thead><tbody id="sessions"></tbody></table>
+      <p class="muted" id="empty" style="display:none">No sessions yet. Drive, leave the session, and it shows up here. Older sessions appear as History import reads them.</p>
+    </section>
+
+    <section class="view" id="v-cars">
+      <div class="st"><i></i><h2>Cars and tracks</h2></div>
+      <div class="combos" id="combos"></div>
+    </section>
+
+    <section class="view" id="v-import">
+      <div class="st"><i></i><h2>History import</h2></div>
+      <div class="card">
+        <div class="lab">iRacing telemetry files</div>
+        <div class="mono" style="font-size:26px;margin:4px 0" id="histBig">0 / 0</div>
+        <div class="bar" style="height:8px"><i id="histBar2" style="width:0"></i></div>
+        <p class="muted" style="margin:10px 0 0">Each .ibt file is read once and remembered, even across app updates. The import pauses while you drive and runs a few files at a time otherwise. No Garage 61 requests are used.</p>
+      </div>
+    </section>
+
+    <section class="view" id="v-settings">
+      <div class="st"><i></i><h2>Settings</h2></div>
+      <div class="card"><div class="kv" id="settings"></div>
+        <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn pri" onclick="openThing('config')">Edit settings file</button>
+          <button class="btn" onclick="openThing('data')">Open data folder</button>
+          <button class="btn" onclick="openThing('reports')">Open reports folder</button>
+          <button class="btn" onclick="runChecks()">Run checks</button>
+        </div>
+        <p class="muted" style="margin:12px 0 0">After editing the settings file, quit and reopen the app.</p>
+      </div>
+      <table class="check" id="checks"></table>
+    </section>
+
+    <section class="view" id="v-log">
+      <div class="st"><i></i><h2>Log</h2></div>
+      <div class="log" id="log"></div>
+      <div style="margin-top:8px"><button class="btn" onclick="openThing('log')">Open full log file</button></div>
+    </section>
+
+    <div class="viewer" id="viewer">
+      <div class="top"><button class="btn" onclick="closeReport()">◂ Back</button><span class="mono muted" id="viewerName" style="font-size:12px"></span><span style="flex:1"></span><button class="btn" id="rerender">Rebuild report</button></div>
+      <iframe id="frame" title="Report"></iframe>
+    </div>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const fmt=s=>{if(s==null)return'--';const m=Math.floor(s/60);return m+':'+(s-60*m).toFixed(3).padStart(6,'0')};
+const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):''}).then(r=>r.json());
+let lastEvent=0, firstPoll=true, sessionsCache=[], currentReport=null;
+
+document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>show(a.dataset.v));
+function show(v){document.querySelectorAll('nav a').forEach(x=>x.classList.toggle('on',x.dataset.v===v));
+  document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));closeReport();
+  if(v==='cars')loadCombos(); if(v==='sessions')loadSessions();}
+
+function toast(msg,ok=true){const t=$('toast');t.innerHTML=msg;t.style.borderLeftColor=ok?'var(--good)':'var(--bad)';t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',6000)}
+
+const STATES={starting:['Starting','#8a8f99'],idle:['Watching','#2ecc71'],driving:['On track','#f5d000'],waiting:['Session over','#b46bff'],syncing:['Reading your session','#b46bff'],ready:['Report ready','#2ecc71'],error:['Needs attention','#ff5c5c'],stopped:['Stopped','#8a8f99']};
+async function poll(){
+  try{
+    const r=await (await fetch('/api/state?since='+lastEvent)).json();
+    const st=r.state||{}, info=st.info||{}, [label,color]=STATES[st.name]||[st.name,'#8a8f99'];
+    $('state').textContent=label;$('dot').style.background=color;
+    let sub='';
+    if(st.name==='idle')sub=info.detection===false?'iRacing not detected: timed checks':'Drive, then leave the session';
+    if(st.name==='waiting'&&info.sync_at){const left=Math.max(0,Math.round(info.sync_at-Date.now()/1000));sub='Reading files in '+left+'s'}
+    if(st.name==='error')sub=info.message||'';
+    $('stateSub').textContent=sub;
+    const h=r.history||{};const pct=h.total?Math.round(100*h.done/h.total):0;
+    $('histLine').textContent=h.total?`History ${h.done}/${h.total}${h.running?' (reading)':''}`:'';
+    $('histBar').style.width=pct+'%';$('histBar2').style.width=pct+'%';$('histBig').textContent=`${h.done||0} / ${h.total||0} files`;
+    $('log').textContent=(r.log||[]).join('\n');
+    const s=r.settings||{};
+    $('settings').innerHTML=[['Driver',r.driver],['Data folder',s.DATA_DIR],['iRacing folder',s.IRACING_DIR],['Settings file',s.CONFIG_FILE],
+      ['Read .ibt telemetry',s.IBT_IMPORT?'on':'off'],['History import',s.IBT_HISTORY_IMPORT?'on':'off'],
+      ['Garage 61 token',r.token_set?'set':'not set'],['Pull own sessions from Garage 61',s.G61_SYNC_OWN_SESSIONS?'on':'off'],
+      ['Garage 61 requests today',`${r.api_used} of ${r.api_budget}`],['Local AI wording',s.OLLAMA_ENABLED?'on':'off'],['Version',r.version||'']]
+      .map(([k,v])=>`<div>${esc(k)}</div><div class="mono">${esc(v)}</div>`).join('');
+    for(const e of (r.events||[])){lastEvent=Math.max(lastEvent,e.id);
+      if(!firstPoll){toast(`Report ready. <a href="#" style="color:var(--good)" onclick="openReport('${esc(e.report)}');return false">Open it</a>`);loadSessions()}}
+    firstPoll=false;
+  }catch(e){$('state').textContent='App stopped';$('dot').style.background='#8a8f99'}
+}
+
+async function loadSessions(){
+  const rows=await (await fetch('/api/sessions')).json(); sessionsCache=rows;
+  $('empty').style.display=rows.length?'none':'block';
+  $('sessions').innerHTML=rows.map(r=>`<tr class="click" data-r="${esc(r.report||'')}" data-id="${r.id}">
+    <td class="mono">${esc(r.date)}</td><td>${esc(r.car)}</td><td>${esc(r.track)}</td><td>${esc(r.type)}</td>
+    <td class="mono" style="color:var(--me)">${fmt(r.best)}</td><td class="mono" style="color:var(--good)">${fmt(r.theo)}</td>
+    <td class="mono">${r.sigma!=null?r.sigma.toFixed(2):'--'}</td>
+    <td>${r.pb?'<span class="chip pb">PB</span>':''}${r.track_temp>40?'<span class="chip hot">HOT TRACK</span>':''}<span class="chip src">${r.source==='iracing'?'IBT':'G61'}</span></td></tr>`).join('');
+  document.querySelectorAll('#sessions tr').forEach(tr=>tr.onclick=()=>tr.dataset.r?openReport(tr.dataset.r,tr.dataset.id):rebuild(tr.dataset.id));
+  const last=rows[0]; const c=await combosCache();
+  if(last){const combo=c.find(x=>x.car===last.car&&x.track===last.track)||{};const col=combo.colors||[];
+    $('hero').innerHTML=`<div class="hero" style="--b1:${col[0]||'var(--red)'};--b2:${col[1]||col[0]||'var(--red)'};--tint:${col.length?`color-mix(in srgb,${col[col.length-1]} 35%,#0b0c0f)`:'#171a21'}">
+      <div class="lab">Last session · ${esc(last.type)} · ${esc(last.date)}</div>
+      <div class="t">${esc(last.car)} · ${esc(last.track)}</div>
+      <div class="row"><div class="big mono">${fmt(last.best)}</div>
+      <div><div class="lab">Theoretical</div><div class="mono" style="color:var(--good);font-size:18px">${fmt(last.theo)}</div></div>
+      <div><div class="lab">Reference</div><div class="mono" style="color:var(--ref);font-size:18px">${combo.ref?fmt(combo.ref.lap_time_s):'none yet'}</div></div>
+      ${last.report?`<button class="btn pri" onclick="openReport('${esc(last.report)}',${last.id})">Open report</button>`:''}</div>
+      ${col.length?`<div style="margin-top:10px">${col.map(c=>`<span class="sw" style="background:${c}"></span>`).join('')}<span class="lab" style="margin-left:6px">Colors from your livery</span></div>`:''}</div>`;}
+}
+let _combos=null; async function combosCache(){if(!_combos)_combos=await (await fetch('/api/combos')).json();return _combos}
+async function loadCombos(){
+  _combos=null; const rows=await combosCache();
+  $('combos').innerHTML=rows.map(c=>`<div class="card combo" style="--c1:${(c.colors||[])[0]||'var(--red)'}">
+    <div class="lab">${esc(c.car)}</div><div style="font-weight:600;font-style:italic;font-size:15px">${esc(c.track)}</div>
+    <div class="mono" style="margin:6px 0">Best <span style="color:var(--me)">${fmt(c.best)}</span> · ${c.sessions} sessions · last ${esc(c.last)}</div>
+    <div class="mono" style="font-size:12px">${c.ref?`Reference <span style="color:var(--ref)">${fmt(c.ref.lap_time_s)}</span> ${esc(c.ref.driver)}`:'<span class="muted">No reference lap. Drop a Garage 61 lap CSV on the Sessions page.</span>'}</div>
+    ${(c.colors||[]).length?`<div style="margin-top:8px">${c.colors.map(x=>`<span class="sw" style="background:${x}"></span>`).join('')}</div>`:''}
+    <details style="margin-top:10px"><summary class="lab" style="cursor:pointer">Corner names</summary><div id="cn-${esc(c.track_slug)}" style="margin-top:8px"></div></details></div>`).join('') || '<p class="muted">Cars and tracks show up after your first session.</p>';
+  rows.forEach(c=>{const det=document.getElementById('cn-'+c.track_slug)?.parentElement; if(det) det.addEventListener('toggle',()=>det.open&&loadCorners(c.track_slug))});
+}
+async function loadCorners(slug){
+  const cs=await (await fetch('/api/track/'+encodeURIComponent(slug))).json(); const el=document.getElementById('cn-'+slug);
+  if(!cs.length){el.innerHTML='<span class="muted">Corners are found once a reference lap exists for this track.</span>';return}
+  el.innerHTML=cs.map((c,i)=>`<div style="display:grid;grid-template-columns:70px 1fr;gap:8px;margin:4px 0;align-items:center"><span class="mono muted">${Math.round(c.lap_pct*100)}%</span><input class="cn" value="${esc(c.name)}" data-i="${i}"></div>`).join('')
+    +`<button class="btn" style="margin-top:6px">Save names</button>`;
+  el.querySelector('button').onclick=async()=>{const names=[...el.querySelectorAll('input')].map(i=>i.value);await post('/api/track',{slug,names});toast('Corner names saved. Rebuild a report to see them.')};
+}
+function openReport(name,id){currentReport=id;$('viewerName').textContent=name;$('frame').src='/reports/'+encodeURIComponent(name);$('viewer').classList.add('on');
+  $('rerender').onclick=()=>id&&rebuild(id)}
+function closeReport(){$('viewer').classList.remove('on');$('frame').src='about:blank'}
+async function rebuild(id){toast('Building report...');const r=await post('/api/rerender',{id:+id});if(r.report){openReport(r.report,id);loadSessions()}else toast(r.error||'Could not build that report',false)}
+function openThing(what){post('/api/open',{what})}
+async function runChecks(){$('checks').innerHTML='<tr><td class="muted">Running checks...</td></tr>';
+  const rows=await (await fetch('/api/checks')).json(); const col={PASS:'var(--good)',WARN:'var(--me)',FAIL:'var(--bad)'};
+  $('checks').innerHTML=rows.map(([s,n,d])=>`<tr><td style="color:${col[s]}">${s}</td><td>${esc(n)}</td><td class="muted">${esc(d)}</td></tr>`).join('')}
+function quit(){post('/api/quit');document.body.innerHTML='<div style="padding:40px;font:16px Segoe UI;color:#8a8f99">iRacing AAR stopped. You can close this window.</div>'}
+
+const drop=$('drop');
+['dragenter','dragover'].forEach(e=>document.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add('over')}));
+['dragleave','drop'].forEach(e=>document.addEventListener(e,ev=>{ev.preventDefault();if(e==='drop'||ev.target===drop)drop.classList.remove('over')}));
+document.addEventListener('drop',async ev=>{for(const f of ev.dataTransfer.files){
+  const r=await fetch('/api/upload',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f}).then(r=>r.json());
+  toast(r.ok?`Got ${esc(r.name)}. Reports update in a moment.`:esc(r.error),!!r.ok)}});
+
+poll();loadSessions();setInterval(poll,2000);setInterval(()=>{if($('v-sessions').classList.contains('on'))loadSessions()},30000);
+</script>
+</body>
+</html>

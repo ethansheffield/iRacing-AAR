@@ -26,10 +26,12 @@ def fmt_laptime(s: float | None) -> str:
 
 
 def render(out_path: str | Path, *, title: str, subtitle: str = "", compare: dict | None = None,
-           session: dict | None = None, trend: dict | None = None, coach: dict | None = None) -> Path:
+           session: dict | None = None, trend: dict | None = None, coach: dict | None = None,
+           accent: list[str] | None = None) -> Path:
     """Write the report. Each section dict is produced by its module; None skips the section."""
     html = _env().get_template("report.html.j2").render(
         title=title, subtitle=subtitle, compare=compare, session=session, trend=trend, coach=coach,
+        accent=accent or [],
     )
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)

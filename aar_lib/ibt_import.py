@@ -1,0 +1,235 @@
+"""Turn iRacing .ibt files into the same session-export and lap files the rest of the app already reads.
+
+One iRacing session (subsession) is often split across several .ibt files: a new file starts every time
+you get in the car. Files are grouped by session key, and each group becomes one session export with a
+Run per file (same as Garage 61's 'Run' column). The best lap of the group is saved as telemetry.
+
+Lap rules (no Garage 61 flags exist in an .ibt, so they are derived):
+  lap boundary   Lap counter goes up by one while LapDistPct wraps from about 1 to about 0
+  lap time       SessionTime at the wrap, interpolated between samples
+  out lap        on pit road at the start of the lap      -> 'Pit out'
+  in lap         on pit road at the end of the lap        -> 'Pit in'
+  clean          never off track (PlayerTrackSurface 0) and incident count unchanged
+  discontinuity  reset or tow (Lap counter jumps, LapDistPct jumps, SessionTime gap) -> lap dropped
+Sectors come from the track's own split points in the session info (SplitTimeInfo).
+"""
+from __future__ import annotations
+
+import gzip
+import hashlib
+import re
+from dataclasses import dataclass, field
+from datetime import timedelta
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from . import ibt as ibt_mod
+
+LAP_CHANNELS = ["Speed", "LapDistPct", "Lat", "Lon", "Alt", "Brake", "Throttle", "Clutch", "SteeringWheelAngle",
+                "Gear", "RPM", "LatAccel", "LongAccel", "VertAccel", "Yaw", "YawRate", "Roll", "Pitch",
+                "dcBrakeBias", "dcTractionControl", "dcABS", "FuelLevel"]
+CORNER_CHANNELS = ["speed", "pressure", "rideHeight", "shockDefl", "shockVel", "tempCL", "tempCM", "tempCR"]
+# PlayerTrackSurface -> Garage 61 PositionType (0 unknown, 1 pit lane, 2 pit stall, 3 on track, 4 off track)
+SURFACE_TO_POSITION = {-1: 0, 0: 4, 1: 2, 2: 1, 3: 3}
+SESSION_TYPES = {"practice": "Practice", "open practice": "Practice", "lone practice": "Practice",
+                 "qualify": "Qualifying", "lone qualify": "Qualifying", "open qualify": "Qualifying",
+                 "race": "Race", "warmup": "Warmup", "offline testing": "Test", "time trial": "Time Trial"}
+
+
+@dataclass
+class FileLaps:
+    path: str
+    session_key: str
+    meta: dict
+    laps: list[dict] = field(default_factory=list)
+
+
+def _num(text, default=None):
+    m = re.search(r"-?\d+(\.\d+)?", str(text or ""))
+    return float(m.group()) if m else default
+
+
+def file_meta(t: ibt_mod.IBT) -> dict:
+    si = t.session_info()
+    w = si.get("WeekendInfo", {}) or {}
+    d = si.get("DriverInfo", {}) or {}
+    drivers = d.get("Drivers") or []
+    idx = d.get("DriverCarIdx", 0)
+    me = next((x for x in drivers if x.get("CarIdx") == idx), drivers[idx] if idx < len(drivers) else {})
+    sessions = (si.get("SessionInfo") or {}).get("Sessions") or []
+    snum = int(t.channel("SessionNum")[0]) if t.channel("SessionNum") is not None and t.record_count else 0
+    sess = next((s for s in sessions if s.get("SessionNum") == snum), sessions[0] if sessions else {})
+    stype = SESSION_TYPES.get(str(sess.get("SessionType", "")).lower(), str(sess.get("SessionType") or "Session").title())
+    sectors = [float(s["SectorStartPct"]) for s in (si.get("SplitTimeInfo") or {}).get("Sectors", [])] or [0.0]
+    sub = w.get("SubSessionID") or 0
+    key = f"{w.get('SessionID', 0)}-{sub}-{snum}" if sub else None
+    return {
+        "track": " ".join(x for x in (w.get("TrackDisplayName"), w.get("TrackConfigName")) if x).strip(),
+        "track_length_m": (_num(w.get("TrackLength"), 0) or 0) * 1000,
+        "car": me.get("CarScreenName", "Unknown car"),
+        "car_path": me.get("CarPath", ""),
+        "driver": me.get("UserName", "Me"),
+        "user_id": me.get("UserID"),
+        "session_type": stype,
+        "event_type": w.get("EventType"),
+        "subsession": sub,
+        "session_key": key,
+        "sectors": sorted(sectors),
+        "track_temp_c": _num(w.get("TrackSurfaceTemp")),
+        "air_temp_c": _num(w.get("TrackAirTemp")),
+        "start": t.start,
+    }
+
+
+def _wrap_time(st, pct, i) -> float:
+    """SessionTime when LapDistPct crossed 1 -> 0, between samples i-1 and i."""
+    a, b = float(pct[i - 1]), float(pct[i])
+    span = (1.0 - a) + b
+    frac = (1.0 - a) / span if span > 1e-6 else 0.0
+    return float(st[i - 1] + frac * (st[i] - st[i - 1]))
+
+
+def _cross_time(st, pct, lo, hi, target) -> float | None:
+    seg = pct[lo:hi]
+    j = np.flatnonzero((seg[:-1] < target) & (seg[1:] >= target))
+    if not len(j):
+        return None
+    k = lo + int(j[0])
+    a, b = float(pct[k]), float(pct[k + 1])
+    frac = (target - a) / (b - a) if b > a else 0.0
+    return float(st[k] + frac * (st[k + 1] - st[k]))
+
+
+def laps_from_file(path: str | Path) -> FileLaps:
+    t = ibt_mod.read(path)
+    meta = file_meta(t)
+    key = meta["session_key"] or "file-" + hashlib.sha1(Path(path).name.encode()).hexdigest()[:10]
+    out = FileLaps(str(path), key, meta)
+    if t.record_count < 120:
+        return out
+    lap, pct, st = t.channel("Lap"), t.channel("LapDistPct"), t.channel("SessionTime")
+    surf = t.channel("PlayerTrackSurface")
+    inc = t.channel("PlayerCarMyIncidentCount")
+    pit = t.channel("OnPitRoad")
+    last = t.channel("LapLastLapTime")
+    fuel = t.channel("FuelLevel")
+    ttemp, atemp = t.channel("TrackTempCrew"), t.channel("AirTemp")
+
+    # lap starts: counter +1 with a 1 -> 0 wrap
+    starts = [i for i in range(1, len(lap)) if lap[i] == lap[i - 1] + 1 and pct[i - 1] > 0.9 and pct[i] < 0.1]
+    for a, b in zip(starts, starts[1:]):
+        if lap[b - 1] != lap[a]:
+            continue                                        # reset/tow inside the lap
+        seg_st = st[a:b]
+        if np.any(np.diff(seg_st) > 0.5) or np.any(np.diff(pct[a:b]) < -0.05) or np.any(np.diff(pct[a:b]) > 0.05):
+            continue                                        # discontinuity
+        t0, t1 = _wrap_time(st, pct, a), _wrap_time(st, pct, b)
+        lt = t1 - t0
+        # iRacing's own lap time arrives in LapLastLapTime a moment after the line: take the first NEW value
+        official = -1.0
+        if last is not None:
+            before = float(last[b - 1])
+            win = last[b:min(b + 300, len(last))]
+            changed = np.flatnonzero(np.abs(win - before) > 1e-4)
+            if len(changed):
+                official = float(win[changed[0]])
+        if official > 0 and abs(official - lt) < 0.05:
+            lt = official
+        secs, edges = [], meta["sectors"] + [1.0]
+        times = [t0] + [_cross_time(st, pct, a, b, p) for p in edges[1:-1]] + [t1]
+        for x, y in zip(times, times[1:]):
+            secs.append(None if x is None or y is None else round(y - x, 4))
+        off = bool(np.any(surf[a:b] == 0)) if surf is not None else False
+        incs = bool(inc is not None and inc[b - 1] > inc[a])
+        out.laps.append({
+            "lap": int(lap[a]), "lap_time_s": round(lt, 4), "start_idx": a, "end_idx": b,
+            "started_at": (meta["start"] + timedelta(seconds=float(st[a] - st[0]))).isoformat() if meta["start"] else None,
+            "clean": not off and not incs, "pit_out": bool(pit is not None and pit[a]),
+            "pit_in": bool(pit is not None and pit[b - 1]), "sectors": secs,
+            "track_temp": float(np.mean(ttemp[a:b])) if ttemp is not None else meta["track_temp_c"],
+            "air_temp": float(np.mean(atemp[a:b])) if atemp is not None else meta["air_temp_c"],
+            "fuel_level": float(fuel[a]) if fuel is not None else None,
+            "fuel_used": float(fuel[a] - fuel[b - 1]) if fuel is not None else None,
+        })
+    out._ibt = t
+    return out
+
+
+def lap_frame(t: ibt_mod.IBT, a: int, b: int) -> pd.DataFrame:
+    """One lap's telemetry with Garage 61 CSV column names, so the existing analysis reads it unchanged."""
+    cols = {}
+    for name in LAP_CHANNELS:
+        c = t.channel(name)
+        if c is not None:
+            cols[name] = c[a:b]
+    abs_ = t.channel("BrakeABSactive")
+    if abs_ is not None:
+        cols["ABSActive"] = abs_[a:b].astype(int)
+    surf = t.channel("PlayerTrackSurface")
+    if surf is not None:
+        cols["PositionType"] = np.vectorize(lambda v: SURFACE_TO_POSITION.get(int(v), 0))(surf[a:b])
+    for corner in ("LF", "RF", "LR", "RR"):
+        for ch in CORNER_CHANNELS:
+            c = t.channel(f"{corner}{ch}")
+            if c is not None:
+                cols[f"{corner}{ch}"] = c[a:b]
+    df = pd.DataFrame(cols)
+    # one extra sample of the next lap, like the website export (the loader trims it)
+    return df
+
+
+def safe(text: str) -> str:
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(text or "")).replace(" - ", " _ ").strip() or "unknown"
+
+
+def lap_label(t: float) -> str:
+    m, s = divmod(t, 60)
+    return f"{int(m):02d}.{s:06.3f}"
+
+
+def build_group(files: list[FileLaps], driver_name: str, out_dir: str | Path) -> list[Path]:
+    """Write one session export and the best lap's telemetry for a group of files from one session."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    files = sorted(files, key=lambda f: f.meta["start"] or 0)
+    meta = files[0].meta
+    key = files[0].session_key
+    tag = hashlib.sha1(key.encode()).hexdigest()[:10]
+    n_sec = max((len(l["sectors"]) for f in files for l in f.laps), default=0)
+    rows = []
+    for run, f in enumerate(files, start=1):
+        for l in f.laps:
+            r = {"Run": run, "Lap": 0 if l["pit_out"] else l["lap"], "Lap time": l["lap_time_s"],
+                 "Started at": l["started_at"], "Driver": driver_name, "Clean": int(l["clean"]),
+                 "Pit in": int(l["pit_in"]), "Pit out": int(l["pit_out"]), "Track temp": l["track_temp"],
+                 "Air temperature": l["air_temp"], "Fuel level": l["fuel_level"], "Fuel used": l["fuel_used"]}
+            for i in range(n_sec):
+                v = l["sectors"][i] if i < len(l["sectors"]) else None
+                r[f"Sector {i + 1}"] = "" if v is None else v
+            rows.append(r)
+    written: list[Path] = []
+    if not rows:
+        return written
+    start = meta["start"].strftime("%Y-%m-%d-%H-%M-%S") if meta["start"] else "0000-00-00-00-00-00"
+    exp = out_dir / f"iRacing - {meta['session_type']} - Export - {start} - {tag}.csv"
+    pd.DataFrame(rows).to_csv(exp, index=False)
+    written.append(exp)
+
+    # best lap: clean and not a pit lap first, otherwise best timed lap
+    cands = [(f, l) for f in files for l in f.laps if not l["pit_in"] and not l["pit_out"]]
+    clean = [c for c in cands if c[1]["clean"]]
+    pool = clean or cands
+    if pool:
+        f, l = min(pool, key=lambda c: c[1]["lap_time_s"])
+        t = getattr(f, "_ibt", None) or ibt_mod.read(f.path)
+        df = lap_frame(t, l["start_idx"], l["end_idx"])
+        lap_id = f"ibt-{tag}-R{files.index(f) + 1}L{l['lap']}"
+        name = (f"iRacing - {safe(driver_name)} - {safe(meta['car'])} - {safe(meta['track'])} - "
+                f"{lap_label(l['lap_time_s'])} - {lap_id}.csv.gz")
+        p = out_dir / name
+        with gzip.open(p, "wt", newline="", encoding="utf-8") as fh:
+            df.to_csv(fh, index=False, float_format="%.6g")
+        written.append(p)
+    return written

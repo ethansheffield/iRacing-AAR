@@ -1,34 +1,31 @@
-iRacing After Action Report - install on Windows
+iRacing After Action Report - Windows
 
-1. Unzip this folder somewhere permanent, for example C:\Users\<you>\iracing-aar
-   (not Downloads, and not inside OneDrive).
-2. Double-click install.bat.
+INSTALL OR UPDATE
+1. Close the app if it is open (or, on older versions, double-click "Stop iRacing AAR").
+2. Unzip into your iracing-aar folder (choose Replace) and double-click install.bat.
    If Windows shows "Windows protected your PC": More info, then Run anyway.
-3. Answer the prompts:
-   - your name as Garage 61 shows it
-   - your Garage 61 personal access token (paste, input is hidden)
-   - whether to start with Windows
-   The installer finds Python 3.11+ (or offers to install 3.12 with winget), installs the
-   packages into a private .venv folder, checks the token, makes desktop shortcuts and can
-   pull your last 14 days of sessions right away.
-4. Double-click "iRacing AAR" on the desktop. A small window shows what it is doing:
-   Watching, On track, Session over (with a countdown), Syncing, Report ready.
-   Keep it open while you drive. Closing the window stops the app.
-   Leave the session and about 2 minutes later the report opens in your browser.
+3. The installer checks Python, installs packages, asks for your name and (optionally) your
+   Garage 61 token, and makes a desktop shortcut.
 
-Needs: the Garage 61 agent running while you drive (that is what uploads your laps).
+USING IT
+Double-click "iRacing AAR" on the desktop. A window opens (it is a small local web page in its own
+Edge window). Keep it open while you drive. Closing it stops everything.
+  Sessions          every session, newest first. Click one to open its report inside the app.
+                    Drop a Garage 61 lap CSV anywhere on the window to make it the reference lap.
+  Cars and tracks   best laps, reference laps, livery colors, rename corners.
+  History import    reads your older iRacing telemetry files in the background (pauses while you drive).
+  Settings          where things live, edit settings, run health checks.
+After you leave a session, the report is ready in about a minute and Windows shows a notification.
 
-Stop it:        close the window
-Health check:   Checks button in the window, or: .venv\Scripts\python.exe aar.py doctor
-Reports:        "iRacing AAR reports" on the desktop, or the reports folder
-Log:            data\aar.log
-Settings:       config.py (updates never touch it)
-Update:         close the window, unzip the new version over this folder, run install.bat again
-                (data, reports and config.py are kept)
-API use:        about 3 requests per session. Hard caps: 25 per sync, 150 per day (config.py).
-                Nothing is called while you sit idle with iRacing detection working.
-Remove:         uninstall.bat, then delete the folder
+WHERE THINGS LIVE
+Your laps:       Documents\iRacing\telemetry (iRacing's .ibt files, only ever read)
+Everything else: Documents\iRacing AAR (settings, history database, reports, corner names)
+Updates and reinstalls never touch Documents\iRacing AAR, and each .ibt file is read only once.
 
-Reference laps: add Garage 61 lap ids to REFERENCE_LAP_IDS in config.py, or drop a
-reference lap CSV downloaded from the Garage 61 website into data\inbox.
-Corner names:   rename C1, C2... in data\tracks\<track>.json once.
+GARAGE 61
+Optional. Your own laps come from iRacing directly, so normal use makes no Garage 61 requests.
+The token is only used to fetch reference laps by id (REFERENCE_LAP_IDS in settings), or for your
+sessions driven elsewhere if you switch G61_SYNC_OWN_SESSIONS on. Hard caps: 25 per sync, 150 per day.
+
+NEEDS
+iRacing set to save telemetry: irsdkEnableDisk=1 in Documents\iRacing\app.ini (yours already is).

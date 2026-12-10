@@ -1,6 +1,7 @@
-"""Your settings for iracing-aar. This file is yours: updates never overwrite it.
+"""Your settings for iracing-aar. Lives in Documents/iRacing AAR/config.py, so updates never touch it.
 
-Created from config.example.py on first run (or by the installer). Edit the values below, then restart the app.
+Created from the app's config.example.py on first run. Edit the values below, then restart the app.
+Settings missing here fall back to the defaults in config.example.py.
 """
 # ===================== SETTINGS =====================
 MY_DRIVER_NAME = "Ethan Sheffield"
@@ -22,12 +23,18 @@ SYNC_DELAY_AFTER_SESSION_S = 90     # wait for the Garage 61 agent to upload aft
 SYNC_RETRY_MINUTES = 10             # keep checking this long if the laps are not there yet
 POLL_MINUTES = 30                   # timed sync, only used when iRacing detection is not available
 
-INBOX_DIR = "data/inbox"
-SAMPLES_DIR = "data/samples"
-TRACKS_DIR = "data/tracks"
-PROCESSED_DIR = "data/processed"
-REPORTS_DIR = "reports"
-DB_PATH = "data/aar.db"
+# Where things live. Blank means the default: Documents/iRacing AAR and Documents/iRacing.
+DATA_DIR = ""
+IRACING_DIR = ""
+
+# Your own laps come from iRacing's telemetry files (.ibt). No Garage 61 calls needed for them.
+IBT_IMPORT = True
+IBT_HISTORY_IMPORT = True           # read older .ibt files in the background while you are not driving
+IBT_SECONDS_BETWEEN_FILES = 2       # keeps the background import gentle on your PC
+
+# Garage 61 API: off by default now that your laps come from .ibt files. Turn on to also pull sessions
+# you drove elsewhere, or to fetch reference laps by id. Dropping a Garage 61 CSV into the app works either way.
+G61_SYNC_OWN_SESSIONS = False
 
 GRID_POINTS = 4000
 CORNER_PROMINENCE_KPH = 6

@@ -2,7 +2,7 @@
 
 Self-hosted after-action reports for iRacing, built on Garage 61 data. Single user.
 
-Drop Garage 61 CSV exports into `data/inbox/`, run one command, get an HTML debrief per session:
+Reads your iRacing telemetry (.ibt) automatically and builds an HTML debrief per session:
 where you lost time against a reference lap, per-corner braking/apex/exit numbers, consistency,
 trend vs previous sessions on the same car and track, and one fix / one stop / next-session focus.
 

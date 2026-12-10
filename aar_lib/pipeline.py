@@ -25,6 +25,8 @@ class Cfg:
     spacing: int = 40
     slow_cutoff_pct: float = 107
     coach: dict | None = None      # coaching config, used by W4
+    iracing_dir: str | None = None # for livery colors
+    cars_dir: str | None = None
 
 
 def _move(path: Path, processed_dir: str) -> Path:
@@ -55,7 +57,7 @@ def _compare_lap(con, cfg: Cfg, lap_row: dict, ref: dict) -> dict | None:
 def run(cfg: Cfg, log=print) -> list[Path]:
     con = db.connect(cfg.db_path)
     inbox = Path(cfg.inbox_dir)
-    files = sorted(p for p in inbox.glob("*.csv")) if inbox.exists() else []
+    files = sorted([*inbox.glob("*.csv"), *inbox.glob("*.csv.gz")]) if inbox.exists() else []
     if not files:
         log(f"Inbox empty: {inbox}")
         return []
@@ -81,6 +83,7 @@ def run(cfg: Cfg, log=print) -> list[Path]:
             continue
         sid = db.upsert_session(con, export_file=Path(m["path"]).name, session_type=m["session_type"],
                                 stats=sess["stats"], laps=sess["laps"])
+        con.execute("UPDATE sessions SET source=? WHERE id=?", (m.get("source", "garage61"), sid))
         touched_sessions.add(sid)
         moved = _move(Path(m["path"]), cfg.processed_dir)
         con.execute("INSERT OR REPLACE INTO session_files VALUES (?,?)", (sid, str(moved)))
@@ -125,7 +128,16 @@ def _ingest_lap(con, cfg: Cfg, m: dict, touched_sessions: set, combos_with_new_r
     moved = _move(Path(m["path"]), cfg.processed_dir)
     db.upsert_lap(con, m, is_own=own, source_file=str(moved))
     if own:
-        sid = db.link_lap_to_session(con, m["lap_id"], m["lap_time_s"])
+        sid = None
+        if m["lap_id"].startswith("ibt-"):          # ibt-<tag>-R<run>L<lap>: tag names its session export
+            tag = m["lap_id"].split("-")[1]
+            row = con.execute("SELECT id FROM sessions WHERE export_file LIKE ?", (f"% - {tag}.csv",)).fetchone()
+            if row:
+                sid = row["id"]
+                con.execute("UPDATE laps SET session_id=? WHERE lap_id=?", (sid, m["lap_id"]))
+                con.commit()
+        if sid is None:
+            sid = db.link_lap_to_session(con, m["lap_id"], m["lap_time_s"])
         if sid:
             db.set_session_combo(con, sid, m["car"], m["track"], m["combo"])
             touched_sessions.add(sid)
@@ -155,7 +167,18 @@ def render_session(con, cfg: Cfg, sid: int, log=print) -> Path | None:
     if lap and ref:
         comp = _compare_lap(con, cfg, lap, ref)
 
+    if s["combo"] and s.get("source") == "ibt":
+        # the same session may also have come in from Garage 61 earlier: keep the richer .ibt one
+        con.execute("""UPDATE sessions SET hidden=1 WHERE source IS NOT 'ibt' AND combo=? AND id<>?
+                       AND ABS(julianday(started_at) - julianday(?)) * 1440 < 20""", (s["combo"], sid, s["started_at"]))
+        con.commit()
     trend_section = build_trend(con, s) if s["combo"] else None
+    accent = None
+    if cfg.iracing_dir and cfg.cars_dir:
+        car_row = con.execute("SELECT * FROM car_info WHERE car=?", (s["car"],)).fetchone()
+        if car_row:
+            from . import livery
+            accent = livery.colors_for(cfg.cars_dir, cfg.iracing_dir, car_row["car_path"], car_row["user_id"])
 
     coach = None
     if cfg.coach is not None and comp:
@@ -170,7 +193,7 @@ def render_session(con, cfg: Cfg, sid: int, log=print) -> Path | None:
     if not comp:
         sub += ". No reference lap for this car and track yet: drop one into the inbox." if not ref else ""
     path = report.render(Path(cfg.reports_dir) / name, title=f"{car} at {track}", subtitle=sub,
-                         compare=comp, session=sess, trend=trend_section, coach=coach)
+                         compare=comp, session=sess, trend=trend_section, coach=coach, accent=accent)
     log(f"Report: {path}")
     return path
 

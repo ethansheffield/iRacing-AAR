@@ -9,9 +9,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-_PREFIX = "Garage 61 - "
+_PREFIXES = {"Garage 61 - ": "garage61", "iRacing - ": "ibt"}
 _LAP_TIME_RE = re.compile(r"^(\d{1,2})\.(\d{2})\.(\d{3})$")
-_EXPORT_RE = re.compile(r"^(?P<type>.+?) - Export - (?P<ts>\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2})$")
+_EXPORT_RE = re.compile(r"^(?P<type>.+?) - Export - (?P<ts>\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2})(?: - (?P<tag>[0-9a-f]+))?$")
 
 
 def slug(text: str) -> str:
@@ -35,19 +35,28 @@ def parse_g61_filename(path: str | Path) -> dict:
     Upload tools sometimes prefix the name with '<id>-' and swap spaces for underscores; both are handled.
     """
     p = Path(path)
-    name = unicodedata.normalize("NFC", p.stem)
+    stem = p.name
+    for ext in (".csv.gz", ".csv"):
+        if stem.lower().endswith(ext):
+            stem = stem[: -len(ext)]
+            break
+    name = unicodedata.normalize("NFC", stem)
     name = re.sub(r"^[0-9a-f]{8}-", "", name)  # upload id prefix
     if "_-_" in name:
         name = name.replace("_-_", " - ").replace("_", " ")
-    if not name.startswith(_PREFIX):
+    prefix = next((pre for pre in _PREFIXES if name.startswith(pre)), None)
+    if not prefix:
         return {"kind": "unknown", "path": str(p)}
-    body = name[len(_PREFIX):]
+    source = _PREFIXES[prefix]
+    body = name[len(prefix):]
 
     m = _EXPORT_RE.match(body)
     if m:
         return {
             "kind": "session_export",
             "path": str(p),
+            "source": source,
+            "tag": m.group("tag"),
             "session_type": m.group("type"),
             "exported_at": datetime.strptime(m.group("ts"), "%Y-%m-%d-%H-%M-%S"),
         }
@@ -62,6 +71,7 @@ def parse_g61_filename(path: str | Path) -> dict:
             return {
                 "kind": "lap",
                 "path": str(p),
+                "source": source,
                 "driver": driver,
                 "car": car,
                 "track": track,
@@ -73,6 +83,8 @@ def parse_g61_filename(path: str | Path) -> dict:
 
 
 def is_own_lap(meta: dict, my_driver_name: str) -> bool:
+    if meta.get("source") == "ibt":
+        return True                      # .ibt files only ever contain your own driving
     return slug(meta.get("driver", "")) == slug(my_driver_name)
 
 

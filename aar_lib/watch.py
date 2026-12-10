@@ -183,7 +183,7 @@ def run_watch(wcfg: WatchCfg, do_sync, do_run, inbox_dir: str, log=print, sleep=
                 next_poll = now + wcfg.poll_minutes * 60 if not ir.available else float("inf")
 
             if now >= next_inbox and not was_driving and not pending_since:
-                if any(Path(inbox_dir).glob("*.csv")):
+                if any(Path(inbox_dir).glob("*.csv")) or any(Path(inbox_dir).glob("*.csv.gz")):
                     reports = _process(do_run, wcfg, log)
                     if reports:
                         set_state("ready", report=str(reports[0]))

@@ -55,6 +55,10 @@ CREATE TABLE IF NOT EXISTS refs (
   lap_id TEXT NOT NULL, lap_time_s REAL, driver TEXT, set_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS car_info (
+  car TEXT PRIMARY KEY, car_path TEXT, user_id INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS focus_blocks (
   id INTEGER PRIMARY KEY,
   combo TEXT NOT NULL, flag_id TEXT NOT NULL, corner_name TEXT,
@@ -74,10 +78,17 @@ def now() -> str:
 def connect(path: str | Path) -> sqlite3.Connection:
     if str(path) != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(path)
+    con = sqlite3.connect(path, timeout=30, check_same_thread=False)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
+    if str(path) != ":memory:":
+        con.execute("PRAGMA journal_mode=WAL")       # the app reads while background work writes
     con.executescript(SCHEMA)
+    cols = {r[1] for r in con.execute("PRAGMA table_info(sessions)")}
+    if "hidden" not in cols:
+        con.execute("ALTER TABLE sessions ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+    if "source" not in cols:
+        con.execute("ALTER TABLE sessions ADD COLUMN source TEXT")
     if con.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 0:
         con.execute("INSERT INTO schema_version VALUES (?)", (SCHEMA_VERSION,))
     con.commit()
@@ -183,7 +194,7 @@ def trend(con, combo: str, upto_session_id: int, n: int = 5) -> dict:
     """Last n sessions on this combo up to and including upto_session_id, oldest first,
     plus per-corner time lost for each session's best own lap against the CURRENT reference."""
     this = session(con, upto_session_id)
-    rows = con.execute("""SELECT * FROM sessions WHERE combo=? AND started_at <= ?
+    rows = con.execute("""SELECT * FROM sessions WHERE combo=? AND started_at <= ? AND hidden = 0
                           ORDER BY started_at DESC LIMIT ?""", (combo, this["started_at"], n)).fetchall()
     sess = [dict(r) for r in reversed(rows)]
     ref = reference_for(con, combo)

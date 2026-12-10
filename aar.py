@@ -11,8 +11,7 @@ python aar.py stop                  stop a running watcher
 python aar.py ui                    status window; the app runs while it is open
 python aar.py doctor [--offline]    health checks (one API call unless --offline)
 """
-# Settings live in config.py (created from config.example.py on first run). Updates never overwrite config.py.
-
+# Settings live in Documents/iRacing AAR/config.py (created on first run). Updates never touch that folder.
 
 import argparse
 import os
@@ -20,23 +19,39 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-os.chdir(Path(__file__).resolve().parent)   # relative paths in config.py are relative to this folder
+APP_DIR = Path(__file__).resolve().parent
+os.chdir(APP_DIR)
+sys.path.insert(0, str(APP_DIR))
 
-if not Path("config.py").exists():
-    import shutil
-    shutil.copy("config.example.py", "config.py")
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import *  # noqa: E402,F401,F403  all settings constants
-import config as _config  # noqa: E402
+from aar_lib import paths as _paths  # noqa: E402
 
-# Settings added in newer versions fall back to the example defaults if your config.py predates them.
-import importlib.util as _ilu  # noqa: E402
-_spec = _ilu.spec_from_file_location("_cfg_defaults", "config.example.py")
-_defaults = _ilu.module_from_spec(_spec)
-_spec.loader.exec_module(_defaults)
-for _k in dir(_defaults):
-    if _k.isupper() and not hasattr(_config, _k):
-        globals()[_k] = getattr(_defaults, _k)
+
+def _load_settings() -> dict:
+    """Defaults from config.example.py, overridden by your config.py in the data folder."""
+    cfg: dict = {}
+    exec(compile((APP_DIR / "config.example.py").read_text(encoding="utf-8"), "config.example.py", "exec"), cfg)
+    data_dir = _paths.default_data_dir()
+    _paths.migrate_from_app_folder(APP_DIR, data_dir, log=lambda m: None)
+    user = data_dir / "config.py"
+    if not user.exists():
+        data_dir.mkdir(parents=True, exist_ok=True)
+        old = APP_DIR / "config.py"
+        user.write_text((old if old.exists() else APP_DIR / "config.example.py").read_text(encoding="utf-8"), encoding="utf-8")
+    exec(compile(user.read_text(encoding="utf-8"), str(user), "exec"), cfg)
+    cfg = {k: v for k, v in cfg.items() if k.isupper()}
+    root = Path(cfg.get("DATA_DIR") or data_dir)
+    cfg.update(
+        CONFIG_FILE=str(user), DATA_DIR=str(root),
+        IRACING_DIR=str(cfg.get("IRACING_DIR") or _paths.default_iracing_dir()),
+        INBOX_DIR=str(root / "inbox"), PROCESSED_DIR=str(root / "processed"), FAILED_DIR=str(root / "failed"),
+        TRACKS_DIR=str(root / "tracks"), REPORTS_DIR=str(root / "reports"), DB_PATH=str(root / "aar.db"),
+        LOG_FILE=str(root / "aar.log"), LOCK_FILE=str(root / "watch.lock"), STOP_FILE=str(root / "watch.stop"),
+        API_SAMPLES_DIR=str(root / "api-samples"),
+    )
+    return cfg
+
+
+globals().update(_load_settings())
 
 from aar_lib import report
 from aar_lib.compare import build_compare
@@ -72,7 +87,8 @@ def _cfg() -> pipeline.Cfg:
     return pipeline.Cfg(my_driver_name=MY_DRIVER_NAME, inbox_dir=INBOX_DIR, processed_dir=PROCESSED_DIR,
                         tracks_dir=TRACKS_DIR, reports_dir=REPORTS_DIR, db_path=DB_PATH,
                         grid_points=GRID_POINTS, prominence_kph=CORNER_PROMINENCE_KPH,
-                        spacing=CORNER_MIN_SPACING, slow_cutoff_pct=SLOW_LAP_CUTOFF_PCT, coach=coach)
+                        spacing=CORNER_MIN_SPACING, slow_cutoff_pct=SLOW_LAP_CUTOFF_PCT, coach=coach,
+                        iracing_dir=IRACING_DIR, cars_dir=str(Path(DATA_DIR) / "cars"))
 
 
 def cmd_run(a) -> None:
@@ -88,8 +104,8 @@ def cmd_report(a) -> None:
     pipeline.render_session(con, cfg, a.session_id)
 
 
-LOG_FILE = "data/aar.log"
-STATUS: dict = {}          # shared with the status window: live API client, etc.
+STATUS: dict = {}
+VERSION = "2.0"          # shared with the status window: live API client, etc.
 
 
 def log(msg: str) -> None:
@@ -101,15 +117,28 @@ def log(msg: str) -> None:
         f.write(line + "\n")
 
 
-def _sync(save_raw: bool = False) -> int:
-    from aar_lib import sync as sync_mod
+def _sync(save_raw: bool = False, logger=None) -> int:
+    """New laps from .ibt files (no API), then Garage 61 only if switched on or a reference id is pending."""
+    lg = logger or log
+    n = 0
     con = db.connect(DB_PATH)
-    files = sync_mod.sync(con, token=G61_TOKEN, inbox_dir=INBOX_DIR, base_url=G61_BASE_URL, days=G61_SYNC_DAYS,
-                          max_requests=G61_MAX_REQUESTS_PER_RUN, reference_lap_ids=REFERENCE_LAP_IDS,
-                          save_raw_dir="data/api-samples" if save_raw else None, log=log,
-                          daily_budget=G61_DAILY_REQUEST_BUDGET, min_interval_s=G61_MIN_SECONDS_BETWEEN_REQUESTS,
-                          status=STATUS)
-    return len(files)
+    if IBT_IMPORT:
+        from aar_lib import ibt_sync
+        n += ibt_sync.new_sessions(con, iracing_dir=IRACING_DIR, inbox_dir=INBOX_DIR, driver_name=MY_DRIVER_NAME, log=lg)
+    if G61_TOKEN and (G61_SYNC_OWN_SESSIONS or save_raw or _refs_pending(con)):
+        from aar_lib import sync as sync_mod
+        files = sync_mod.sync(con, token=G61_TOKEN, inbox_dir=INBOX_DIR, base_url=G61_BASE_URL, days=G61_SYNC_DAYS,
+                              max_requests=G61_MAX_REQUESTS_PER_RUN, reference_lap_ids=REFERENCE_LAP_IDS,
+                              save_raw_dir=API_SAMPLES_DIR if save_raw else None, log=lg,
+                              daily_budget=G61_DAILY_REQUEST_BUDGET, min_interval_s=G61_MIN_SECONDS_BETWEEN_REQUESTS,
+                              status=STATUS, own_sessions=bool(G61_SYNC_OWN_SESSIONS or save_raw))
+        n += len(files)
+    return n
+
+
+def _refs_pending(con) -> bool:
+    have = {r["lap_id"] for r in con.execute("SELECT lap_id FROM laps")}
+    return any(lid not in have for lid in REFERENCE_LAP_IDS)
 
 
 def cmd_sync(a) -> None:
@@ -125,13 +154,13 @@ def cmd_check_api(a) -> None:
     me = api.me()
     log(f"Token OK: {driver_name_safe(me)} ({me.get('subscriptionPlan')}), permissions: {', '.join(me.get('apiPermissions', []))}")
     n = _sync(save_raw=True)
-    log(f"Sync test pulled {n} file(s). Raw API responses saved in data/api-samples for checking.")
+    log(f"Sync test pulled {n} file(s). Raw API responses saved in {API_SAMPLES_DIR} for checking.")
 
 
 def cmd_watch(a) -> None:
     from aar_lib.watch import WatchCfg, run_watch
     wcfg = WatchCfg(sync_delay_s=SYNC_DELAY_AFTER_SESSION_S, retry_minutes=SYNC_RETRY_MINUTES,
-                    poll_minutes=POLL_MINUTES, auto_open=AUTO_OPEN_REPORT)
+                    poll_minutes=POLL_MINUTES, auto_open=AUTO_OPEN_REPORT, lock_file=LOCK_FILE, stop_file=STOP_FILE)
     try:
         run_watch(wcfg, do_sync=_sync if G61_TOKEN else (lambda: 0),
                   do_run=lambda: pipeline.run(_cfg(), log=log), inbox_dir=INBOX_DIR, log=log)
@@ -151,59 +180,22 @@ def cmd_doctor(a) -> None:
 
 
 def cmd_ui(a) -> None:
-    import threading
-    from aar_lib import doctor
+    from aar_lib import app
     from aar_lib.sync import requests_today
-    from aar_lib.ui import App
-    from aar_lib.watch import WatchCfg, run_watch
 
-    stop_event, sync_now = threading.Event(), threading.Event()
-    wcfg = WatchCfg(sync_delay_s=SYNC_DELAY_AFTER_SESSION_S, retry_minutes=SYNC_RETRY_MINUTES,
-                    poll_minutes=POLL_MINUTES, auto_open=AUTO_OPEN_REPORT)
-    ui_log = {"fn": None}
-    file_log = log
-
-    def both(msg):
-        file_log(msg)
-        if ui_log["fn"]:
-            ui_log["fn"](f"{datetime.now():%H:%M:%S}  {msg}")
-
-    def start_watch(on_log, on_state):
-        ui_log["fn"] = on_log
+    def api_used():
         try:
-            run_watch(wcfg, do_sync=lambda: _sync_logged(both) if G61_TOKEN else 0,
-                      do_run=lambda: pipeline.run(_cfg(), log=both), inbox_dir=INBOX_DIR, log=both,
-                      stop_event=stop_event, sync_now=sync_now, on_state=on_state)
-        except Exception as e:
-            import traceback
-            both("Watcher crashed: " + "".join(traceback.format_exception(e)))
-            on_state("error", {"message": f"Crashed: {e}. See data/aar.log"})
-
-    def api_status():
-        try:
-            used = requests_today(db.connect(DB_PATH))
+            return requests_today(db.connect(DB_PATH))
         except Exception:
-            used = 0
-        api = STATUS.get("api")
-        return used, dict(api.headroom) if api else {}
+            return 0
 
-    App(start_watch=start_watch, request_sync=sync_now.set, stop=stop_event.set,
-        run_checks=lambda: doctor.run(_settings(), online=True), reports_dir=REPORTS_DIR, log_file=LOG_FILE,
-        api_status=api_status, budget=G61_DAILY_REQUEST_BUDGET).run()
-
-
-def _sync_logged(logger) -> int:
-    global log
-    old, log = log, logger
-    try:
-        return _sync()
-    finally:
-        log = old
+    settings = _settings()
+    app.run_app(settings, sync_fn=lambda: _sync(), api_used=api_used, version=VERSION)
 
 
 def cmd_stop(a) -> None:
-    Path("data").mkdir(exist_ok=True)
-    Path("data/watch.stop").write_text("stop")
+    Path(STOP_FILE).parent.mkdir(parents=True, exist_ok=True)
+    Path(STOP_FILE).write_text("stop")
     print("Stop requested. The watcher exits within a few seconds.")
 
 

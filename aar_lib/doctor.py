@@ -42,9 +42,29 @@ def run(cfg: dict, online: bool = True) -> list[tuple[str, str, str]]:
     out.append(_check("Packages", packages))
 
     def window():
-        importlib.import_module("tkinter")
-        return "PASS", "status window available"
-    out.append(_check("Window (tkinter)", window))
+        from .app import find_edge
+        if not sys.platform.startswith("win"):
+            return "WARN", "not Windows: the app opens in your default browser"
+        return ("PASS", "Microsoft Edge found for the app window") if find_edge() else \
+            ("WARN", "Edge not found: the app opens in your default browser, use Quit to stop it")
+    out.append(_check("App window", window))
+
+    def telemetry():
+        folder = Path(cfg.get("IRACING_DIR", "")) / "telemetry"
+        if not folder.exists():
+            return "FAIL", f"no iRacing telemetry folder at {folder}"
+        n = len(list(folder.glob("*.ibt")))
+        return ("PASS", f"{n} .ibt files in {folder}") if n else ("WARN", "no .ibt files yet. Set irsdkEnableDisk=1 in iRacing's app.ini")
+    out.append(_check("iRacing telemetry", telemetry))
+
+    def ibt_setting():
+        ini = Path(cfg.get("IRACING_DIR", "")) / "app.ini"
+        if not ini.exists():
+            return "WARN", "iRacing app.ini not found"
+        on = any(l.split(";")[0].strip().replace(" ", "") == "irsdkEnableDisk=1" for l in ini.read_text(errors="ignore").splitlines())
+        return ("PASS", "iRacing saves telemetry automatically") if on else \
+            ("WARN", "iRacing only saves telemetry when you press Alt+L. Set irsdkEnableDisk=1 in app.ini")
+    out.append(_check("Telemetry recording", ibt_setting))
 
     def iracing():
         if not sys.platform.startswith("win"):
@@ -67,13 +87,12 @@ def run(cfg: dict, online: bool = True) -> list[tuple[str, str, str]]:
 
     def settings():
         problems = []
-        if not cfg.get("G61_TOKEN"):
-            problems.append("G61_TOKEN empty (run install.bat or edit config.py)")
         if not cfg.get("MY_DRIVER_NAME"):
             problems.append("MY_DRIVER_NAME empty")
-        if not Path("config.py").exists():
-            problems.append("config.py missing")
-        return ("FAIL", "; ".join(problems)) if problems else ("PASS", f"driver '{cfg['MY_DRIVER_NAME']}', token set")
+        if not Path(cfg.get("CONFIG_FILE", "config.py")).exists():
+            problems.append("settings file missing")
+        tok = "Garage 61 token set" if cfg.get("G61_TOKEN") else "no Garage 61 token (optional)"
+        return ("FAIL", "; ".join(problems)) if problems else ("PASS", f"driver '{cfg['MY_DRIVER_NAME']}', {tok}")
     out.append(_check("Settings", settings))
 
     def folders():

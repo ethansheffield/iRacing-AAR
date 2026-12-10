@@ -138,7 +138,8 @@ def _best_lap(laps: list[dict]) -> dict | None:
 
 def sync(con, *, token: str, inbox_dir: str, base_url: str, days: int, max_requests: int,
          reference_lap_ids: list[str] | None = None, save_raw_dir: str | None = None, log=print,
-         daily_budget: int = 150, min_interval_s: float = 1.5, status: dict | None = None) -> list[Path]:
+         daily_budget: int = 150, min_interval_s: float = 1.5, status: dict | None = None,
+         own_sessions: bool = True) -> list[Path]:
     con.executescript(SYNC_SCHEMA)
     api = G61(token, base_url, max_requests=max_requests, log=log, min_interval_s=min_interval_s,
               spend=make_spender(con, daily_budget))
@@ -172,7 +173,7 @@ def sync(con, *, token: str, inbox_dir: str, base_url: str, days: int, max_reque
     started = datetime.now(timezone.utc)
 
     try:
-        events = api.events_since(since)
+        events = api.events_since(since) if own_sessions else []
         for ev in sorted(events, key=lambda e: e.get("startedAt") or ""):
             known = con.execute("SELECT lap_count FROM synced_events WHERE event_id=?", (ev["id"],)).fetchone()
             if known and known["lap_count"] == ev.get("lapCount"):
@@ -222,8 +223,9 @@ def sync(con, *, token: str, inbox_dir: str, base_url: str, days: int, max_reque
                 log(f"Reference lap {lap_id} not reachable through the API ({e}). Download it from the website "
                     f"into the inbox instead.")
     finally:
-        con.execute("INSERT OR REPLACE INTO sync_state VALUES ('last_sync', ?)", (started.isoformat(),))
-        con.commit()
+        if own_sessions:
+            con.execute("INSERT OR REPLACE INTO sync_state VALUES ('last_sync', ?)", (started.isoformat(),))
+            con.commit()
     return written
 
 
