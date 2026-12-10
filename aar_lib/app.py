@@ -70,22 +70,27 @@ class Core:
     def driving(self) -> bool:
         return self.state["name"] in ("driving", "waiting", "syncing")
 
-    def cfg(self, coach: bool = True) -> pipeline.Cfg:
+    def cfg(self, coach: bool = True, inbox: str | None = None) -> pipeline.Cfg:
         s = self.s
         c = None
         if coach and s.get("COACH_ENABLED", True):
             c = {"ollama_enabled": s["OLLAMA_ENABLED"], "ollama_url": s["OLLAMA_URL"],
                  "ollama_model": s["OLLAMA_MODEL"], "ollama_timeout_s": s["OLLAMA_TIMEOUT_S"]}
-        return pipeline.Cfg(my_driver_name=s["MY_DRIVER_NAME"], inbox_dir=s["INBOX_DIR"],
+        return pipeline.Cfg(my_driver_name=s["MY_DRIVER_NAME"], inbox_dir=inbox or s["INBOX_DIR"],
                             processed_dir=s["PROCESSED_DIR"], tracks_dir=s["TRACKS_DIR"],
                             reports_dir=s["REPORTS_DIR"], db_path=s["DB_PATH"], grid_points=s["GRID_POINTS"],
                             prominence_kph=s["CORNER_PROMINENCE_KPH"], spacing=s["CORNER_MIN_SPACING"],
                             slow_cutoff_pct=s["SLOW_LAP_CUTOFF_PCT"], coach=c, iracing_dir=s["IRACING_DIR"],
                             cars_dir=str(Path(s["DATA_DIR"]) / "cars"))
 
-    def run_pipeline(self, coach: bool = True) -> list:
+    def run_pipeline(self, coach: bool = True, inbox: str | None = None) -> list:
         with self.work_lock:
-            return pipeline.run(self.cfg(coach), log=self.log)
+            return pipeline.run(self.cfg(coach, inbox), log=self.log)
+
+    @property
+    def history_inbox(self) -> str:
+        # separate from the live inbox so old sessions never trigger 'report ready' notifications
+        return str(Path(self.s["DATA_DIR"]) / "inbox-history")
 
     # ---------- threads ----------
     def watcher(self) -> None:
@@ -116,11 +121,11 @@ class Core:
             self.history["running"] = True
             try:
                 wrote, _left = ibt_sync.history_step(
-                    con, iracing_dir=s["IRACING_DIR"], inbox_dir=s["INBOX_DIR"], driver_name=s["MY_DRIVER_NAME"],
+                    con, iracing_dir=s["IRACING_DIR"], inbox_dir=self.history_inbox, driver_name=s["MY_DRIVER_NAME"],
                     batch=5, pause_s=s.get("IBT_SECONDS_BETWEEN_FILES", 2), log=self.log,
                     should_stop=lambda: self.stop.is_set() or self.driving)
                 if wrote:
-                    self.run_pipeline(coach=False)     # history: no coaching blocks, no notifications
+                    self.run_pipeline(coach=False, inbox=self.history_inbox)   # no coaching blocks, no notifications
             except Exception as e:
                 self.log(f"History import paused: {e}")
                 self.stop.wait(60)
