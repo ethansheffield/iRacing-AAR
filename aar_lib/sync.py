@@ -23,6 +23,8 @@ EXPORT_COLUMNS = ["Run", "Lap", "Lap time", "Started at", "Driver", "Clean", "Pi
                   "Wind direction", "Relative humidity", "Fog level", "Precipitation", "Track Wetness", "Fuel level",
                   "Fuel used", "Fuel added"]
 
+SYNC_VERSION = "2"     # bump when export building changes: forces a re-pull of the last G61_SYNC_DAYS
+
 SYNC_SCHEMA = """
 CREATE TABLE IF NOT EXISTS synced_events (event_id TEXT PRIMARY KEY, lap_count INTEGER, synced_at TEXT);
 CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT);
@@ -88,8 +90,9 @@ def export_rows(laps: list[dict], driver: str) -> list[dict]:
             s = secs[i] if i < len(secs) else None
             ok = s and not s.get("incomplete") and s.get("sectorTime") is not None
             r[f"Sector {i + 1}"] = seconds(s["sectorTime"]) if ok else ""
-        if l.get("incomplete") or l.get("missing"):
+        if l.get("incomplete"):
             r[f"Sector {n_sec}"] = ""          # forces the 'incomplete lap' rule
+        # note: 'missing' means missing telemetry data, not a bad lap, so it must not reject the lap
         rows.append(r)
     return rows
 
@@ -123,6 +126,13 @@ def sync(con, *, token: str, inbox_dir: str, base_url: str, days: int, max_reque
     my_id, my_name = me.get("id"), driver_name(me)
     _save(save_raw_dir, "me.json", me)
 
+    ver = con.execute("SELECT value FROM sync_state WHERE key='version'").fetchone()
+    if not ver or ver["value"] != SYNC_VERSION:
+        con.execute("DELETE FROM synced_events")
+        con.execute("DELETE FROM sync_state WHERE key='last_sync'")
+        con.execute("INSERT OR REPLACE INTO sync_state VALUES ('version', ?)", (SYNC_VERSION,))
+        con.commit()
+        log(f"Sync format updated, re-pulling the last {days} days.")
     row = con.execute("SELECT value FROM sync_state WHERE key='last_sync'").fetchone()
     since = datetime.fromisoformat(row["value"]) - timedelta(hours=6) if row else \
         datetime.now(timezone.utc) - timedelta(days=days)

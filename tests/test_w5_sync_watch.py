@@ -126,3 +126,29 @@ def test_watch_syncs_after_leaving(tmp_path, monkeypatch):
                     sleep=sleep, clock=lambda: t["now"], max_loops=200)
     assert synced and 5 + watch.LEAVE_GRACE_S + 90 <= synced[0] <= 5 + watch.LEAVE_GRACE_S + 92
     assert opened and opened[0].endswith("r.html")
+
+
+def test_missing_flag_does_not_reject_lap():
+    l = lap(1, 90.0)
+    l["missing"] = True
+    row = sync.export_rows([l], "Ethan Sheffield")[0]
+    assert row["Sector 3"] == 30.0
+
+
+def test_bad_export_does_not_block_other_files(tmp_path):
+    from aar_lib import pipeline
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    (inbox / "Garage 61 - Practice - Export - 2026-12-10-18-00-00.csv").write_text(
+        "Run,Lap,Lap time,Started at,Driver,Clean,Pit in,Pit out,Track temp,Air temperature,Sector 1\n"
+        "1,0,120,2026-12-10T18:00:00Z,Me,0,0,1,30,20,40\n")
+    good = inbox / "Garage 61 - Practice - Export - 2026-12-10-19-00-00.csv"
+    good.write_text(
+        "Run,Lap,Lap time,Started at,Driver,Clean,Pit in,Pit out,Track temp,Air temperature,Sector 1\n"
+        "1,1,90,2026-12-10T19:00:00Z,Me,1,0,0,30,20,90\n1,2,91,2026-12-10T19:02:00Z,Me,1,0,0,30,20,91\n")
+    cfg = pipeline.Cfg(my_driver_name="Me", inbox_dir=str(inbox), processed_dir=str(tmp_path / "data" / "processed"),
+                       tracks_dir=str(tmp_path / "t"), reports_dir=str(tmp_path / "r"), db_path=str(tmp_path / "a.db"))
+    out = pipeline.run(cfg, log=lambda *a: None)
+    assert len(out) == 1
+    assert not any(inbox.glob("*.csv"))
+    assert any((tmp_path / "data" / "failed").rglob("*18-00-00*.csv"))

@@ -256,7 +256,7 @@ footer{margin-top:40px;font-size:11px;color:var(--sub);text-align:center;font-fa
 {% if session %}
 {% set st = session.stats %}
 {{ title("session", "Session") }}
-<p class="lead">{{ st.valid_clean_laps }} clean laps · track {{ "%.0f"|format(st.track_temp_c) }}°C · air {{ "%.0f"|format(st.air_temp_c) }}°C</p>
+<p class="lead">{% if not st.clean_basis %}<span style="color:var(--me)">No clean laps this session (every lap had an off-track or incident flag), so these stats use all valid laps.</span><br>{% endif %}{{ st.valid_clean_laps }} clean laps · track {{ "%.0f"|format(st.track_temp_c) }}°C · air {{ "%.0f"|format(st.air_temp_c) }}°C</p>
 <div class="kpis">
   <div class="kpi"><div class="lab">Best lap</div><div class="v" style="color:var(--me)">{{ st.best_lap_s|laptime }}</div><div class="s">{{ st.valid_clean_laps }} clean of {{ st.valid_laps }} valid</div></div>
   <div class="kpi"><div class="lab">Theoretical</div><div class="v" style="color:var(--theo)">{{ st.theoretical_best_s|laptime }}</div><div class="s">{{ "%.3f"|format(st.on_the_table_s) }}s in your own sectors</div></div>

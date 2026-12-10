@@ -72,7 +72,12 @@ def run(cfg: Cfg, log=print) -> list[Path]:
 
     # 1. session exports
     for m in exports:
-        sess = build_session(m["path"], cfg.slow_cutoff_pct)
+        try:
+            sess = build_session(m["path"], cfg.slow_cutoff_pct)
+        except Exception as e:
+            bad = _move(Path(m["path"]), str(Path(cfg.processed_dir).parent / "failed"))
+            log(f"Skipped {Path(m['path']).name}: {e}. Moved to {bad.parent}")
+            continue
         sid = db.upsert_session(con, export_file=Path(m["path"]).name, session_type=m["session_type"],
                                 stats=sess["stats"], laps=sess["laps"])
         touched_sessions.add(sid)
@@ -83,35 +88,51 @@ def run(cfg: Cfg, log=print) -> list[Path]:
 
     # 2. laps (references first so own laps compare against the newest reference)
     for m in sorted(laps, key=lambda m: is_own_lap(m, cfg.my_driver_name)):
-        own = is_own_lap(m, cfg.my_driver_name)
-        moved = _move(Path(m["path"]), cfg.processed_dir)
-        db.upsert_lap(con, m, is_own=own, source_file=str(moved))
-        if own:
-            sid = db.link_lap_to_session(con, m["lap_id"], m["lap_time_s"])
-            if sid:
-                db.set_session_combo(con, sid, m["car"], m["track"], m["combo"])
-                touched_sessions.add(sid)
-            log(f"Own lap {m['lap_time_s']:.3f}s{' linked to session ' + str(sid) if sid else ' (no session match)'}")
-        else:
-            if db.update_reference(con, m):
-                combos_with_new_ref.add(m["combo"])
-                log(f"New reference for {m['car']} @ {m['track']}: {m['driver']} {m['lap_time_s']:.3f}s")
+        try:
+            _ingest_lap(con, cfg, m, touched_sessions, combos_with_new_ref, log)
+        except Exception as e:
+            if Path(m["path"]).exists():
+                _move(Path(m["path"]), str(Path(cfg.processed_dir).parent / "failed"))
+            log(f"Skipped {Path(m['path']).name}: {e}")
 
     # 3. a new reference means every own lap on that combo gets recompared
     for combo in combos_with_new_ref:
         ref = db.reference_for(con, combo)
         for r in con.execute("SELECT * FROM laps WHERE combo=? AND is_own=1", (combo,)).fetchall():
-            _compare_lap(con, cfg, dict(r), ref)
+            try:
+                _compare_lap(con, cfg, dict(r), ref)
+            except Exception as e:
+                log(f"Compare failed for lap {r['lap_id']}: {e}")
             if r["session_id"]:
                 touched_sessions.add(r["session_id"])
 
     # 4. reports
     out = []
     for sid in sorted(touched_sessions):
-        path = render_session(con, cfg, sid, log=log)
+        try:
+            path = render_session(con, cfg, sid, log=log)
+        except Exception as e:
+            log(f"Report for session {sid} failed: {e}")
+            continue
         if path:
             out.append(path)
     return out
+
+
+def _ingest_lap(con, cfg: Cfg, m: dict, touched_sessions: set, combos_with_new_ref: set, log) -> None:
+    own = is_own_lap(m, cfg.my_driver_name)
+    moved = _move(Path(m["path"]), cfg.processed_dir)
+    db.upsert_lap(con, m, is_own=own, source_file=str(moved))
+    if own:
+        sid = db.link_lap_to_session(con, m["lap_id"], m["lap_time_s"])
+        if sid:
+            db.set_session_combo(con, sid, m["car"], m["track"], m["combo"])
+            touched_sessions.add(sid)
+        log(f"Own lap {m['lap_time_s']:.3f}s{' linked to session ' + str(sid) if sid else ' (no session match)'}")
+    else:
+        if db.update_reference(con, m):
+            combos_with_new_ref.add(m["combo"])
+            log(f"New reference for {m['car']} @ {m['track']}: {m['driver']} {m['lap_time_s']:.3f}s")
 
 
 def session_export_path(con, sid: int) -> str | None:

@@ -62,3 +62,15 @@ def test_partial_lap_with_cut_short_last_sector():
     rej = rejected_laps(d).set_index("Lap")["reason"]
     assert rej[4].startswith("partial")
     assert session_stats(d)["best_lap_s"] == pytest.approx(90.0)
+
+
+def test_no_clean_laps_falls_back_to_valid_laps():
+    d = export([lap(1, 1, 30.0, 30.0, 30.0, clean=0), lap(1, 2, 30.2, 30.0, 30.1, clean=0)])
+    st = session_stats(d)
+    assert st["clean_basis"] is False and st["best_lap_s"] == pytest.approx(90.0)
+
+
+def test_nothing_usable_says_why():
+    d = export([lap(1, 0, 40, 40, 40, clean=0, pout=1)])
+    with pytest.raises(ValueError, match="out lap"):
+        session_stats(d)
