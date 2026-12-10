@@ -145,8 +145,13 @@ def cmd_watch(a) -> None:
     from aar_lib.watch import WatchCfg, run_watch
     wcfg = WatchCfg(sync_delay_s=SYNC_DELAY_AFTER_SESSION_S, retry_minutes=SYNC_RETRY_MINUTES,
                     poll_minutes=POLL_MINUTES, auto_open=AUTO_OPEN_REPORT)
-    run_watch(wcfg, do_sync=_sync if G61_TOKEN else (lambda: 0),
-              do_run=lambda: pipeline.run(_cfg(), log=log), inbox_dir=INBOX_DIR, log=log)
+    try:
+        run_watch(wcfg, do_sync=_sync if G61_TOKEN else (lambda: 0),
+                  do_run=lambda: pipeline.run(_cfg(), log=log), inbox_dir=INBOX_DIR, log=log)
+    except Exception as e:          # pythonw has no console, so make sure crashes land in the log
+        import traceback
+        log("Watcher crashed: " + "".join(traceback.format_exception(e)))
+        raise
 
 
 def cmd_stop(a) -> None:

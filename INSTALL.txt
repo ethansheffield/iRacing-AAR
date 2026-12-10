@@ -1,0 +1,28 @@
+iRacing After Action Report - install on Windows
+
+1. Unzip this folder somewhere permanent, for example C:\Users\<you>\iracing-aar
+   (not Downloads, and not inside OneDrive).
+2. Double-click install.bat.
+   If Windows shows "Windows protected your PC": More info, then Run anyway.
+3. Answer the prompts:
+   - your name as Garage 61 shows it
+   - your Garage 61 personal access token (paste, input is hidden)
+   - whether to start with Windows
+   The installer finds Python 3.11+ (or offers to install 3.12 with winget), installs the
+   packages into a private .venv folder, checks the token, makes desktop shortcuts and can
+   pull your last 14 days of sessions right away.
+4. Double-click "iRacing AAR" on the desktop. Nothing pops up: it runs in the background.
+   Drive, leave the session, and about 2 minutes later the report opens in your browser.
+
+Needs: the Garage 61 agent running while you drive (that is what uploads your laps).
+
+Stop it:        "Stop iRacing AAR" on the desktop
+Reports:        "iRacing AAR reports" on the desktop, or the reports folder
+Log:            data\aar.log
+Settings:       CONFIG block at the top of aar.py
+Update:         unzip the new version over this folder, run install.bat again (data is kept)
+Remove:         uninstall.bat, then delete the folder
+
+Reference laps: add Garage 61 lap ids to REFERENCE_LAP_IDS at the top of aar.py, or drop a
+reference lap CSV downloaded from the Garage 61 website into data\inbox.
+Corner names:   rename C1, C2... in data\tracks\<track>.json once.

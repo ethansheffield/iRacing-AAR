@@ -15,7 +15,7 @@ trend vs previous sessions on the same car and track, and one fix / one stop / n
 | 3. SQLite history and trends | `workers/W3-history-sqlite.md` | Done |
 | 4. Coaching layer (rules + Ollama) | `workers/W4-coaching-layer.md` | Done |
 | 6. How-to drills, corner zooms, track map, instability | (done inline, see docs/metrics.md) | Done |
-| 5. Garage 61 API sync | `workers/W5-g61-api-sync.md` | Blocked: waiting on G61 app approval |
+| 5. Garage 61 API sync | `workers/W5-g61-api-sync.md` | Done (events based, plus background watcher) |
 
 Run order and parallelism: see `workers/README.md`.
 
@@ -50,6 +50,11 @@ docs/                  data scope, metric definitions
 prototype/             the analysis that proved the approach
 ```
 
+## Install on Windows
+
+See INSTALL.txt. Short version: unzip, double-click install.bat, then double-click the 'iRacing AAR'
+desktop shortcut. It runs in the background and opens the report about 2 minutes after you leave a session.
+
 ## Usage
 
 ```
@@ -58,6 +63,10 @@ python aar.py run                         # process data/inbox/, store in data/a
 python aar.py report <session_id>         # re-render one session from the DB
 python aar.py compare --me A.csv --ref B.csv
 python aar.py session --export E.csv
+python aar.py sync --run                  # pull from the Garage 61 API, then process
+python aar.py check-api                   # test the token, save raw API responses to data/api-samples
+python aar.py watch                       # background mode
+python aar.py stop
 python -m pytest -q
 ```
 
