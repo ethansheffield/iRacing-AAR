@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from . import techniques
+
 # ---------- thresholds (documented in docs/metrics.md) ----------
 OVERDRIVE_BRAKE_LATER_M = 5        # brake_diff_m below minus this
 OVERDRIVE_MIN_SPEED_KPH = 3        # min speed lower than ref by more than this
@@ -27,7 +29,7 @@ WHEELSPIN_THROTTLE = 0.5
 MIN_EVENT_SAMPLES = 6              # 0.1s at 60 Hz
 
 HABIT_FLAGS = ("overdriving_entry", "overbraking", "coasting")
-PRIORITY = ["overbraking", "overdriving_entry", "coasting", "late_throttle", "lockup", "wheelspin", "ref_curb_use"]
+PRIORITY = ["overbraking", "overdriving_entry", "coasting", "late_throttle", "lockup", "wheelspin", "instability", "ref_curb_use"]
 
 
 @dataclass
@@ -60,7 +62,8 @@ def corner_flags(rows: list[dict]) -> list[Flag]:
             e = ev | {"me_peak_pct": round(r["me_peak_brake"] * 100), "ref_peak_pct": round(r["ref_peak_brake"] * 100)}
             out.append(Flag("overbraking", name, lost, e,
                             f"Peak brake {e['me_peak_pct']}% vs {e['ref_peak_pct']}% and minimum speed "
-                            f"{e['me_min_kph']} vs {e['ref_min_kph']} km/h. Brake lighter and release earlier."))
+                            f"{e['me_min_kph']} vs {e['ref_min_kph']} km/h. Squeeze to a lower peak and bleed the brake "
+                            f"off into the apex instead of dropping it."))
         if r["me_coast_m"] - r["ref_coast_m"] > COAST_EXTRA_M:
             e = ev | {"me_coast_m": round(r["me_coast_m"]), "ref_coast_m": round(r["ref_coast_m"])}
             avg_ms = max((r["me_min_kph"] + r["ref_min_kph"]) / 2 / 3.6, 1)
@@ -129,10 +132,25 @@ def wheel_flags(own_df, corners: list[dict]) -> list[Flag]:
     return out
 
 
+def stability_flags(stab: dict | None) -> list[Flag]:
+    """A real moment (big countersteer) at a corner where the reference had none."""
+    if not stab:
+        return []
+    ref_corners = {e.get("corner") for e in stab.get("ref", [])}
+    out = []
+    for e in stab.get("me", []):
+        if e["severity"] == "moment" and e.get("corner") and e["corner"] not in ref_corners:
+            ev = {"corner": e["corner"], "lap_pct": round(e["lap_pct"] * 100), "peak_yaw": e["peak_yaw"]}
+            out.append(Flag("instability", e["corner"], 0.2, ev,
+                            f"The car stepped out at {e['corner']} ({ev['lap_pct']}% of the lap) and you caught it. "
+                            f"The reference was calm there."))
+    return out
+
+
 def all_flags(compare: dict, session: dict | None) -> list[Flag]:
     rows = compare["corners"]
     return corner_flags(rows) + sector_flags(session["sectors"] if session else None) + \
-        wheel_flags(compare.get("_me_df"), rows)
+        wheel_flags(compare.get("_me_df"), rows) + stability_flags(compare.get("stability"))
 
 
 # ---------- choosing what to say ----------
@@ -197,6 +215,7 @@ _FIX_TITLES = {
     "late_throttle": "Get to full throttle sooner",
     "lockup": "Stop the front locking",
     "wheelspin": "Smoother throttle on exit",
+    "instability": "Settle the car on entry",
     "ref_curb_use": "Study the reference line",
 }
 
@@ -209,14 +228,22 @@ def compose(focus: dict) -> dict:
         for x in focus["fix"]["extra"]:
             if x.id == "ref_curb_use":
                 text += " " + x.text.split(". ")[0] + "."
-        out["fix"] = {"title": f"{f.corner}: {_FIX_TITLES[f.id]}", "text": text,
+        how = techniques.how_to(f.id, f.evidence)
+        curb = next((x for x in focus["fix"]["extra"] if x.id == "ref_curb_use"), None)
+        if how and curb:
+            how["steps"] = [techniques.LIBRARY["ref_curb_use"]["steps"][0]] + how["steps"]
+        out["fix"] = {"title": f"{f.corner}: {_FIX_TITLES[f.id]}", "text": text, "how": how,
                       "evidence": {k: v for k, v in f.evidence.items()}, "flag_id": f.id, "corner": f.corner,
                       "time_lost_s": f.evidence.get("time_lost_s")}
     if focus["stop"]:
         fs = focus["stop"]["flags"]
         names = ", ".join(f.corner for f in fs if f.corner)
         text, ev = _stop_text(focus["stop"]["flag_id"], fs)
-        out["stop"] = {"title": _STOP_TITLES[focus["stop"]["flag_id"]], "text": f"{text} ({names})",
+        top = max(fs, key=lambda f: f.severity_s)
+        how = techniques.how_to(focus["stop"]["flag_id"], top.evidence)
+        if how:
+            how["targets"] = [f"{top.corner}: {t}" for t in how["targets"]]
+        out["stop"] = {"title": _STOP_TITLES[focus["stop"]["flag_id"]], "text": f"{text} ({names})", "how": how,
                        "evidence": {"corners": names} | ev}
     return out
 
@@ -241,7 +268,7 @@ def _stop_text(fid: str, fs: list[Flag]) -> tuple[str, dict]:
         ev = {"extra_peak_pct": _rng([e["me_peak_pct"] - e["ref_peak_pct"] for e in E]),
               "slower_kph": _rng([e["ref_min_kph"] - e["me_min_kph"] for e in E])}
         return (f"Your peak brake is {ev['extra_peak_pct']} points above the reference and you apex "
-                f"{ev['slower_kph']} km/h slower. Brake lighter and release earlier."), ev
+                f"{ev['slower_kph']} km/h slower. Lower peak, then bleed the brake off into the apex."), ev
     ev = {"extra_coast_m": _rng([e["me_coast_m"] - e["ref_coast_m"] for e in E])}
     return f"{ev['extra_coast_m']}m more coasting than the reference per corner. Go from brake straight to throttle.", ev
 
@@ -339,6 +366,15 @@ def update_block(con, s: dict, fix: dict | None, lap_id: str, ref_lap_id: str) -
             "label": f"{blk['corner_name']}", "target_text": blk["label"], "flag_id": blk["flag_id"]}
 
 
+def _block_targets(block: dict, flags: list[Flag]) -> list[str]:
+    """Step targets for the active block, computed from THIS session's numbers at the block's corner."""
+    f = next((x for x in flags if x.id == block["flag_id"] and x.corner == block["label"]), None)
+    if not f:
+        return [f"{block['label']}: the problem did not show up this session. Repeat the drill to confirm."]
+    how = techniques.how_to(f.id, f.evidence)
+    return how["targets"] if how else []
+
+
 # ---------- entry point used by the pipeline ----------
 
 def build_coach(con, s: dict, session: dict | None, compare: dict, trend: dict | None, cfg: dict) -> dict:
@@ -355,7 +391,9 @@ def build_coach(con, s: dict, session: dict | None, compare: dict, trend: dict |
     focus_item = None
     if block:
         focus_item = {"title": f"Block {block['session_no']} of {block['sessions_planned']}: {block['label']}",
-                      "text": f"Target: {block['target_text']}. Make every lap of the next session about this."}
+                      "text": f"Goal: {block['target_text']}.",
+                      "targets": _block_targets(block, flags),
+                      "plan": techniques.SESSION_PLAN}
     elif session:
         st = session["stats"]
         focus_item = {"title": "Consistency", "text": f"Average of best 5 is {st['avg5_s'] - st['best_lap_s']:.2f}s off your best."}

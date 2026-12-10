@@ -5,6 +5,8 @@ from pathlib import Path
 
 from . import align as al
 from . import corners as cn
+from . import stability as st
+from . import visuals as vz
 from .loaders import load_lap, parse_g61_filename, slug
 
 
@@ -28,6 +30,16 @@ def build_compare(me_path: str | Path, ref_path: str | Path, *, tracks_dir: str 
     summary = cn.lap_summary(aligned)
     biggest = max(rows, key=lambda r: r["time_lost_s"]) if rows else None
 
+    me_events = st.attach_corners(st.countersteer_events(me), rows)
+    ref_events = st.attach_corners(st.countersteer_events(ref), rows)
+    zooms = [vz.corner_zoom(aligned, c, r) for c, r in zip(corners, rows)]
+    zooms.sort(key=lambda z: z["time_lost_s"], reverse=True)
+    max_lost = max([r["time_lost_s"] for r in rows] + [0.01])
+    bars = [{"name": r["name"], "lap_pct": r["lap_pct"], "lost": r["time_lost_s"],
+             "pct_of_gap": round(r["time_lost_s"] / summary["gap_s"] * 100) if summary["gap_s"] > 0 else 0,
+             "width": round(max(r["time_lost_s"], 0) / max_lost * 100), "ref_off_track": r["ref_off_track"]}
+            for r in rows]
+
     return {
         "me": {"driver": me_meta.get("driver", "You"), "lap_time_s": me_lt, "lap_id": me_meta.get("lap_id"), "path": str(me_path)},
         "ref": {"driver": ref_meta.get("driver", "Reference"), "lap_time_s": ref_lt, "lap_id": ref_meta.get("lap_id"), "path": str(ref_path)},
@@ -38,6 +50,10 @@ def build_compare(me_path: str | Path, ref_path: str | Path, *, tracks_dir: str 
         "corners": rows,
         "biggest": biggest,
         "trace": al.downsample(aligned),
+        "bars": bars,
+        "zooms": zooms,
+        "map": vz.track_map(aligned, rows, corners, me_events),
+        "stability": {"me": me_events, "ref": ref_events},
         "_aligned": aligned,   # kept for the coaching layer, not rendered
         "_me_df": me,
     }

@@ -14,6 +14,7 @@ trend vs previous sessions on the same car and track, and one fix / one stop / n
 | 2. Session stats from export | `workers/W2-session-stats.md` | Done |
 | 3. SQLite history and trends | `workers/W3-history-sqlite.md` | Done |
 | 4. Coaching layer (rules + Ollama) | `workers/W4-coaching-layer.md` | Done |
+| 6. How-to drills, corner zooms, track map, instability | (done inline, see docs/metrics.md) | Done |
 | 5. Garage 61 API sync | `workers/W5-g61-api-sync.md` | Blocked: waiting on G61 app approval |
 
 Run order and parallelism: see `workers/README.md`.
@@ -37,6 +38,9 @@ aar_lib/
   report.py            HTML rendering (jinja2 template in aar_lib/templates/)
   compare.py           builds the lap vs reference section
   pipeline.py          inbox -> SQLite -> reports
+  techniques.py        how-to drills and step targets per flag
+  stability.py         countersteer / instability detection
+  visuals.py           corner zoom, track map and bar chart payloads
   db.py                SQLite schema + queries (phase 3)
   coach.py             rule flags + LLM wording (phase 4)
   g61_api.py           Garage 61 API client (phase 5)

@@ -68,6 +68,7 @@ shift by under 1%. Time values should match within 0.02s.
 | ref_curb_use | ref off-track flag in the corner AND over 0.3s lost |
 | inconsistent_sector | session's highest sector sigma AND over 0.2s |
 | lockup (own lap only) | min front wheel speed under 85% of car speed for 0.1s while brake over 0.3 |
+| instability | own countersteer moment (steering and yaw rate opposite, peak yaw over 0.45 rad/s, at least 0.07s) at a corner where the reference had none |
 | wheelspin (own lap only) | max rear wheel speed over 108% of car speed for 0.1s while throttle over 0.5 |
 
 FIX = corner with the most time at stake (problems that repeated from the previous session win ties),
@@ -77,3 +78,12 @@ sessions in a row that hit the target.
 
 Sample data result: FIX C5 (bus stop) overbraking with ref curb note; STOP overdriving_entry at C3, C4;
 no lockups or wheelspin on the 1:46.168 lap.
+
+## Report visuals
+
+| Element | Definition |
+|---|---|
+| brake_before_apex_m | reference apex distance minus brake point (both drivers measured to the reference apex) |
+| track map color | time lost per 100m (slope of the delta trace), smoothed over 60m, clamped at plus or minus 0.25s |
+| corner zoom | -320m to +280m around the reference apex, widened to include both brake points |
+| step targets | halfway from your number toward the reference; minimum speed moves at most 10 km/h per session; peak brake rounded down to 5% |

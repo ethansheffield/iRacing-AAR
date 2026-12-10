@@ -57,6 +57,11 @@ def corner_metrics(aligned: dict, corners: list[dict]) -> list[dict]:
             row[f"{who}_full_throttle_m"] = round(float(dist[p + ti]), 1) if ti is not None else None
             row[f"{who}_peak_brake"] = round(float(brk[a:p].max()), 2) if p > a else 0.0
             row[f"{who}_coast_m"] = round(float(coast_mask(thr[a:b], brk[a:b]).sum() * step_m), 1)
+        apex_m = float(dist[p])
+        row["apex_m"] = round(apex_m, 1)
+        for who in ("me", "ref"):
+            bm = row[f"{who}_brake_m"]
+            row[f"{who}_brake_before_apex_m"] = round(apex_m - bm) if bm is not None else None
         row["brake_diff_m"] = _diff(row["ref_brake_m"], row["me_brake_m"])
         row["throttle_late_m"] = _diff(row["me_full_throttle_m"], row["ref_full_throttle_m"])
         row["min_speed_diff_kph"] = round(row["me_min_kph"] - row["ref_min_kph"], 1)

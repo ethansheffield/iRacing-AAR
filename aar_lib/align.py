@@ -6,7 +6,7 @@ import pandas as pd
 
 EARTH_R_M = 6_371_000.0
 
-_CHANNELS = ["t", "kph", "Brake", "Throttle", "SteeringWheelAngle", "YawRate", "Gear"]
+_CHANNELS = ["t", "kph", "Brake", "Throttle", "SteeringWheelAngle", "YawRate", "Gear", "Lat", "Lon"]
 
 
 def track_length_m(d: pd.DataFrame) -> float:
