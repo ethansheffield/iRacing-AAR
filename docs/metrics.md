@@ -34,7 +34,7 @@ with editable names.
 
 | Metric | Definition |
 |---|---|
-| valid_laps | not pit in/out, all 5 sectors present, lap time <= 107% of session best |
+| valid_laps | not an out lap (Lap 0), not pit in/out, all sectors present, not under 90% of the median (partial lap with all sectors), lap time <= 107% of session best |
 | best_lap_s | min lap time of valid clean laps |
 | theoretical_best_s | sum of best individual sectors across valid clean laps |
 | on_the_table_s | best_lap_s - theoretical_best_s |

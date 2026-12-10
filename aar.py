@@ -32,6 +32,7 @@ from pathlib import Path
 from aar_lib import report
 from aar_lib.compare import build_compare
 from aar_lib.loaders import slug
+from aar_lib.session import build_session
 
 
 def cmd_compare(a) -> None:
@@ -41,6 +42,16 @@ def cmd_compare(a) -> None:
     path = report.render(out, title=f"{comp['car']} at {comp['track']}", subtitle="Lap vs reference", compare=comp)
     print(f"Report: {path}")
     print(f"Gap {comp['summary']['gap_s']:+.3f}s, biggest loss {comp['biggest']['name']} {comp['biggest']['time_lost_s']:+.2f}s")
+
+
+def cmd_session(a) -> None:
+    sess = build_session(a.export, SLOW_LAP_CUTOFF_PCT)
+    st = sess["stats"]
+    out = a.out or Path(REPORTS_DIR) / f"session_{Path(a.export).stem[:60]}.html"
+    path = report.render(out, title="Session report", subtitle=Path(a.export).name, session=sess)
+    print(f"Report: {path}")
+    print(f"Best {report.fmt_laptime(st['best_lap_s'])}, theoretical {report.fmt_laptime(st['theoretical_best_s'])}, "
+          f"{st['valid_clean_laps']} clean laps, sigma {st['consistency_sigma_s']:.2f}s")
 
 
 def main(argv=None) -> int:
@@ -54,6 +65,11 @@ def main(argv=None) -> int:
     c.add_argument("--ref-time", type=float)
     c.add_argument("--out")
     c.set_defaults(fn=cmd_compare)
+
+    s = sub.add_parser("session", help="session stats from a Garage 61 session export")
+    s.add_argument("--export", required=True)
+    s.add_argument("--out")
+    s.set_defaults(fn=cmd_session)
 
     a = p.parse_args(argv)
     a.fn(a)

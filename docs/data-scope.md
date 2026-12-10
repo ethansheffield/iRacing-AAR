@@ -45,6 +45,8 @@ Sector 1..Sector 5
 - "Run" = stint. Lap 0 rows are out laps.
 - Junk rows to filter: pit out laps, pit in laps, rows with any missing sector, partial laps
   (e.g. 19.9s), garage-time laps (e.g. 4600s), and slow laps over 107% of the session best.
+- Partial laps can still carry all 5 sectors (Run 7 lap 26, 85.16s). Reject laps under 90% of the
+  median before taking the session best, or the 107% cutoff collapses.
 - Some laps flagged Clean=1 are still slow (lap 20 at 119.77s). The 107% rule handles it.
 - Weather columns read 0 on out laps; take conditions from valid laps only.
 
