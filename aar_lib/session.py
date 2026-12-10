@@ -34,10 +34,14 @@ def _reasons(d: pd.DataFrame, cutoff_pct: float) -> pd.Series:
     reason[(reason == "") & d[sec].isna().any(axis=1)] = "incomplete lap (missing sectors)"
     # Partial laps (reset or tow mid-lap) can still carry all 5 sectors, so reject anything far
     # faster than the median before taking the best lap.
+    # A lap that ends in the pits or a reset can still log all sectors, with the last one cut short.
+    # Catch it by lap time against the median AND by any single sector far under its median.
     cand = d.loc[reason == "", "Lap time"]
     if len(cand):
         med = cand.median()
-        reason[(reason == "") & (d["Lap time"] < med * 0.9)] = "partial lap (too short)"
+        sec_med = d.loc[reason == "", sec].median()
+        short_sector = (d[sec] < sec_med * 0.7).any(axis=1)
+        reason[(reason == "") & ((d["Lap time"] < med * 0.9) | short_sector)] = "partial lap (too short)"
         cand = d.loc[reason == "", "Lap time"]
     if len(cand):
         best = cand.min()

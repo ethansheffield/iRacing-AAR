@@ -49,3 +49,16 @@ def test_theoretical_best(sample):
     assert st["theoretical_best_s"] == pytest.approx(29.8 + 29.9 + 30.0)
     assert st["on_the_table_s"] == pytest.approx(90.0 - 89.7)
     assert st["valid_clean_laps"] == 3
+
+
+def test_partial_lap_with_cut_short_last_sector():
+    # Real case 2026-12-10 session 2: lap ended in the pits but logged all sectors (S3 big mistake, S5 cut short).
+    d = export([
+        lap(1, 1, 30.0, 30.0, 30.0),
+        lap(1, 2, 30.1, 30.0, 30.2),
+        lap(1, 3, 30.0, 30.3, 30.1),
+        lap(1, 4, 30.4, 42.0, 10.0),       # 82.4 total, only 0.92 of median so the lap-time rule misses it
+    ])
+    rej = rejected_laps(d).set_index("Lap")["reason"]
+    assert rej[4].startswith("partial")
+    assert session_stats(d)["best_lap_s"] == pytest.approx(90.0)
