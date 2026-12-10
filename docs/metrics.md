@@ -1,0 +1,58 @@
+# Metric definitions
+
+Single source of truth. Workers update this file when they add or change a metric.
+
+## Lap level
+
+| Metric | Definition |
+|---|---|
+| gap_to_ref_s | own lap time minus reference lap time |
+| delta_trace | time_me(d) - time_ref(d) on a common distance grid |
+| coast_m | distance where Throttle < 0.05 AND Brake < 0.05 |
+| top_speed_kph | max Speed * 3.6 |
+
+## Corner level
+
+Corners are found from local minima of the REFERENCE speed trace (scipy `find_peaks` on -speed,
+prominence 6 km/h, distance 40 grid points). Corner window = halfway to previous minimum through
+halfway to next minimum. Corner map is cached per track in `data/tracks/<track_slug>.json`
+with editable names.
+
+| Metric | Definition |
+|---|---|
+| time_lost_s | delta_trace at window end minus delta_trace at window start |
+| min_speed_kph | min speed inside window |
+| brake_point_m | first distance in entry half where Brake > 0.10 |
+| brake_diff_m | ref brake_point minus own brake_point (positive = you brake earlier) |
+| peak_brake | max Brake in entry half |
+| full_throttle_m | first distance after apex where Throttle > 0.98 |
+| throttle_late_m | own full_throttle minus ref full_throttle (positive = you are later) |
+| corner_coast_m | coast_m inside the window |
+| ref_off_track | true if reference PositionType == 4 anywhere in window (curb or track limits use) |
+
+## Session level
+
+| Metric | Definition |
+|---|---|
+| valid_laps | not pit in/out, all 5 sectors present, lap time <= 107% of session best |
+| best_lap_s | min lap time of valid clean laps |
+| theoretical_best_s | sum of best individual sectors across valid clean laps |
+| on_the_table_s | best_lap_s - theoretical_best_s |
+| consistency_sigma_s | std dev of valid clean lap times |
+| avg5_s | mean of the 5 fastest valid clean laps |
+
+## Prototype results (sample data, for regression checks)
+
+Own 1:46.168 vs ref 1:42.179 at Daytona Road, Corvette Z06 GT3.R:
+
+| Corner (lap %) | time_lost_s | min speed own/ref | brake_diff_m | throttle_late_m | peak brake own/ref |
+|---|---|---|---|---|---|
+| 8% | 0.53 | 96 / 99 | -7 | 14 | 0.74 / 0.66 |
+| 17% | 0.47 | 78 / 75 | 6 | 9 | 0.63 / 0.70 |
+| 31% | 0.43 | 73 / 82 | -9 | 14 | 0.75 / 0.64 |
+| 38% | 0.52 | 86 / 97 | -7 | 33 | 0.72 / 0.60 |
+| 68% (bus stop) | 1.91 | 134 / 167 | 7 | 4 | 0.87 / 0.68 |
+
+Total gap 3.99s. Coast: own 176m, ref 104m. Ref off-track flag at 68.9%.
+Note: the prototype used a fixed 5729m track length; GPS gives about 5695m, so meter values will
+shift by under 1%. Time values should match within 0.02s.
