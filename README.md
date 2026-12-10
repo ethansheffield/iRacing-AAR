@@ -10,7 +10,7 @@ trend vs previous sessions on the same car and track, and one fix / one stop / n
 
 | Phase | Worker file | Status |
 |---|---|---|
-| 1. Lap vs reference report | `workers/W1-lap-compare-report.md` | Not started (prototype proven, see `prototype/`) |
+| 1. Lap vs reference report | `workers/W1-lap-compare-report.md` | Done |
 | 2. Session stats from export | `workers/W2-session-stats.md` | Not started |
 | 3. SQLite history and trends | `workers/W3-history-sqlite.md` | Not started |
 | 4. Coaching layer (rules + Ollama) | `workers/W4-coaching-layer.md` | Not started |

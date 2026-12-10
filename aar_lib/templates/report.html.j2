@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<style>
+:root{--bg:#fafaf8;--card:#fff;--ink:#1a1a1a;--sub:#666;--line:rgba(0,0,0,.09);--chip:#f1efe8;
+--me:#257de0;--ref:#888780;--bad:#c0392b;--good:#0a8a2a;--warn:#a86b00;--grid:#e7e7e7}
+@media (prefers-color-scheme:dark){:root{--bg:#141414;--card:#1c1c1c;--ink:#efefef;--sub:#9c9c9c;
+--line:rgba(255,255,255,.09);--chip:#262626;--me:#338ced;--bad:#eb6263;--good:#3ec45a;--warn:#e0a630;--grid:#303030}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 64px}
+h1{font-size:22px;font-weight:600;margin:0}
+h2{font-size:17px;font-weight:600;margin:32px 0 10px}
+.sub{color:var(--sub);font-size:13px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:14px}
+.kpi{background:var(--chip);border-radius:10px;padding:12px 14px}
+.kpi .l{font-size:12px;color:var(--sub)}.kpi .v{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+.kpi .s{font-size:12px;color:var(--sub)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.coach{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:16px}
+.coach .card .l{font-size:12px;color:var(--sub);text-transform:none}
+.coach .card .t{font-weight:600;margin:2px 0}
+.chart{position:relative;height:220px}.chart.sm{height:150px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:14px}
+th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{font-weight:600;color:var(--sub);font-size:12px}
+th:first-child,td:first-child{text-align:left}
+.tw{overflow-x:auto}
+.bad{color:var(--bad)}.good{color:var(--good)}.warn{color:var(--warn)}
+.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:6px;background:var(--chip);color:var(--warn);margin-left:6px}
+.legend{display:flex;gap:16px;font-size:12px;color:var(--sub);margin:4px 0}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+details{margin-top:10px;color:var(--sub);font-size:13px}
+.note{font-size:13px;color:var(--sub);margin-top:6px}
+</style>
+</head>
+<body>
+<main>
+<h1>{{ title }}</h1>
+{% if subtitle %}<div class="sub">{{ subtitle }}</div>{% endif %}
+
+{# ================= COACH (W4) ================= #}
+{% if coach %}
+<div class="coach">
+  {% for key, label in [("fix","Fix next"),("stop","Stop doing"),("focus","Next session focus")] %}
+  {% set item = coach[key] %}
+  {% if item %}
+  <div class="card"><div class="l">{{ label }}</div><div class="t">{{ item.title }}</div><div>{{ item.text }}</div></div>
+  {% endif %}
+  {% endfor %}
+</div>
+{% if coach.block %}<div class="note">Training block: session {{ coach.block.session_no }} of {{ coach.block.sessions_planned }}, {{ coach.block.label }}. Target: {{ coach.block.target_text }}</div>{% endif %}
+{% if coach.source %}<div class="note">Coaching text: {{ coach.source }}</div>{% endif %}
+{% endif %}
+
+{# ================= SESSION (W2) ================= #}
+{% if session %}
+{% set st = session.stats %}
+<h2>Session</h2>
+<div class="kpis">
+  <div class="kpi"><div class="l">Best lap</div><div class="v">{{ st.best_lap_s|laptime }}</div><div class="s">{{ st.valid_clean_laps }} clean laps of {{ st.valid_laps }} valid</div></div>
+  <div class="kpi"><div class="l">Theoretical best</div><div class="v">{{ st.theoretical_best_s|laptime }}</div><div class="s">{{ "%.3f"|format(st.on_the_table_s) }}s on the table</div></div>
+  <div class="kpi"><div class="l">Average of best 5</div><div class="v">{{ st.avg5_s|laptime }}</div><div class="s">median {{ st.median_s|laptime }}</div></div>
+  <div class="kpi"><div class="l">Consistency (sigma)</div><div class="v">{{ "%.2f"|format(st.consistency_sigma_s) }}s</div><div class="s">target under 0.20s</div></div>
+</div>
+<div class="note">Conditions: track {{ "%.0f"|format(st.track_temp_c) }}°C, air {{ "%.0f"|format(st.air_temp_c) }}°C</div>
+<div class="chart" style="margin-top:12px"><canvas id="sessLaps" role="img" aria-label="Lap times of valid laps with theoretical best line"></canvas></div>
+<div class="tw"><table style="margin-top:12px">
+<tr><th>Sector</th><th>Best</th><th>On lap</th><th>Median</th><th>Sigma</th></tr>
+{% for s in session.sectors %}
+<tr{% if s.least_consistent %} class="warn"{% endif %}><td>{{ s.name }}{% if s.least_consistent %}<span class="tag">least consistent</span>{% endif %}</td>
+<td>{{ "%.3f"|format(s.best) }}</td><td>{{ s.best_lap }}</td><td>{{ "%.3f"|format(s.median) }}</td><td>{{ "%.3f"|format(s.sigma) }}</td></tr>
+{% endfor %}
+</table></div>
+{% if session.stints %}
+<div class="tw"><table style="margin-top:12px">
+<tr><th>Stint</th><th>Laps</th><th>Best</th><th>Average</th><th>Pace trend</th></tr>
+{% for r in session.stints %}<tr><td>Run {{ r.run }}</td><td>{{ r.laps }}</td><td>{{ r.best_s|laptime }}</td><td>{{ r.avg_s|laptime }}</td>
+<td class="{{ 'good' if r.trend_s_per_lap < 0 else 'bad' }}">{{ r.trend_s_per_lap|signed(3) }} s/lap</td></tr>{% endfor %}
+</table></div>
+{% endif %}
+{% if session.rejected %}
+<details><summary>{{ session.rejected|length }} laps excluded</summary>
+<ul>{% for r in session.rejected %}<li>Run {{ r.run }} lap {{ r.lap }} ({{ r.lap_time_s|laptime }}): {{ r.reason }}</li>{% endfor %}</ul>
+</details>
+{% endif %}
+{% endif %}
+
+{# ================= TREND (W3) ================= #}
+{% if trend %}
+<h2>Trend on this car and track</h2>
+{% if trend.first %}
+<div class="note">First session on this combo. Trends start next time.</div>
+{% else %}
+<div class="legend"><span><span class="sw" style="background:var(--me)"></span>Best lap</span><span><span class="sw" style="background:var(--ref)"></span>Average of best 5 (dashed)</span></div>
+<div class="chart sm"><canvas id="trendChart" role="img" aria-label="Best lap and average of best 5 across recent sessions"></canvas></div>
+{% if trend.corners %}
+<div class="tw"><table style="margin-top:12px">
+<tr><th>Corner</th><th>This session</th><th>Previous</th><th>5 session avg</th><th></th></tr>
+{% for c in trend.corners %}
+<tr><td>{{ c.name }}</td><td>{{ c.this|signed(2) }}s</td><td>{{ c.prev|signed(2) if c.prev is not none else "n/a" }}{% if c.prev is not none %}s{% endif %}</td>
+<td>{{ c.avg|signed(2) }}s</td>
+<td class="{{ 'good' if c.change is not none and c.change < -0.02 else ('bad' if c.change is not none and c.change > 0.02 else '') }}">{% if c.change is not none %}{{ "better" if c.change < -0.02 else ("worse" if c.change > 0.02 else "same") }}{% endif %}</td></tr>
+{% endfor %}
+</table></div>
+<div class="note">Time lost per corner against the current reference lap.</div>
+{% endif %}
+{% endif %}
+{% endif %}
+
+{# ================= COMPARE (W1) ================= #}
+{% if compare %}
+{% set sm = compare.summary %}
+<h2>Lap vs reference</h2>
+<div class="sub">Your {{ compare.me.lap_time_s|laptime }} vs {{ compare.ref.driver }} {{ compare.ref.lap_time_s|laptime }}</div>
+<div class="kpis">
+  <div class="kpi"><div class="l">Gap to reference</div><div class="v">{{ sm.gap_s|signed(2) }}s</div></div>
+  <div class="kpi"><div class="l">Biggest loss</div><div class="v bad">{{ compare.biggest.time_lost_s|signed(2) }}s</div><div class="s">{{ compare.biggest.name }}, {{ (compare.biggest.time_lost_s / sm.gap_s * 100)|round|int }}% of the gap</div></div>
+  <div class="kpi"><div class="l">Coasting</div><div class="v">{{ sm.me_coast_m }}m</div><div class="s">reference {{ sm.ref_coast_m }}m</div></div>
+  <div class="kpi"><div class="l">Top speed</div><div class="v">{{ "%.0f"|format(sm.me_top_kph) }}</div><div class="s">reference {{ "%.0f"|format(sm.ref_top_kph) }} km/h</div></div>
+</div>
+<div class="legend" style="margin-top:14px"><span><span class="sw" style="background:var(--me)"></span>You</span><span><span class="sw" style="background:var(--ref)"></span>Reference (dashed)</span></div>
+<div class="chart"><canvas id="speed" role="img" aria-label="Speed in km/h by lap distance, you versus reference"></canvas></div>
+<div class="sub" style="margin-top:14px">Time behind reference (s)</div>
+<div class="chart sm"><canvas id="delta" role="img" aria-label="Cumulative time behind the reference by lap distance"></canvas></div>
+<div class="sub" style="margin-top:14px">Throttle (up) and brake (down)</div>
+<div class="chart sm"><canvas id="inputs" role="img" aria-label="Throttle and brake traces, you versus reference"></canvas></div>
+<h2>Per corner</h2>
+<div class="tw"><table>
+<tr><th>Corner</th><th>Lost</th><th>Min speed you / ref</th><th>Brake point</th><th>Peak brake you / ref</th><th>Full throttle</th><th>Coast you / ref</th></tr>
+{% for c in compare.corners %}
+<tr><td>{{ c.name }} <span class="sub">{{ (c.lap_pct*100)|round|int }}%</span>{% if c.ref_off_track %}<span class="tag">ref uses curbs</span>{% endif %}</td>
+<td class="{{ 'bad' if c.time_lost_s > 0.3 else '' }}">{{ c.time_lost_s|signed(2) }}s</td>
+<td>{{ "%.0f"|format(c.me_min_kph) }} / {{ "%.0f"|format(c.ref_min_kph) }}</td>
+<td>{% if c.brake_diff_m is none %}n/a{% elif c.brake_diff_m > 0 %}{{ "%.0f"|format(c.brake_diff_m) }}m earlier{% else %}{{ "%.0f"|format(-c.brake_diff_m) }}m later{% endif %}</td>
+<td>{{ (c.me_peak_brake*100)|round|int }}% / {{ (c.ref_peak_brake*100)|round|int }}%</td>
+<td>{% if c.throttle_late_m is none %}n/a{% elif c.throttle_late_m > 0 %}{{ "%.0f"|format(c.throttle_late_m) }}m late{% else %}{{ "%.0f"|format(-c.throttle_late_m) }}m early{% endif %}</td>
+<td>{{ "%.0f"|format(c.me_coast_m) }} / {{ "%.0f"|format(c.ref_coast_m) }}m</td></tr>
+{% endfor %}
+</table></div>
+<div class="note">Corner names come from data/tracks/{{ compare.track_slug }}.json. Rename them there once and every report uses the new names.</div>
+{% endif %}
+
+<div class="note" style="margin-top:32px">Generated by iracing-aar. All numbers computed from Garage 61 exports.</div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script>
+(function(){
+if(!window.Chart) return;
+const css=getComputedStyle(document.documentElement);
+const v=n=>css.getPropertyValue(n).trim();
+const ME=v('--me'),REF=v('--ref'),SUB=v('--sub'),GRID=v('--grid'),BAD=v('--bad');
+Chart.defaults.color=SUB;Chart.defaults.font.size=11;
+const pctAxis={type:'linear',min:0,max:100,grid:{display:false},ticks:{callback:x=>x+'%'}};
+const yAxis=extra=>Object.assign({grid:{color:GRID}},extra||{});
+const base={responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:'index',intersect:false},plugins:{legend:{display:false}}};
+const xy=(xs,ys)=>ys.map((y,i)=>({x:xs[i],y:y}));
+{% if compare %}
+const T={{ compare.trace|tojson_safe }};
+new Chart(document.getElementById('speed'),{type:'line',data:{datasets:[
+ {label:'You',data:xy(T.pct,T.me_kph),borderColor:ME,borderWidth:2,pointRadius:0},
+ {label:'Reference',data:xy(T.pct,T.ref_kph),borderColor:REF,borderWidth:2,borderDash:[10,4],pointRadius:0}]},
+ options:Object.assign({},base,{scales:{x:pctAxis,y:yAxis({title:{display:true,text:'km/h'}})},
+ plugins:{legend:{display:false},tooltip:{callbacks:{title:c=>c[0].parsed.x+'% of lap',label:c=>c.dataset.label+': '+Math.round(c.parsed.y)+' km/h'}}}})});
+new Chart(document.getElementById('delta'),{type:'line',data:{datasets:[
+ {data:xy(T.pct,T.delta),borderColor:BAD,borderWidth:2,pointRadius:0,fill:true,backgroundColor:'rgba(192,57,43,0.10)'}]},
+ options:Object.assign({},base,{scales:{x:pctAxis,y:yAxis({ticks:{callback:x=>x+'s'}})},
+ plugins:{legend:{display:false},tooltip:{callbacks:{title:c=>c[0].parsed.x+'% of lap',label:c=>(c.parsed.y>0?'+':'')+c.parsed.y.toFixed(2)+'s'}}}})});
+new Chart(document.getElementById('inputs'),{type:'line',data:{datasets:[
+ {label:'Your throttle',data:xy(T.pct,T.me_throttle.map(x=>x*100)),borderColor:ME,borderWidth:1.5,pointRadius:0},
+ {label:'Ref throttle',data:xy(T.pct,T.ref_throttle.map(x=>x*100)),borderColor:REF,borderWidth:1.5,borderDash:[10,4],pointRadius:0},
+ {label:'Your brake',data:xy(T.pct,T.me_brake.map(x=>-x*100)),borderColor:ME,borderWidth:1.5,pointRadius:0},
+ {label:'Ref brake',data:xy(T.pct,T.ref_brake.map(x=>-x*100)),borderColor:REF,borderWidth:1.5,borderDash:[10,4],pointRadius:0}]},
+ options:Object.assign({},base,{scales:{x:pctAxis,y:yAxis({min:-100,max:100,ticks:{callback:x=>Math.abs(x)+'%'}})},
+ plugins:{legend:{display:false},tooltip:{callbacks:{title:c=>c[0].parsed.x+'% of lap',label:c=>c.dataset.label+': '+Math.abs(Math.round(c.parsed.y))+'%'}}}})});
+{% endif %}
+{% if session %}
+const S={{ session.chart|tojson_safe }};
+const fmt=s=>{const m=Math.floor(s/60);return m+':'+(s-60*m).toFixed(2).padStart(5,'0')};
+new Chart(document.getElementById('sessLaps'),{type:'line',data:{labels:S.labels,datasets:[
+ {data:S.times,borderColor:ME,borderWidth:2,pointRadius:3,pointBackgroundColor:ME,tension:0.15},
+ {data:S.labels.map(()=>S.theoretical),borderColor:SUB,borderWidth:1.5,borderDash:[6,4],pointRadius:0}]},
+ options:Object.assign({},base,{scales:{x:{grid:{display:false},title:{display:true,text:'Run.Lap'}},y:yAxis({ticks:{callback:fmt}})},
+ plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>c.datasetIndex?'Theoretical best '+fmt(c.parsed.y):'Lap '+c.label+': '+fmt(c.parsed.y)}}}})});
+{% endif %}
+{% if trend and not trend.first %}
+const R={{ trend.chart|tojson_safe }};
+const fmt2=s=>{const m=Math.floor(s/60);return m+':'+(s-60*m).toFixed(2).padStart(5,'0')};
+new Chart(document.getElementById('trendChart'),{type:'line',data:{labels:R.labels,datasets:[
+ {data:R.best,borderColor:ME,borderWidth:2,pointRadius:4,pointBackgroundColor:ME},
+ {data:R.avg5,borderColor:REF,borderWidth:2,borderDash:[10,4],pointRadius:4,pointBackgroundColor:REF}]},
+ options:Object.assign({},base,{scales:{x:{grid:{display:false}},y:yAxis({ticks:{callback:fmt2}})},
+ plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>(c.datasetIndex?'Avg of best 5 ':'Best ')+fmt2(c.parsed.y)}}}})});
+{% endif %}
+})();
+</script>
+</body>
+</html>
