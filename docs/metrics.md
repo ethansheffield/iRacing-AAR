@@ -41,8 +41,53 @@ with editable names.
 | best_lap_s | min lap time of valid clean laps |
 | theoretical_best_s | sum of best individual sectors across valid clean laps |
 | on_the_table_s | best_lap_s - theoretical_best_s |
-| consistency_sigma_s | std dev of valid clean lap times |
+| consistency_sigma_s | std dev of valid clean lap times (all laps, warm-up included; shown as a sub-line) |
+| settled laps | per run, laps from the first one within 1% of that run's best lap onward (earlier laps are warm-up) |
+| settled_sigma_s | std dev of settled lap times. The headline consistency number in the report and the library. Good under 0.2s, amber under 0.4s |
+| settled_spread_s | slowest minus fastest settled lap |
+| warmup_laps | clean laps before the run settled |
 | avg5_s | mean of the 5 fastest valid clean laps |
+| trend_s_per_lap (stint) | slope of a straight-line fit of settled lap time against lap number, 3 or more settled laps |
+
+## Sector level (session export, no reference needed)
+
+| Metric | Definition |
+|---|---|
+| best | fastest time in the sector over the basis laps |
+| typical | median sector time over settled laps (all basis laps if fewer than 2 settled) |
+| typical_loss | typical minus best. The largest one is flagged "biggest gap" and drives the no-reference focus |
+| best_lap_delta | the session's best lap's sector time minus the best sector time |
+| spread | std dev of the sector time over the same laps as typical |
+
+## Session insights (aar_lib/insights.py)
+
+Rules that turn the session export into sentences. Every number comes from the metrics above.
+
+| Insight | Trigger |
+|---|---|
+| Warm-up / On pace early | warm-up laps exist / the first clean lap was already settled |
+| Consistency | 3 or more settled laps; verdict steady under 0.2s, a bit up and down under 0.4s; names an outlier lap over 1.0s off best |
+| Where your normal lap loses time | the two sectors with typical_loss of at least 0.05s |
+| Left on your best lap | the sector with the largest best_lap_delta of at least 0.05s |
+| Pace faded / Still improving | settled slope above +0.05 / below -0.05 s per lap, with 5 or more settled laps in the run |
+| Incidents | valid laps that were not clean, when clean laps exist |
+| Best lap came last | best lap is the last settled lap, 3 or more settled laps |
+| Next session focus | sector with the largest typical_loss (at least 0.05s); target = best + half the typical loss. Lists the corners in that sector when a comparison lap exists (sector edges found on the best lap's telemetry by cumulative sector time) |
+
+## References
+
+| Case | What the report compares with |
+|---|---|
+| Garage 61 reference in `refs` | that lap; coaching and training blocks as before |
+| no Garage 61 reference | your fastest own lap on the car and track from another session ("Your PB"); coaching text says "your best lap"; no training blocks (they need a fixed reference). Laps in hidden sessions, and any own lap within 0.002s of this session's best (the Garage 61 copy of the same drive), are skipped |
+| this session is your PB | your previous best ("NEW PB"); corner bars show time gained; no Fix/Stop coaching, the session insights focus is used |
+| best vs typical | the session's best lap against its median settled clean lap, extracted from the session .ibt on first render and cached in `typical/` |
+
+A Garage 61 lap uploaded from the report (or dropped on the app) becomes the reference for its car and track when
+it is another driver's lap and faster than the current reference. Every session on that combo is compared again.
+
+Reports carry `REPORT_VERSION` (aar_lib/report.py). The app rebuilds a report when it is opened if the stamp is
+older, or if a corner names file for that track is newer than the report.
 
 ## Prototype results (sample data, for regression checks)
 
@@ -70,7 +115,7 @@ shift by under 1%. Time values should match within 0.02s.
 | late_throttle | full throttle over 20m later than ref |
 | low_gear | your apex gear lower than the reference's |
 | ref_curb_use | ref off-track flag in the corner AND over 0.3s lost |
-| inconsistent_sector | session's highest sector sigma AND over 0.2s |
+| inconsistent_sector | session's highest sector spread (settled laps) AND over 0.2s |
 | lockup (own lap only) | min front wheel speed under 85% of car speed for 0.1s while brake over 0.3 |
 | instability | own countersteer moment (steering and yaw rate opposite, peak yaw over 0.45 rad/s, at least 0.07s) at a corner where the reference had none |
 | wheelspin (own lap only) | max rear wheel speed over 108% of car speed for 0.1s while throttle over 0.5 |
@@ -92,3 +137,9 @@ no lockups or wheelspin on the 1:46.168 lap.
 | track map color | time lost per 100m (slope of the delta trace), smoothed over 60m, clamped at plus or minus 0.25s |
 | corner zoom | -320m to +280m around the reference apex, widened to include both brake points |
 | step targets | halfway from your number toward the reference; minimum speed moves at most 10 km/h per session; peak brake rounded down to 5% |
+| full lap traces | gap, speed, throttle, brake and gear of both laps on the 400 point downsampled grid, x in % of lap |
+| sector grid | every basis lap of the session by sector; each cell is that lap's sector time minus the best time in that sector this session; color full at 0.6s |
+| friction circle | LatAccel and LongAccel of this lap divided by 9.81, 300 points; peak braking = 1st percentile of LongAccel, peak cornering = 99th percentile of absolute LatAccel (spikes ignored) |
+| tyre temps | lap average of each tireTemp channel, shown inside, middle, outside (left tyres reversed so index 0 is the inside); panel hidden when the lap has no tyre channels |
+| brake bias | median dcBrakeBias over the lap, this lap and the comparison lap |
+

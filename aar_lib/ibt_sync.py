@@ -17,7 +17,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS car_info (car TEXT PRIMARY KEY, car_path TEXT, user_id INTEGER);
 CREATE TABLE IF NOT EXISTS ibt_files (
   path TEXT PRIMARY KEY, name TEXT, size INTEGER, mtime REAL,
-  session_key TEXT, laps INTEGER, status TEXT, error TEXT, imported_at TEXT
+  session_key TEXT, laps INTEGER, status TEXT, error TEXT, imported_at TEXT, summary TEXT
 );
 """
 SETTLE_S = 20          # a file modified more recently than this may still be written by iRacing
@@ -25,11 +25,15 @@ SETTLE_S = 20          # a file modified more recently than this may still be wr
 
 def _con(con):
     con.executescript(SCHEMA)
+    if "summary" not in {r[1] for r in con.execute("PRAGMA table_info(ibt_files)")}:
+        con.execute("ALTER TABLE ibt_files ADD COLUMN summary TEXT")      # older databases
     return con
 
 
-def pending(con, iracing_dir: str, max_age_days: float | None = None, now: float | None = None) -> list[Path]:
-    """Files not read yet (or changed since), oldest first, skipping ones still being written."""
+def pending(con, iracing_dir: str, max_age_days: float | None = None, now: float | None = None,
+            min_age_days: float | None = None) -> list[Path]:
+    """Files not read yet (or changed since), oldest first, skipping ones still being written.
+    max_age_days keeps only recent files, min_age_days keeps only files older than that."""
     _con(con)
     folder = Path(iracing_dir) / "telemetry"
     if not folder.exists():
@@ -46,6 +50,8 @@ def pending(con, iracing_dir: str, max_age_days: float | None = None, now: float
             continue
         if max_age_days is not None and now - st.st_mtime > max_age_days * 86400:
             continue
+        if min_age_days is not None and now - st.st_mtime <= min_age_days * 86400:
+            continue
         k = known.get(str(p))
         if k and k[0] == st.st_size and abs(k[1] - st.st_mtime) < 1:
             continue
@@ -58,16 +64,18 @@ def import_files(con, files: list[Path], *, inbox_dir: str, driver_name: str, lo
     """Read files, record them, rebuild the session groups they touch. Returns files written to the inbox."""
     _con(con)
     touched: dict[str, list] = {}
-    fresh: dict[str, ibt_import.FileLaps] = {}
+    fresh: dict[str, ibt_import.FileLaps] = {}       # lap summaries only; no telemetry is kept in memory
     for p in files:
         if should_stop():
             break
         st = p.stat()
+        summary = None
         try:
             fl = ibt_import.laps_from_file(p)
             status, err, key, n = ("ok" if fl.laps else "no laps"), None, fl.session_key, len(fl.laps)
             if fl.laps:
                 fresh[str(p)] = fl
+                summary = ibt_import.summary_to_json(fl)
                 touched.setdefault(key, [])
             m = fl.meta
             if m.get("car_path"):
@@ -75,9 +83,11 @@ def import_files(con, files: list[Path], *, inbox_dir: str, driver_name: str, lo
         except Exception as e:                                 # a corrupt or half-written file
             status, err, key, n = "error", f"{type(e).__name__}: {e}", None, 0
             log(f"Could not read {p.name}: {err}")
-        con.execute("INSERT OR REPLACE INTO ibt_files VALUES (?,?,?,?,?,?,?,?,?)",
+        con.execute("""INSERT OR REPLACE INTO ibt_files
+                       (path, name, size, mtime, session_key, laps, status, error, imported_at, summary)
+                       VALUES (?,?,?,?,?,?,?,?,?,?)""",
                     (str(p), p.name, st.st_size, st.st_mtime, key, n, status, err,
-                     datetime.now(timezone.utc).isoformat(timespec="seconds")))
+                     datetime.now(timezone.utc).isoformat(timespec="seconds"), summary))
         con.commit()
         if pause_s:
             time.sleep(pause_s)
@@ -85,15 +95,23 @@ def import_files(con, files: list[Path], *, inbox_dir: str, driver_name: str, lo
     written = 0
     for key in touched:
         group = []
-        for r in con.execute("SELECT path FROM ibt_files WHERE session_key=? AND laps > 0", (key,)):
+        for r in con.execute("SELECT path, summary FROM ibt_files WHERE session_key=? AND laps > 0", (key,)).fetchall():
             path = r["path"]
             if path in fresh:
                 group.append(fresh[path])
             elif Path(path).exists():
-                try:
-                    group.append(ibt_import.laps_from_file(path))
-                except Exception:
-                    pass
+                # earlier files of the same session come from the stored summary, not from the .ibt itself
+                fl = ibt_import.summary_from_json(path, r["summary"])
+                if fl is None:
+                    try:
+                        fl = ibt_import.laps_from_file(path)
+                        con.execute("UPDATE ibt_files SET summary=? WHERE path=?",
+                                    (ibt_import.summary_to_json(fl), path))
+                        con.commit()
+                    except Exception:
+                        fl = None
+                if fl is not None:
+                    group.append(fl)
         if group:
             out = ibt_import.build_group(group, driver_name, inbox_dir)
             written += len(out)
@@ -111,9 +129,11 @@ def new_sessions(con, *, iracing_dir: str, inbox_dir: str, driver_name: str, log
 
 
 def history_step(con, *, iracing_dir: str, inbox_dir: str, driver_name: str, batch: int = 5,
-                 pause_s: float = 2, log=print, should_stop=lambda: False) -> tuple[int, int]:
-    """Read up to `batch` not-yet-read files. Returns (files written to inbox, files still left)."""
-    files = pending(con, iracing_dir)
+                 pause_s: float = 2, log=print, should_stop=lambda: False,
+                 recent_days: float | None = None) -> tuple[int, int]:
+    """Read up to `batch` not-yet-read files (only files from the last `recent_days` when given).
+    Returns (files written to inbox, files still left)."""
+    files = pending(con, iracing_dir, max_age_days=recent_days)
     if not files:
         return 0, 0
     n = import_files(con, files[:batch], inbox_dir=inbox_dir, driver_name=driver_name, log=log,
@@ -121,10 +141,38 @@ def history_step(con, *, iracing_dir: str, inbox_dir: str, driver_name: str, bat
     return n, max(0, len(files) - batch)
 
 
-def progress(con, iracing_dir: str) -> tuple[int, int]:
-    """(files read, files on disk)."""
+def older_count(con, iracing_dir: str, recent_days: float) -> int:
+    """Files older than the recent window that have not been read yet."""
+    return len(pending(con, iracing_dir, min_age_days=recent_days))
+
+
+def load_older(con, *, iracing_dir: str, inbox_dir: str, driver_name: str, recent_days: float, count: int = 10,
+               pause_s: float = 2, log=print, should_stop=lambda: False) -> int:
+    """On request: read the `count` newest files that are older than the recent window."""
+    files = list(reversed(pending(con, iracing_dir, min_age_days=recent_days)))[:count]
+    if not files:
+        return 0
+    return import_files(con, files, inbox_dir=inbox_dir, driver_name=driver_name, log=log,
+                        should_stop=should_stop, pause_s=pause_s)
+
+
+def progress(con, iracing_dir: str, recent_days: float | None = None) -> tuple[int, int]:
+    """(files read, files on disk). With recent_days, only files from that window are counted."""
     _con(con)
     folder = Path(iracing_dir) / "telemetry"
-    total = len(list(folder.glob("*.ibt"))) if folder.exists() else 0
-    done = con.execute("SELECT COUNT(*) FROM ibt_files").fetchone()[0]
-    return min(done, total), total
+    if not folder.exists():
+        return 0, 0
+    if recent_days is None:
+        total = len(list(folder.glob("*.ibt")))
+        done = con.execute("SELECT COUNT(*) FROM ibt_files").fetchone()[0]
+        return min(done, total), total
+    cutoff = time.time() - recent_days * 86400
+    recent = []
+    for p in folder.glob("*.ibt"):
+        try:
+            if p.stat().st_mtime >= cutoff:
+                recent.append(str(p))
+        except OSError:
+            continue
+    known = {r["path"] for r in con.execute("SELECT path FROM ibt_files")}
+    return sum(1 for x in recent if x in known), len(recent)

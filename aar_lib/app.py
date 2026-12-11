@@ -4,7 +4,8 @@
                Closing that window stops everything. Falls back to your default browser if Edge is missing.
   server       stdlib http.server on 127.0.0.1, random port. Serves the app page, reports and a small JSON API.
   watcher      thread: notices when you leave a session, reads the new .ibt files, builds the report.
-  history      thread: reads older .ibt files a few at a time while you are not driving.
+  history      thread: reads recent .ibt files (last IBT_RECENT_DAYS) a few at a time while you are not driving.
+               Older files are only read when you ask for them in the session library.
   notifier     Windows toast when a report is ready.
 
 Nothing here is reachable from other machines: the server binds to 127.0.0.1 only.
@@ -30,6 +31,7 @@ from . import db, doctor, ibt_sync, livery, pipeline
 from .watch import WatchCfg, run_watch
 
 TEMPLATES = Path(__file__).parent / "templates"
+ASSETS = Path(__file__).parent / "assets" / "fonts"
 
 
 class Core:
@@ -43,8 +45,11 @@ class Core:
         self.sync_now = threading.Event()
         self.work_lock = threading.Lock()          # one pipeline run at a time
         self.events: deque = deque(maxlen=50)      # 'report ready' events for the page
+        self.uploads: dict = {}                     # upload job id -> outcome, polled by the report page
         self.event_id = 0
-        self.history = {"done": 0, "total": 0, "running": False}
+        self.history = {"done": 0, "total": 0, "running": False, "older_files": 0, "older_sessions": 0}
+        self.older_requests = threading.Event()    # set when the page asks for a batch of older files
+        self.wake = threading.Event()              # wakes the history thread early
 
     # ---------- logging and state ----------
     def log(self, msg: str) -> None:
@@ -81,11 +86,32 @@ class Core:
                             reports_dir=s["REPORTS_DIR"], db_path=s["DB_PATH"], grid_points=s["GRID_POINTS"],
                             prominence_kph=s["CORNER_PROMINENCE_KPH"], spacing=s["CORNER_MIN_SPACING"],
                             slow_cutoff_pct=s["SLOW_LAP_CUTOFF_PCT"], coach=c, iracing_dir=s["IRACING_DIR"],
-                            cars_dir=str(Path(s["DATA_DIR"]) / "cars"))
+                            cars_dir=str(Path(s["DATA_DIR"]) / "cars"), recent_days=s.get("IBT_RECENT_DAYS"))
 
     def run_pipeline(self, coach: bool = True, inbox: str | None = None) -> list:
         with self.work_lock:
             return pipeline.run(self.cfg(coach, inbox), log=self.log)
+
+    def upload_job(self, job: str, name: str) -> None:
+        """Process one uploaded file and record what it became, so the page can say so and reload."""
+        from .loaders import is_own_lap, parse_g61_filename
+        try:
+            meta = parse_g61_filename(name)
+            out = self.run_pipeline()
+            res = {"state": "done", "name": name, "kind": meta["kind"], "reports": [Path(x).name for x in out or []]}
+            if meta["kind"] == "lap":
+                res.update(car=meta.get("car"), track=meta.get("track"), combo=meta.get("combo"),
+                           lap_time_s=meta.get("lap_time_s"), own=is_own_lap(meta, self.s["MY_DRIVER_NAME"]))
+                con = db.connect(self.s["DB_PATH"])
+                try:
+                    ref = con.execute("SELECT * FROM refs WHERE combo=?", (meta["combo"],)).fetchone()
+                finally:
+                    con.close()
+                res["is_ref"] = bool(ref and ref["lap_id"] == meta["lap_id"])
+                res["ref_time_s"] = ref["lap_time_s"] if ref else None
+            self.uploads[job] = res
+        except Exception as e:
+            self.uploads[job] = {"state": "error", "name": name, "error": str(e)}
 
     @property
     def history_inbox(self) -> str:
@@ -106,24 +132,45 @@ class Core:
             self.on_state("error", {"message": f"Crashed: {e}"})
 
     def history_worker(self) -> None:
+        """Reads .ibt files from the last IBT_RECENT_DAYS in the background. Older files are read only when
+        the page asks (a batch of 10 per request), so nothing old is loaded or built unless someone wants it."""
         s = self.s
-        if not (s.get("IBT_IMPORT") and s.get("IBT_HISTORY_IMPORT")):
+        if not s.get("IBT_IMPORT"):
             return
+        auto = bool(s.get("IBT_HISTORY_IMPORT"))
+        days = s.get("IBT_RECENT_DAYS") or None
+        cutoff_fn = lambda: db.cutoff_date(days)      # noqa: E731
         con = db.connect(s["DB_PATH"])
         time.sleep(5)
         while not self.stop.is_set():
-            done, total = ibt_sync.progress(con, s["IRACING_DIR"])
-            self.history.update(done=done, total=total)
-            if done >= total or self.driving:
-                self.history["running"] = False
-                self.stop.wait(30)
-                continue
-            self.history["running"] = True
             try:
-                wrote, _left = ibt_sync.history_step(
-                    con, iracing_dir=s["IRACING_DIR"], inbox_dir=self.history_inbox, driver_name=s["MY_DRIVER_NAME"],
-                    batch=5, pause_s=s.get("IBT_SECONDS_BETWEEN_FILES", 2), log=self.log,
-                    should_stop=lambda: self.stop.is_set() or self.driving)
+                done, total = ibt_sync.progress(con, s["IRACING_DIR"], days)
+                older = ibt_sync.older_count(con, s["IRACING_DIR"], days) if days else 0
+                cut = cutoff_fn()
+                older_sessions = con.execute("SELECT COUNT(*) FROM sessions WHERE hidden=0 AND substr(started_at,1,10) < ?",
+                                             (cut,)).fetchone()[0] if cut else 0
+                self.history.update(done=done, total=total, older_files=older, older_sessions=older_sessions)
+                want_older = self.older_requests.is_set() and older > 0
+                if not want_older:
+                    self.older_requests.clear()
+                work_recent = auto and done < total
+                if self.driving or not (work_recent or want_older):
+                    self.history["running"] = False
+                    self.wake.wait(60)
+                    self.wake.clear()
+                    continue
+                self.history["running"] = True
+                stop_fn = lambda: self.stop.is_set() or self.driving      # noqa: E731
+                pause = s.get("IBT_SECONDS_BETWEEN_FILES", 2)
+                if work_recent:
+                    wrote, _left = ibt_sync.history_step(
+                        con, iracing_dir=s["IRACING_DIR"], inbox_dir=self.history_inbox, driver_name=s["MY_DRIVER_NAME"],
+                        batch=5, pause_s=pause, log=self.log, should_stop=stop_fn, recent_days=days)
+                else:
+                    wrote = ibt_sync.load_older(
+                        con, iracing_dir=s["IRACING_DIR"], inbox_dir=self.history_inbox, driver_name=s["MY_DRIVER_NAME"],
+                        recent_days=days, count=10, pause_s=pause, log=self.log, should_stop=stop_fn)
+                    self.older_requests.clear()                    # one click reads one batch
                 if wrote:
                     self.run_pipeline(coach=False, inbox=self.history_inbox)   # no coaching blocks, no notifications
             except Exception as e:
@@ -134,12 +181,21 @@ class Core:
 
 # ---------------------------------------------------------------- data for the page
 
-def sessions_payload(s: dict) -> list[dict]:
+def sessions_payload(s: dict, include_older: bool = False) -> list[dict]:
+    """Sessions for the library. By default only the last IBT_RECENT_DAYS; personal-best flags still look at
+    all sessions, so a recent session is never marked PB just because older ones are hidden."""
+    from .session import settled_sigma
     con = db.connect(s["DB_PATH"])
+    cutoff = None if include_older else db.cutoff_date(s.get("IBT_RECENT_DAYS"))
     rows = con.execute("""SELECT s.*, f.path AS export_path FROM sessions s
                           LEFT JOIN session_files f ON f.session_id = s.id
                           WHERE s.hidden = 0 ORDER BY s.started_at DESC""").fetchall()
-    reports = {p.name: p for p in Path(s["REPORTS_DIR"]).glob("*.html")}
+    reports: dict[str, str] = {}                  # session id -> report file name (names end in _<id>.html)
+    for p in Path(s["REPORTS_DIR"]).glob("*.html"):
+        reports[p.stem.rsplit("_", 1)[-1]] = p.name
+    laps: dict[int, dict] = {}                    # session id -> {run: [lap times in order]}
+    for r in con.execute("SELECT session_id, run, lap_time_s FROM session_laps ORDER BY session_id, run, lap_no"):
+        laps.setdefault(r[0], {}).setdefault(r[1], []).append(r[2])
     best_by_combo: dict = {}
     out = []
     for r in reversed(rows):                       # oldest first to mark personal bests as they happened
@@ -150,12 +206,19 @@ def sessions_payload(s: dict) -> list[dict]:
             pb = prev is None or r["best_lap_s"] < prev
             if pb:
                 best_by_combo[r["combo"]] = r["best_lap_s"]
-        rep = next((n for n in reports if n.endswith(f"_{r['id']}.html")), None)
-        out.append({"id": r["id"], "date": (r["started_at"] or "")[:16].replace("T", " "), "car": r["car"],
-                    "track": r["track"], "type": r["session_type"], "best": r["best_lap_s"],
-                    "theo": r["theoretical_best_s"], "avg5": r["avg5_s"], "sigma": r["sigma_s"],
+        if cutoff and (r["started_at"] or "")[:10] < cutoff:
+            continue
+        rep = reports.get(str(r["id"]))
+        sig, n_settled = settled_sigma(laps.get(r["id"], {}))
+        out.append({"id": r["id"], "date": (r["started_at"] or "")[:16].replace("T", " "), "started_at": r["started_at"],
+                    "car": r["car"], "track": r["track"], "combo": r["combo"], "type": r["session_type"],
+                    "best": r["best_lap_s"], "theo": r["theoretical_best_s"], "avg5": r["avg5_s"],
+                    "sigma": sig, "laps": sum(len(v) for v in laps.get(r["id"], {}).values()),
                     "track_temp": r["track_temp"], "pb": pb and best_by_combo.get(r["combo"]) is not None,
                     "report": rep, "source": "iracing" if "iRacing - " in (r["export_file"] or "") else "garage61"})
+    for o in out:                                 # vs the all-time best on the combo (known only after the loop)
+        b = best_by_combo.get(o["combo"])
+        o["vs_pb"] = (o["best"] - b) if (b and o["best"]) else None
     con.close()
     return list(reversed(out))
 
@@ -163,16 +226,87 @@ def sessions_payload(s: dict) -> list[dict]:
 def combos_payload(s: dict) -> list[dict]:
     con = db.connect(s["DB_PATH"])
     out = []
+    recent = db.cutoff_date(30)
     for r in con.execute("""SELECT combo, car, track, COUNT(*) n, MIN(best_lap_s) best, MAX(started_at) last
                             FROM sessions WHERE combo IS NOT NULL AND hidden = 0 GROUP BY combo ORDER BY last DESC"""):
         ref = con.execute("SELECT * FROM refs WHERE combo=?", (r["combo"],)).fetchone()
+        own = con.execute("SELECT COUNT(*) n, MIN(lap_time_s) pb FROM laps WHERE combo=? AND is_own=1", (r["combo"],)).fetchone()
+        best_sid = con.execute("SELECT id FROM sessions WHERE combo=? AND hidden=0 ORDER BY best_lap_s LIMIT 1",
+                               (r["combo"],)).fetchone()
         car = con.execute("SELECT * FROM car_info WHERE car=?", (r["car"],)).fetchone() if _has(con, "car_info") else None
         colors = livery.colors_for(str(Path(s["DATA_DIR"]) / "cars"), s["IRACING_DIR"], car["car_path"], car["user_id"]) if car else None
         out.append({"combo": r["combo"], "car": r["car"], "track": r["track"], "sessions": r["n"], "best": r["best"],
-                    "last": (r["last"] or "")[:10], "ref": dict(ref) if ref else None, "colors": colors,
+                    "last": (r["last"] or "")[:10], "last_at": r["last"], "recent": bool(recent and (r["last"] or "")[:10] >= recent),
+                    "ref": dict(ref) if ref else None,
+                    "ref_kind": "g61" if ref else ("pb" if own["n"] >= 2 else "none"),
+                    "best_session": best_sid["id"] if best_sid else None, "colors": colors,
                     "track_slug": _slug(r["track"])})
     con.close()
     return out
+
+
+def session_meta(s: dict, sid: int) -> dict:
+    """Header data for an open report: names, local time comes from started_at, and the previous and next
+    session on the same car and track."""
+    con = db.connect(s["DB_PATH"])
+    try:
+        r = db.session(con, sid)
+        if not r:
+            return {}
+        nav = {}
+        for key, op, order in (("prev", "<", "DESC"), ("next", ">", "ASC")):
+            x = con.execute(f"""SELECT id FROM sessions WHERE combo=? AND hidden=0 AND started_at {op} ?
+                               ORDER BY started_at {order} LIMIT 1""", (r["combo"], r["started_at"])).fetchone()
+            nav[key] = x["id"] if x else None
+        return {"id": sid, "car": r["car"], "track": r["track"], "type": r["session_type"],
+                "started_at": r["started_at"], **nav}
+    finally:
+        con.close()
+
+
+def insight_payload(s: dict, sid: int) -> dict:
+    """The one-line takeaway and next focus for the app's hero card."""
+    from . import insights, pipeline
+    from .session import build_session
+    con = db.connect(s["DB_PATH"])
+    try:
+        p = pipeline.session_export_path(con, sid)
+    finally:
+        con.close()
+    if not p or not Path(p).exists():
+        return {}
+    ins = insights.build(build_session(p, s.get("SLOW_LAP_CUTOFF_PCT", 107)))
+    return {"headline": ins["headline"], "focus": (ins.get("focus") or {}).get("title")}
+
+
+def import_payload(s: dict) -> dict:
+    """What the telemetry import has found: date range, files by status, recent failures."""
+    con = db.connect(s["DB_PATH"])
+    try:
+        rng = con.execute("SELECT MIN(started_at), MAX(started_at), COUNT(*) FROM sessions WHERE hidden=0").fetchone()
+        out = {"first": rng[0], "last": rng[1], "sessions": rng[2], "by_status": {}, "failed": []}
+        if _has(con, "ibt_files"):
+            out["by_status"] = {r[0] or "unknown": r[1] for r in con.execute("SELECT status, COUNT(*) FROM ibt_files GROUP BY status")}
+            out["failed"] = [{"name": r[0], "error": r[1]} for r in con.execute(
+                "SELECT name, error FROM ibt_files WHERE status='error' ORDER BY imported_at DESC LIMIT 20")]
+        return out
+    finally:
+        con.close()
+
+
+def report_is_stale(s: dict, report: Path) -> bool:
+    """Older template version, or corner names saved after the report was written."""
+    from . import report as report_mod
+    if report_mod.report_version(report) < report_mod.REPORT_VERSION:
+        return True
+    try:
+        mtime = report.stat().st_mtime
+        tracks = Path(s["TRACKS_DIR"])
+        if tracks.exists():
+            return any(f.stat().st_mtime > mtime and f.stem in report.name for f in tracks.glob("*.json"))
+    except OSError:
+        pass
+    return False
 
 
 def _has(con, table) -> bool:
@@ -232,6 +366,8 @@ def make_handler(core: Core, extra: dict):
             try:
                 if p == "/":
                     return self._send(200, (TEMPLATES / "app.html").read_text(encoding="utf-8"), "text/html; charset=utf-8")
+                if p.startswith("/api/upload/"):
+                    return self._send(200, core.uploads.get(p.rsplit("/", 1)[-1], {"state": "unknown"}))
                 if p == "/api/state":
                     since = int(parse_qs(u.query).get("since", ["0"])[0])
                     used = extra["api_used"]()
@@ -241,19 +377,48 @@ def make_handler(core: Core, extra: dict):
                         "api_budget": s["G61_DAILY_REQUEST_BUDGET"], "driver": s["MY_DRIVER_NAME"],
                         "settings": {k: s[k] for k in ("DATA_DIR", "IRACING_DIR", "CONFIG_FILE", "IBT_IMPORT",
                                                        "IBT_HISTORY_IMPORT", "G61_SYNC_OWN_SESSIONS",
-                                                       "G61_DAILY_REQUEST_BUDGET", "OLLAMA_ENABLED")},
+                                                       "G61_DAILY_REQUEST_BUDGET", "OLLAMA_ENABLED",
+                                                       "IBT_RECENT_DAYS")},
                         "token_set": bool(s.get("G61_TOKEN")), "version": extra.get("version")})
                 if p == "/api/sessions":
-                    return self._send(200, sessions_payload(s))
+                    return self._send(200, sessions_payload(s, include_older=parse_qs(u.query).get("all") == ["1"]))
                 if p == "/api/combos":
                     return self._send(200, combos_payload(s))
+                if p.startswith("/api/session/"):
+                    return self._send(200, session_meta(s, int(p.rsplit("/", 1)[-1])))
+                if p.startswith("/api/insight/"):
+                    return self._send(200, insight_payload(s, int(p.rsplit("/", 1)[-1])))
+                if p == "/api/glossary":
+                    from .report import GLOSSARY
+                    return self._send(200, GLOSSARY)
+                if p == "/api/import":
+                    return self._send(200, import_payload(s))
                 if p.startswith("/api/track/"):
                     f = Path(s["TRACKS_DIR"]) / (Path(unquote(p[len("/api/track/"):])).name + ".json")
                     return self._send(200, json.loads(f.read_text()) if f.exists() else [])
                 if p == "/api/checks":
                     return self._send(200, [list(r) for r in doctor.run(s, online=bool(s.get("G61_TOKEN")))])
+                if p.startswith("/assets/"):
+                    f = ASSETS / Path(unquote(p[len("/assets/"):])).name
+                    if f.suffix == ".woff2" and f.exists():
+                        return self._send(200, f.read_bytes(), "font/woff2")
+                    return self._send(404, {"error": "not found"})
                 if p.startswith("/reports/"):
                     f = Path(s["REPORTS_DIR"]) / Path(unquote(p[len("/reports/"):])).name
+                    if f.exists() and report_is_stale(s, f):
+                        # rebuilt only when opened, so old sessions cost nothing until someone looks at them
+                        try:
+                            sid = int(f.stem.rsplit("_", 1)[-1])
+                            with core.work_lock:
+                                con = db.connect(s["DB_PATH"])
+                                try:
+                                    new = pipeline.render_session(con, core.cfg(), sid, log=core.log)
+                                finally:
+                                    con.close()
+                            if new and Path(new).exists():
+                                f = Path(new)
+                        except Exception as e:
+                            core.log(f"Could not refresh {f.name}, showing the saved one: {e}")
                     if f.exists():
                         return self._send(200, f.read_bytes(), "text/html; charset=utf-8")
                 return self._send(404, {"error": "not found"})
@@ -269,6 +434,10 @@ def make_handler(core: Core, extra: dict):
                 if p == "/api/sync":
                     core.sync_now.set()
                     return self._send(200, {"ok": True})
+                if p == "/api/load-older":
+                    core.older_requests.set()
+                    core.wake.set()
+                    return self._send(200, {"ok": True})
                 if p == "/api/quit":
                     core.stop.set()
                     return self._send(200, {"ok": True})
@@ -279,8 +448,11 @@ def make_handler(core: Core, extra: dict):
                     Path(s["INBOX_DIR"]).mkdir(parents=True, exist_ok=True)
                     (Path(s["INBOX_DIR"]) / name).write_bytes(data)
                     core.log(f"Received {name}")
-                    threading.Thread(target=core.run_pipeline, daemon=True).start()
-                    return self._send(200, {"ok": True, "name": name})
+                    import uuid
+                    job = uuid.uuid4().hex[:10]
+                    core.uploads[job] = {"state": "running", "name": name}
+                    threading.Thread(target=core.upload_job, args=(job, name), daemon=True).start()
+                    return self._send(200, {"ok": True, "name": name, "job": job})
                 if p == "/api/track":
                     body = json.loads(data or b"{}")
                     f = Path(s["TRACKS_DIR"]) / (Path(body["slug"]).name + ".json")
@@ -293,6 +465,11 @@ def make_handler(core: Core, extra: dict):
                     return self._send(200, {"ok": True})
                 if p == "/api/open":
                     what = json.loads(data or b"{}").get("what")
+                    if what == "garage61":
+                        import webbrowser
+                        from .report import G61_APP_URL
+                        webbrowser.open(G61_APP_URL)
+                        return self._send(200, {"ok": True})
                     target = {"config": s["CONFIG_FILE"], "data": s["DATA_DIR"], "reports": s["REPORTS_DIR"],
                               "log": core.log_file}.get(what)
                     if target and sys.platform.startswith("win"):
@@ -302,7 +479,10 @@ def make_handler(core: Core, extra: dict):
                     sid = int(json.loads(data or b"{}").get("id"))
                     with core.work_lock:
                         con = db.connect(s["DB_PATH"])
-                        out = pipeline.render_session(con, core.cfg(), sid, log=core.log)
+                        try:
+                            out = pipeline.render_session(con, core.cfg(), sid, log=core.log)
+                        finally:
+                            con.close()
                     return self._send(200, {"ok": True, "report": Path(out).name if out else None})
                 return self._send(404, {"error": "not found"})
             except Exception as e:

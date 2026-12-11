@@ -62,4 +62,6 @@ def downsample(aligned: dict, points: int = 400) -> dict:
         "ref_throttle": [round(float(x), 2) for x in aligned["ref_Throttle"][idx]],
         "me_brake": [round(float(x), 2) for x in aligned["me_Brake"][idx]],
         "ref_brake": [round(float(x), 2) for x in aligned["ref_Brake"][idx]],
+        "me_gear": [None if np.isnan(x) else int(round(float(x))) for x in aligned["me_Gear"][idx]],
+        "ref_gear": [None if np.isnan(x) else int(round(float(x))) for x in aligned["ref_Gear"][idx]],
     }

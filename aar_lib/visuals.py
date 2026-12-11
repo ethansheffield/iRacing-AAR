@@ -76,3 +76,41 @@ def track_map(aligned: dict, corner_rows: list[dict], corners: list[dict], me_ev
     # start/finish marker
     return {"w": round(w), "h": round(h), "pts": pts, "labels": labels, "moments": moments,
             "start": [round(float(sx[0]), 1), round(float(sy[0]), 1)]}
+
+
+G = 9.81
+GG_POINTS = 300
+TYRE_POS = ("LF", "RF", "LR", "RR")
+
+
+def _num(d, col):
+    if col not in d:
+        return None
+    v = d[col].astype(float).to_numpy()
+    v = v[np.isfinite(v)]
+    return v if len(v) else None
+
+
+def lap_extras(me, ref) -> dict:
+    """Friction circle of this lap (lateral and longitudinal g), lap-average tyre temps (inside, middle,
+    outside per corner) and brake bias for both laps. Any part whose channels are missing is None."""
+    out: dict = {"gg": None, "tyres": None, "bias": None}
+    lat, lon = _num(me, "LatAccel"), _num(me, "LongAccel")
+    if lat is not None and lon is not None and len(lat) == len(lon):
+        idx = np.linspace(0, len(lat) - 1, min(GG_POINTS, len(lat))).astype(int)
+        out["gg"] = {"lat": [round(float(v) / G, 2) for v in lat[idx]],
+                     "lon": [round(float(v) / G, 2) for v in lon[idx]],
+                     "peak_brake_g": round(float(-np.percentile(lon, 1)) / G, 2),
+                     "peak_lat_g": round(float(np.percentile(np.abs(lat), 99)) / G, 2)}
+    tyres = {}
+    for pos in TYRE_POS:
+        vals = [_num(me, f"{pos}tireTemp[{i}]") for i in range(3)]
+        if all(v is not None for v in vals):
+            # iRacing order is left to right across the tyre; report inside, middle, outside
+            t = [round(float(v.mean()), 1) for v in vals]
+            tyres[pos] = t if pos in ("RF", "RR") else t[::-1]
+    out["tyres"] = tyres or None
+    mb, rb = _num(me, "dcBrakeBias"), _num(ref, "dcBrakeBias")
+    if mb is not None:
+        out["bias"] = {"me": round(float(np.median(mb)), 1), "ref": round(float(np.median(rb)), 1) if rb is not None else None}
+    return out

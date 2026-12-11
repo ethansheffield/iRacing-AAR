@@ -5,131 +5,210 @@
 <meta name="color-scheme" content="dark">
 <title>iRacing AAR</title>
 <style>
-:root{--bg:#0b0c0f;--card:#111318;--card2:#16181e;--ink:#eceef2;--sub:#8a8f99;--line:#23262d;--chip:#1a1c21;
---red:#e10600;--me:#f5d000;--ref:#b46bff;--good:#2ecc71;--bad:#ff5c5c;--mono:"JetBrains Mono",Consolas,Menlo,monospace}
+/* Design tokens: same as the report (iRacing AAR design direction doc) */
+@font-face{font-family:"Plex Condensed";src:url(/assets/plex-condensed-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"Plex Condensed";src:url(/assets/plex-condensed-500.woff2) format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:"Plex Condensed";src:url(/assets/plex-condensed-700.woff2) format("woff2");font-weight:700;font-display:swap}
+:root{--bg:#050608;--panel:#0D1014;--panel2:#12161B;--border:#232A33;--grid:#1A2029;--ink:#E6EBF0;--sub:#9AA6B2;
+--me:#FFD23F;--ref:#5AC8FA;--good:#3DF5A0;--bad:#FF6B4A;--font:"Plex Condensed","IBM Plex Sans Condensed","Arial Narrow","Segoe UI",sans-serif}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.5 "Segoe UI",-apple-system,Inter,Roboto,sans-serif;-webkit-font-smoothing:antialiased}
-.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
-.app{display:grid;grid-template-columns:200px minmax(0,1fr);height:100vh}
-aside{background:var(--card);border-right:1px solid var(--line);display:flex;flex-direction:column}
-.brand{padding:18px 16px 16px}
-.brand span{display:inline-block;background:var(--red);transform:skewX(-12deg);padding:3px 12px}
-.brand b{display:inline-block;transform:skewX(12deg);font-size:12px;letter-spacing:.16em;font-style:italic}
-nav a{display:block;padding:9px 16px;color:var(--sub);text-decoration:none;font-size:12px;letter-spacing:.1em;text-transform:uppercase;font-style:italic;font-weight:600;border-left:3px solid transparent;cursor:pointer}
-nav a:hover{color:var(--ink);background:var(--card2)}
-nav a.on{color:var(--ink);border-left-color:var(--red);background:var(--card2)}
-.status{margin-top:auto;padding:14px 16px;border-top:1px solid var(--line);font-size:12px}
-.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:0}
-.status .head{font-weight:600}
-.status .sub{color:var(--sub);font-size:11px;margin-top:3px}
-.bar{height:4px;background:var(--chip);margin-top:6px}.bar i{display:block;height:100%;background:var(--ref)}
-main{overflow:auto;position:relative}
-.view{padding:22px 26px 60px;display:none}.view.on{display:block}
-.st{display:flex;align-items:center;gap:12px;margin:6px 0 14px}
-.st i{width:6px;height:20px;background:var(--red);transform:skewX(-14deg)}
-.st h2{margin:0;font-size:15px;font-weight:700;font-style:italic;letter-spacing:.12em;text-transform:uppercase}
-.lab{font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--sub)}
-.hero{position:relative;overflow:hidden;border:1px solid var(--line);background:linear-gradient(120deg,var(--tint,#171a21),#0b0c0f 70%);padding:18px 22px;margin-bottom:16px}
-.hero::before{content:"";position:absolute;left:0;top:0;bottom:0;width:7px;background:linear-gradient(var(--b1,var(--red)),var(--b2,var(--red)))}
-.hero .t{font-size:18px;font-weight:600;font-style:italic;margin:3px 0}
-.hero .big{font-size:38px;font-weight:700;font-style:italic;color:var(--me);line-height:1.05}
-.hero .row{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-end;margin-top:6px}
-.btn{display:inline-block;border:1px solid var(--line);background:var(--card2);color:var(--ink);padding:7px 13px;font:600 12px "Segoe UI",sans-serif;cursor:pointer;letter-spacing:.04em}
-.btn:hover{border-color:#3a3f49}.btn.pri{background:var(--red);border-color:var(--red);color:#fff}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th{font-weight:500;color:var(--sub);font-size:10px;letter-spacing:.12em;text-transform:uppercase;text-align:left;padding:8px;border-bottom:1px solid var(--line)}
-td{padding:9px 8px;border-bottom:1px solid #1a1c21}
-tr.click{cursor:pointer}tr.click:hover td{background:#14161b}
-.chip{display:inline-block;font:600 10px var(--mono);letter-spacing:.08em;padding:2px 7px;margin-right:4px}
-.pb{background:rgba(46,204,113,.14);color:var(--good)}.hot{background:rgba(245,208,0,.12);color:var(--me)}
-.src{background:var(--chip);color:var(--sub)}
-.drop{border:1.5px dashed #2f343d;padding:22px;text-align:center;color:var(--sub);margin:14px 0;transition:all .15s}
-.drop.over{border-color:var(--ref);color:var(--ink);background:rgba(180,107,255,.06)}
-.card{background:var(--card);border:1px solid var(--line);padding:14px 16px;margin-bottom:12px}
-.combos{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
-.combo{border-left:5px solid var(--c1,var(--red))}
-.sw{display:inline-block;width:12px;height:12px;margin-right:3px;vertical-align:-1px;border:1px solid #2a2e36}
-input.cn{background:var(--chip);border:1px solid var(--line);color:var(--ink);padding:5px 7px;font:12px var(--mono);width:100%}
-.log{background:var(--card);border:1px solid var(--line);font:12px var(--mono);color:#c9ccd3;padding:10px;white-space:pre-wrap;max-height:60vh;overflow:auto}
-.toast{position:fixed;right:18px;bottom:18px;background:var(--card2);border:1px solid var(--line);border-left:4px solid var(--good);padding:12px 16px;display:none;max-width:380px;box-shadow:0 8px 24px rgba(0,0,0,.4);z-index:9}
-.viewer{position:absolute;inset:0;display:none;background:var(--bg);flex-direction:column}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.45 var(--font);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+a{color:var(--ref)}
+button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,.info:focus-visible{outline:2px solid var(--ref);outline-offset:2px}
+.mono{font-variant-numeric:tabular-nums}
+.app{display:flex;flex-direction:column;height:100vh;padding:6px;gap:6px}
+header.top{background:var(--panel);border:1px solid var(--border);display:flex;align-items:stretch;gap:18px;padding:0 12px;flex-wrap:wrap;min-height:46px}
+.brand{display:flex;align-items:center;font-weight:700;font-size:16px}
+nav{display:flex;gap:2px;flex-wrap:wrap}
+nav a{display:flex;align-items:center;gap:6px;padding:0 12px;color:var(--sub);text-decoration:none;font-size:14px;cursor:pointer;box-shadow:inset 0 -2px 0 transparent}
+nav a:hover{color:var(--ink)}
+nav a.on{color:var(--ink);box-shadow:inset 0 -2px 0 var(--me)}
+nav .badge{font:700 11px var(--font);padding:1px 6px;background:rgba(255,107,74,.16);color:var(--bad);display:none}
+.status{margin-left:auto;display:flex;align-items:center;gap:14px;font-size:13px;flex-wrap:wrap;padding:6px 0}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.status .head{font-weight:700;white-space:nowrap}
+.status .sub{color:var(--sub);font-size:12px}
+.status .hist{display:flex;flex-direction:column;gap:3px;min-width:140px}
+.bar{height:4px;background:var(--grid)}.bar i{display:block;height:100%;background:var(--ref)}
+main{flex:1;overflow:auto;position:relative;min-height:0}
+main.locked{overflow:hidden}
+.view{display:none;flex-direction:column;gap:6px}.view.on{display:flex}
+.p{background:var(--panel);border:1px solid var(--border);padding:10px 12px;min-width:0}
+.ph{margin:0 0 8px;font-size:13px;font-weight:500;color:var(--sub);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ph .r{margin-left:auto}
+.st{background:var(--panel);border:1px solid var(--border);padding:10px 14px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.st h2{margin:0;font-size:16px;font-weight:700}
+.st .lead{font-size:13px;color:var(--sub)}
+.lab{font-size:12px;color:var(--sub)}
+.row{display:grid;gap:6px}
+.hero{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
+@media (max-width:900px){.hero{grid-template-columns:minmax(0,1fr)}}
+.hero .t{font-size:14px;margin:2px 0 0}
+.hero .big{font-size:40px;font-weight:700;color:var(--me);line-height:1}
+.hero .stats{display:grid;grid-template-columns:auto auto;gap:3px 14px;font-size:13px;align-content:end}
+.hero .take{font-size:14px;margin:10px 0 0;line-height:1.45}
+.hero .take .f{color:var(--sub);font-size:13px;display:block;margin-top:2px}
+.livery{display:inline-flex;gap:2px;margin-left:6px;vertical-align:-1px}.livery i{width:10px;height:10px;display:inline-block;border:1px solid #2F3743}
+.refrow{font-size:13px;color:var(--sub);border-top:2px solid var(--ref)}
+.refrow b{color:var(--ref);font-weight:700}
+.refrow ol{margin:8px 0 0;padding-left:18px;line-height:1.55;color:#C7CFD8}
+.pbtag{display:inline-block;background:var(--good);color:#04130C;font:700 12px/1 var(--font);padding:4px 8px}
+.btn{display:inline-flex;align-items:center;min-height:32px;border:1px solid var(--border);background:var(--panel2);color:var(--ink);padding:0 12px;font:700 13px var(--font);cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:#3A4452}
+.btn.pri{border-color:var(--ink)}
+.btn:disabled{opacity:.35;cursor:default}
+.filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 8px}
+select,input[type=search]{background:var(--panel2);border:1px solid var(--border);color:var(--ink);padding:6px 8px;font:13px var(--font);min-width:150px}
+label.tg{font-size:13px;color:var(--sub);display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+.count{margin-left:auto;font-size:13px;color:var(--sub)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{font-weight:500;color:var(--sub);font-size:12px;text-align:left;padding:0 8px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
+td{padding:8px;border-bottom:1px solid #161B22}
+th.r,td.r{text-align:right}
+th .info{vertical-align:-2px}
+tr.click{cursor:pointer}tr.click:hover td{background:var(--panel2)}
+tr.day td{color:var(--sub);font-size:12px;padding:14px 8px 6px;border-bottom:1px solid var(--border);font-weight:500}
+tr.busy td{opacity:.55}
+.chip{display:inline-block;font:700 12px var(--font);padding:2px 7px;margin-right:4px}
+.pb{background:var(--good);color:#04130C}
+.sbar{display:inline-block;height:5px;vertical-align:middle;margin-left:8px;background:var(--me)}
+.drop{position:fixed;inset:0;z-index:30;display:none;align-items:center;justify-content:center;background:rgba(5,6,8,.88);border:3px dashed var(--ref);color:var(--ink);font-size:18px;text-align:center;padding:40px}
+.drop.over{display:flex}
+.card{background:var(--panel);border:1px solid var(--border);padding:10px 12px}
+.sw{display:inline-block;width:12px;height:12px;margin-right:3px;vertical-align:-1px;border:1px solid #2F3743}
+input.cn{background:var(--panel2);border:1px solid var(--border);color:var(--ink);padding:5px 7px;font:13px var(--font);width:100%}
+tr.grp td{background:var(--panel2);font-weight:700;cursor:pointer;box-shadow:inset 3px 0 0 var(--c1,var(--border))}
+tr.grp td .muted{font-weight:400}
+tr.det td{background:#0A0D11;padding:12px 16px}
+.cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px 14px;margin:8px 0}
+.cgrid div{display:grid;grid-template-columns:44px 1fr;gap:8px;align-items:center}
+.log{font:13px/1.6 var(--font);color:#C7CFD8;white-space:pre-wrap;max-height:66vh;overflow:auto}
+.log .e{color:var(--bad)}
+.toast{position:fixed;right:18px;bottom:18px;background:var(--panel2);border:1px solid var(--border);border-left:3px solid var(--good);padding:12px 16px;display:none;max-width:380px;z-index:40}
+.viewer{position:fixed;inset:0;display:none;background:var(--bg);flex-direction:column;z-index:10}
 .viewer.on{display:flex}
-.viewer .top{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--card)}
+.viewer .top{display:flex;gap:8px;align-items:center;padding:6px 12px;border-bottom:1px solid var(--border);background:var(--panel)}
+.viewer .top .ttl{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .viewer iframe{border:0;flex:1;width:100%;background:var(--bg)}
+.menu{position:relative}
+.menu .pop{position:absolute;right:0;top:110%;background:var(--panel2);border:1px solid var(--border);display:none;min-width:170px;z-index:12}
+.menu.open .pop{display:block}
+.menu .pop button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--ink);padding:9px 12px;font:13px var(--font);cursor:pointer}
+.menu .pop button:hover{background:#1A2029}
 .muted{color:var(--sub)}
-.kv{display:grid;grid-template-columns:200px 1fr;gap:6px 14px;font-size:13px}
+.kv{display:grid;grid-template-columns:220px 1fr;font-size:14px}
+.kv div{padding:8px 0;border-bottom:1px solid #161B22}
 .kv div:nth-child(odd){color:var(--sub)}
-.check td:first-child{font:700 11px var(--mono)}
+.check td:first-child{font-weight:700}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:2px}
+.tile{background:var(--panel2);padding:10px 12px}.tile .v{font-size:22px;font-weight:700}.tile .k{font-size:12px;color:var(--sub)}
+.stack{display:flex;height:12px;gap:2px;margin:10px 0}
+.info{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;margin-left:5px;border:1px solid #4A5563;border-radius:50%;color:var(--sub);font:700 9px/1 var(--font);cursor:help}
+.info:hover{color:var(--ink);border-color:var(--ink)}
+#tip{position:fixed;z-index:50;max-width:280px;background:var(--bg);border:1px solid #3A4452;padding:9px 11px;font:13px/1.45 var(--font);color:var(--ink);display:none;pointer-events:none;font-weight:400}
+.good{color:var(--good)}.warn{color:var(--me)}.bad{color:var(--bad)}
 </style>
 </head>
 <body>
+<div id="tip" role="tooltip"></div>
 <div class="app">
-  <aside>
-    <div class="brand"><span><b>AFTER ACTION REPORT</b></span></div>
+  <header class="top">
+    <div class="brand">iRacing AAR</div>
     <nav>
       <a data-v="sessions" class="on">Sessions</a>
       <a data-v="cars">Cars and tracks</a>
-      <a data-v="import">History import</a>
-      <a data-v="settings">Settings</a>
+      <a data-v="import">Telemetry import</a>
+      <a data-v="settings">Settings <span class="badge" id="setBadge"></span></a>
       <a data-v="log">Log</a>
     </nav>
     <div class="status">
-      <div class="head"><span class="dot" id="dot"></span><span id="state">Starting</span></div>
-      <div class="sub" id="stateSub"></div>
-      <div class="sub" id="histLine"></div><div class="bar"><i id="histBar" style="width:0"></i></div>
-      <div style="margin-top:10px;display:flex;gap:6px"><button class="btn" onclick="post('/api/sync').then(()=>toast('Checking for new sessions'))">Sync now</button><button class="btn" onclick="quit()">Quit</button></div>
+      <div><div class="head"><span class="dot" id="dot"></span><span id="state">Starting</span></div><div class="sub" id="stateSub"></div></div>
+      <div class="hist"><span class="sub" id="histLine"></span><div class="bar"><i id="histBar" style="width:0"></i></div></div>
+      <button class="btn" onclick="post('/api/sync').then(()=>toast('Checking for new sessions'))">Sync now</button><button class="btn" onclick="quit()">Quit</button>
     </div>
-  </aside>
-  <main>
+  </header>
+  <main id="main">
     <section class="view on" id="v-sessions">
       <div id="hero"></div>
-      <div class="drop" id="drop">Drop a Garage 61 lap CSV here to use it as the reference lap for that car and track</div>
-      <div class="st"><i></i><h2>Session library</h2></div>
-      <table><thead><tr><th>Date</th><th>Car</th><th>Track</th><th>Type</th><th>Best</th><th>Theoretical</th><th>σ</th><th></th></tr></thead><tbody id="sessions"></tbody></table>
-      <p class="muted" id="empty" style="display:none">No sessions yet. Drive, leave the session, and it shows up here. Older sessions appear as History import reads them.</p>
+      <section class="p">
+      <div class="ph">Session library</div>
+      <div class="filters">
+        <select id="fCar" aria-label="Filter by car"></select>
+        <select id="fTrack" aria-label="Filter by track"></select>
+        <select id="fType" aria-label="Filter by session type"></select>
+        <span class="count" id="sCount"></span>
+      </div>
+      <table><thead><tr><th>Time</th><th>Car</th><th>Track</th><th>Type</th><th class="r">Laps</th><th class="r">Best</th><th class="r">vs PB <span class="info" tabindex="0" data-g="vs_pb">i</span></th><th class="r">σ <span class="info" tabindex="0" data-g="sigma">i</span></th><th class="r">Track <span class="info" tabindex="0" data-g="temp">i</span></th></tr></thead><tbody id="sessions"></tbody></table>
+      <p class="muted" id="empty" style="display:none">No sessions yet. Drive, leave the session, and it shows up here. Sessions from the last few days load automatically; older ones load from Telemetry import.</p>
+      <div id="older" style="display:none;margin:12px 0 2px"><button class="btn" id="olderShow" onclick="toggleOlder()"></button></div>
+      </section>
     </section>
 
     <section class="view" id="v-cars">
-      <div class="st"><i></i><h2>Cars and tracks</h2></div>
-      <div class="combos" id="combos"></div>
+      <div class="st"><h2>Cars and tracks</h2><span class="lead">Click a track for corner names and its best session. The left edge color comes from your livery.</span></div>
+      <section class="p">
+      <div class="filters">
+        <select id="cCar" aria-label="Filter by car"></select>
+        <input type="search" id="cTrack" placeholder="Search tracks" aria-label="Search tracks">
+        <label class="tg"><input type="checkbox" id="cRecent" checked> Driven in the last 30 days</label>
+        <label class="tg"><input type="checkbox" id="cNoRef"> No Garage 61 reference</label>
+        <span class="count" id="cCount"></span>
+      </div>
+      <table><thead><tr><th>Track</th><th class="r">Sessions</th><th class="r">Best</th><th class="r">Last driven</th><th>Compared with <span class="info" tabindex="0" data-g="ref">i</span></th></tr></thead><tbody id="combos"></tbody></table>
+      <p class="muted" id="cEmpty" style="display:none"></p>
+      </section>
     </section>
 
     <section class="view" id="v-import">
-      <div class="st"><i></i><h2>History import</h2></div>
+      <div class="st"><h2>Telemetry import</h2><span class="lead">Each .ibt file is read once and remembered, even across app updates. Pauses while you drive. Uses no Garage 61 requests.</span></div>
+      <div class="row" style="grid-template-columns:minmax(0,1fr) minmax(0,1.4fr)">
       <div class="card">
-        <div class="lab">iRacing telemetry files</div>
-        <div class="mono" style="font-size:26px;margin:4px 0" id="histBig">0 / 0</div>
-        <div class="bar" style="height:8px"><i id="histBar2" style="width:0"></i></div>
-        <p class="muted" style="margin:10px 0 0">Each .ibt file is read once and remembered, even across app updates. The import pauses while you drive and runs a few files at a time otherwise. No Garage 61 requests are used.</p>
+        <div class="ph">iRacing telemetry files from the last few days</div>
+        <div style="font-size:30px;font-weight:700" id="histBig">0 / 0</div>
+        <div class="bar" style="height:8px;margin-top:8px"><i id="histBar2" style="width:0"></i></div>
       </div>
+      <div class="card">
+        <div class="ph">Library</div>
+        <div id="impStack"></div>
+        <div class="kv" id="impKv"></div>
+        <div style="margin-top:12px"><button class="btn" id="olderLoad" onclick="loadOlder()" style="display:none"></button></div>
+      </div>
+      </div>
+      <div class="card" id="impFailCard" style="display:none"><div class="ph">Files that could not be read</div><table id="impFail"></table></div>
     </section>
 
     <section class="view" id="v-settings">
-      <div class="st"><i></i><h2>Settings</h2></div>
-      <div class="card"><div class="kv" id="settings"></div>
+      <div class="st"><h2>Settings</h2><span class="lead">After editing the settings file, quit and reopen the app.</span></div>
+      <div class="card"><div class="ph">Current settings</div><div class="kv" id="settings"></div>
         <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn pri" onclick="openThing('config')">Edit settings file</button>
           <button class="btn" onclick="openThing('data')">Open data folder</button>
           <button class="btn" onclick="openThing('reports')">Open reports folder</button>
           <button class="btn" onclick="runChecks()">Run checks</button>
         </div>
-        <p class="muted" style="margin:12px 0 0">After editing the settings file, quit and reopen the app.</p>
       </div>
-      <table class="check" id="checks"></table>
+      <div class="card"><div class="ph">Health checks</div><table class="check" id="checks"><tr><td class="muted">Run checks to test folders, telemetry access, the database and the Garage 61 connection.</td></tr></table></div>
     </section>
 
     <section class="view" id="v-log">
-      <div class="st"><i></i><h2>Log</h2></div>
-      <div class="log" id="log"></div>
-      <div style="margin-top:8px"><button class="btn" onclick="openThing('log')">Open full log file</button></div>
+      <div class="st"><h2>Log</h2><label class="tg" style="margin-left:auto"><input type="checkbox" id="logErr"> Problems only</label><button class="btn" onclick="openThing('log')">Open full log file</button></div>
+      <div class="card"><div class="log" id="log"></div></div>
     </section>
-
-    <div class="viewer" id="viewer">
-      <div class="top"><button class="btn" onclick="closeReport()">◂ Back</button><span class="mono muted" id="viewerName" style="font-size:12px"></span><span style="flex:1"></span><button class="btn" id="rerender">Rebuild report</button></div>
-      <iframe id="frame" title="Report"></iframe>
-    </div>
   </main>
+  <div class="viewer" id="viewer">
+    <div class="top">
+      <button class="btn" onclick="closeReport()">◂ Back</button>
+      <span class="ttl" id="viewerName"></span><span style="flex:1"></span>
+      <button class="btn" id="vPrev" title="Previous session on this car and track">◂ Older</button>
+      <button class="btn" id="vNext" title="Next session on this car and track">Newer ▸</button>
+      <div class="menu" id="vMenu"><button class="btn" onclick="this.parentElement.classList.toggle('open')" aria-label="More">⋯</button>
+        <div class="pop"><button id="rerender">Rebuild this report</button></div></div>
+    </div>
+    <iframe id="frame" title="Report"></iframe>
+  </div>
 </div>
+<input type="file" id="refPicker" accept=".csv,.gz" multiple hidden>
+<div class="drop" id="drop">Drop a Garage 61 lap CSV to use it as the reference lap for that car and track</div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -137,16 +216,35 @@ const $=id=>document.getElementById(id);
 const fmt=s=>{if(s==null)return'--';const m=Math.floor(s/60);return m+':'+(s-60*m).toFixed(3).padStart(6,'0')};
 const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):''}).then(r=>r.json());
-let lastEvent=0, firstPoll=true, sessionsCache=[], currentReport=null;
+const store={get(k,d){try{const v=localStorage.getItem('aar.'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('aar.'+k,JSON.stringify(v))}catch(e){}}};
+// database times are UTC: show them in this PC's time zone
+const dt=iso=>iso?new Date(iso):null;
+const tShort=iso=>{const d=dt(iso);return d?d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'--'};
+const tLong=iso=>{const d=dt(iso);return d?d.toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):''};
+const tDay=iso=>{const d=dt(iso);return d?d.toLocaleDateString([],{weekday:'long',month:'short',day:'numeric'}):'Unknown date'};
+const tDate=iso=>{const d=dt(iso);return d?d.toLocaleDateString([],{month:'short',day:'numeric',year:'numeric'}):'--'};
+let lastEvent=0, firstPoll=true, sessionsCache=[], currentId=null, G={};
+
+fetch('/api/glossary').then(r=>r.json()).then(g=>G=g).catch(()=>{});
+// shared tooltip for (i) icons
+(function(){const tip=$('tip');
+  function show(el){const t=el.dataset.tip||G[el.dataset.g];if(!t)return;tip.textContent=t;tip.style.display='block';const r=el.getBoundingClientRect();
+    const w=tip.offsetWidth,h=tip.offsetHeight;let x=Math.min(Math.max(8,r.left+r.width/2-w/2),innerWidth-w-8),y=r.bottom+8;if(y+h>innerHeight-8)y=r.top-h-8;tip.style.left=x+'px';tip.style.top=y+'px'}
+  const hide=()=>tip.style.display='none';
+  document.addEventListener('mouseover',e=>{const el=e.target.closest&&e.target.closest('.info');el?show(el):hide()});
+  document.addEventListener('focusin',e=>{const el=e.target.closest&&e.target.closest('.info');el?show(el):hide()});
+  document.addEventListener('click',e=>{if(!e.target.closest('#vMenu'))$('vMenu').classList.remove('open')});
+  document.addEventListener('scroll',hide,true);})();
 
 document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>show(a.dataset.v));
 function show(v){document.querySelectorAll('nav a').forEach(x=>x.classList.toggle('on',x.dataset.v===v));
   document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));closeReport();
-  if(v==='cars')loadCombos(); if(v==='sessions')loadSessions();}
+  if(v==='cars')loadCombos(); if(v==='sessions')loadSessions(); if(v==='import')loadImport();}
 
 function toast(msg,ok=true){const t=$('toast');t.innerHTML=msg;t.style.borderLeftColor=ok?'var(--good)':'var(--bad)';t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',6000)}
 
-const STATES={starting:['Starting','#8a8f99'],idle:['Watching','#2ecc71'],driving:['On track','#f5d000'],waiting:['Session over','#b46bff'],syncing:['Reading your session','#b46bff'],ready:['Report ready','#2ecc71'],error:['Needs attention','#ff5c5c'],stopped:['Stopped','#8a8f99']};
+const STATES={starting:['Starting','#9AA6B2'],idle:['Watching','#3DF5A0'],driving:['On track','#FFD23F'],waiting:['Session over','#5AC8FA'],syncing:['Reading your session','#5AC8FA'],ready:['Report ready','#3DF5A0'],error:['Needs attention','#FF6B4A'],stopped:['Stopped','#9AA6B2']};
+let lastHist={};
 async function poll(){
   try{
     const r=await (await fetch('/api/state?since='+lastEvent)).json();
@@ -157,78 +255,206 @@ async function poll(){
     if(st.name==='waiting'&&info.sync_at){const left=Math.max(0,Math.round(info.sync_at-Date.now()/1000));sub='Reading files in '+left+'s'}
     if(st.name==='error')sub=info.message||'';
     $('stateSub').textContent=sub;
-    const h=r.history||{};const pct=h.total?Math.round(100*h.done/h.total):0;
+    const h=r.history||{};lastHist=h;const pct=h.total?Math.round(100*h.done/h.total):0;
     $('histLine').textContent=h.total?`History ${h.done}/${h.total}${h.running?' (reading)':''}`:'';
     $('histBar').style.width=pct+'%';$('histBar2').style.width=pct+'%';$('histBig').textContent=`${h.done||0} / ${h.total||0} files`;
-    $('log').textContent=(r.log||[]).join('\n');
+    const oldS=h.older_sessions||0, oldF=h.older_files||0;
+    $('older').style.display=oldS?'block':'none';
+    $('olderShow').textContent=showOlder?'Hide older sessions':`Show ${oldS} older session${oldS===1?'':'s'}`;
+    $('olderLoad').style.display=oldF?'inline-block':'none';
+    $('olderLoad').textContent=`Read 10 older telemetry files (${oldF} not read yet)`;
+    renderLog(r.log||[]);
     const s=r.settings||{};
     $('settings').innerHTML=[['Driver',r.driver],['Data folder',s.DATA_DIR],['iRacing folder',s.IRACING_DIR],['Settings file',s.CONFIG_FILE],
       ['Read .ibt telemetry',s.IBT_IMPORT?'on':'off'],['History import',s.IBT_HISTORY_IMPORT?'on':'off'],
-      ['Garage 61 token',r.token_set?'set':'not set'],['Pull own sessions from Garage 61',s.G61_SYNC_OWN_SESSIONS?'on':'off'],
+      ['Recent window',s.IBT_RECENT_DAYS?s.IBT_RECENT_DAYS+' days':'all'],
+      ['Garage 61 token',r.token_set?'set':'not set (G61_TOKEN in the settings file)'],['Pull own sessions from Garage 61',s.G61_SYNC_OWN_SESSIONS?'on':'off'],
       ['Garage 61 requests today',`${r.api_used} of ${r.api_budget}`],['Local AI wording',s.OLLAMA_ENABLED?'on':'off'],['Version',r.version||'']]
       .map(([k,v])=>`<div>${esc(k)}</div><div class="mono">${esc(v)}</div>`).join('');
     for(const e of (r.events||[])){lastEvent=Math.max(lastEvent,e.id);
       if(!firstPoll){toast(`Report ready. <a href="#" style="color:var(--good)" onclick="openReport('${esc(e.report)}');return false">Open it</a>`);loadSessions()}}
     firstPoll=false;
-  }catch(e){$('state').textContent='App stopped';$('dot').style.background='#8a8f99'}
+  }catch(e){$('state').textContent='App stopped';$('dot').style.background='#9AA6B2'}
 }
+let logLines=[];
+function renderLog(lines){logLines=lines;const bad=/fail|error|skipped|crash|could not|paused/i;
+  const only=$('logErr').checked;
+  $('log').innerHTML=lines.filter(l=>!only||bad.test(l)).map(l=>bad.test(l)?`<span class="e">${esc(l)}</span>`:esc(l)).join('\n')||'<span class="muted">Nothing to show.</span>'}
+$('logErr').onchange=()=>renderLog(logLines);
 
-async function loadSessions(){
-  const rows=await (await fetch('/api/sessions')).json(); sessionsCache=rows;
+// ---------------------------------------------------------------- sessions
+let showOlder=false;
+function toggleOlder(){showOlder=!showOlder;loadSessions()}
+async function loadOlder(){await post('/api/load-older',{});toast('Reading older telemetry files in the background. They appear under "Show older sessions" in the library as they finish.')}
+const F={car:store.get('fCar',''),track:store.get('fTrack',''),type:store.get('fType','')};
+function fillSelect(sel,vals,cur,all){sel.innerHTML=`<option value="">${all}</option>`+vals.map(v=>`<option${v===cur?' selected':''}>${esc(v)}</option>`).join('')}
+['fCar','fTrack','fType'].forEach(id=>$(id).onchange=()=>{const k={fCar:'car',fTrack:'track',fType:'type'}[id];F[k]=$(id).value;store.set(id,F[k]);drawSessions()});
+async function loadSessions(){_combos=null;
+  const rows=await (await fetch('/api/sessions'+(showOlder?'?all=1':''))).json(); sessionsCache=rows;
   $('empty').style.display=rows.length?'none':'block';
-  $('sessions').innerHTML=rows.map(r=>`<tr class="click" data-r="${esc(r.report||'')}" data-id="${r.id}">
-    <td class="mono">${esc(r.date)}</td><td>${esc(r.car)}</td><td>${esc(r.track)}</td><td>${esc(r.type)}</td>
-    <td class="mono" style="color:var(--me)">${fmt(r.best)}</td><td class="mono" style="color:var(--good)">${fmt(r.theo)}</td>
-    <td class="mono">${r.sigma!=null?r.sigma.toFixed(2):'--'}</td>
-    <td>${r.pb?'<span class="chip pb">PB</span>':''}${r.track_temp>40?'<span class="chip hot">HOT TRACK</span>':''}<span class="chip src">${r.source==='iracing'?'IBT':'G61'}</span></td></tr>`).join('');
-  document.querySelectorAll('#sessions tr').forEach(tr=>tr.onclick=()=>tr.dataset.r?openReport(tr.dataset.r,tr.dataset.id):rebuild(tr.dataset.id));
-  const last=rows[0]; const c=await combosCache();
-  if(last){const combo=c.find(x=>x.car===last.car&&x.track===last.track)||{};const col=combo.colors||[];
-    $('hero').innerHTML=`<div class="hero" style="--b1:${col[0]||'var(--red)'};--b2:${col[1]||col[0]||'var(--red)'};--tint:${col.length?`color-mix(in srgb,${col[col.length-1]} 35%,#0b0c0f)`:'#171a21'}">
-      <div class="lab">Last session · ${esc(last.type)} · ${esc(last.date)}</div>
-      <div class="t">${esc(last.car)} · ${esc(last.track)}</div>
-      <div class="row"><div class="big mono">${fmt(last.best)}</div>
-      <div><div class="lab">Theoretical</div><div class="mono" style="color:var(--good);font-size:18px">${fmt(last.theo)}</div></div>
-      <div><div class="lab">Reference</div><div class="mono" style="color:var(--ref);font-size:18px">${combo.ref?fmt(combo.ref.lap_time_s):'none yet'}</div></div>
-      ${last.report?`<button class="btn pri" onclick="openReport('${esc(last.report)}',${last.id})">Open report</button>`:''}</div>
-      ${col.length?`<div style="margin-top:10px">${col.map(c=>`<span class="sw" style="background:${c}"></span>`).join('')}<span class="lab" style="margin-left:6px">Colors from your livery</span></div>`:''}</div>`;}
+  const uniq=k=>[...new Set(rows.map(r=>r[k]).filter(Boolean))].sort();
+  fillSelect($('fCar'),uniq('car'),F.car,'All cars');fillSelect($('fTrack'),uniq('track'),F.track,'All tracks');fillSelect($('fType'),uniq('type'),F.type,'All session types');
+  drawSessions(); drawHero(rows[0]);
+}
+function drawSessions(){
+  const rows=sessionsCache.filter(r=>(!F.car||r.car===F.car)&&(!F.track||r.track===F.track)&&(!F.type||r.type===F.type));
+  $('sCount').textContent=rows.length===sessionsCache.length?`${rows.length} sessions`:`${rows.length} of ${sessionsCache.length} sessions`;
+  let html='',day='';
+  for(const r of rows){const d=tDay(r.started_at);if(d!==day){day=d;html+=`<tr class="day"><td colspan="9">${esc(d)}</td></tr>`}
+    const sig=r.sigma;const sc=sig==null?'':(sig<0.2?'good':(sig<0.4?'warn':'bad'));
+    const vs=r.vs_pb==null?'--':(r.vs_pb<0.0005?'<span class="chip pb">PB</span>':'+'+r.vs_pb.toFixed(3));
+    html+=`<tr class="click" data-id="${r.id}"><td class="mono">${esc(tShort(r.started_at))}</td><td>${esc(r.car)}</td><td>${esc(r.track)}</td><td>${esc(r.type)}</td>
+      <td class="mono r">${r.laps||'--'}</td><td class="mono r" style="color:var(--me)">${fmt(r.best)}</td><td class="mono r">${vs}</td>
+      <td class="mono r ${sc}">${sig!=null?sig.toFixed(2):'--'}${sig!=null?`<span class="sbar" style="width:${Math.max(2,Math.min(40,Math.round(sig/1*40)))}px;background:${sig<0.2?'var(--good)':(sig<0.4?'var(--me)':'var(--bad)')}"></span>`:''}</td><td class="mono r muted">${r.track_temp?Math.round(r.track_temp)+'°C':'--'}</td></tr>`}
+  $('sessions').innerHTML=html;
+  document.querySelectorAll('#sessions tr.click').forEach(tr=>tr.onclick=()=>openSession(+tr.dataset.id,tr));
+}
+async function drawHero(last){
+  if(!last){$('hero').innerHTML='';return}
+  const c=await combosCache();const combo=c.find(x=>x.combo===last.combo)||{};const col=combo.colors||[];
+  const isPb=last.vs_pb!=null&&last.vs_pb<0.0005;
+  const refLine=combo.ref?`Corner analysis compares with <b>${esc(combo.ref.driver)} ${fmt(combo.ref.lap_time_s)}</b> from Garage 61.`
+    :(combo.ref_kind==='pb'?`Corner analysis compares with <b>${isPb?'your previous best':'your PB'}</b> on this car and track.`
+    :`Corner analysis starts after your second session on this car and track.`);
+  // best lap of every session on this car and track, oldest first (already in the library payload)
+  const hist=sessionsCache.filter(r=>r.combo===last.combo&&r.best).sort((x,y)=>(x.started_at||'').localeCompare(y.started_at||''));
+  let spark='';
+  if(hist.length>1){const ts=hist.map(r=>r.best),lo=Math.min(...ts),hi=Math.max(...ts),W=320,H=64,span=Math.max(hi-lo,0.2);
+    const X=i=>6+(W-12)*i/(hist.length-1),Y=t=>6+(H-12)*(t-lo)/span;
+    const pts=hist.map((r,i)=>`${X(i).toFixed(1)},${Y(r.best).toFixed(1)}`).join(' ');
+    spark=`<div class="lab" style="margin-top:10px">Best lap, every session on this car and track (higher is faster)</div>
+      <svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;max-width:420px" role="img" aria-label="Best lap per session on this car and track">
+      <polyline points="${pts}" fill="none" stroke="#FFD23F" stroke-width="1.8"/>
+      ${hist.map((r,i)=>`<circle cx="${X(i).toFixed(1)}" cy="${Y(r.best).toFixed(1)}" r="${r.id===last.id?4.5:2.5}" fill="${r.best===lo?'#3DF5A0':'#FFD23F'}"><title>${esc(tDate(r.started_at))} ${fmt(r.best)}</title></circle>`).join('')}</svg>`}
+  $('hero').innerHTML=`<div class="row hero">
+    <section class="p">
+      <div class="ph">Last session, ${esc(last.type)}, ${esc(tLong(last.started_at))}${col.length?`<span class="livery">${col.map(x=>`<i style="background:${x}"></i>`).join('')}</span>`:''}<button class="btn pri r" onclick="openSession(${last.id})">Open report</button></div>
+      <div class="t">${esc(last.car)} at ${esc(last.track)}</div>
+      <div style="display:flex;gap:26px;align-items:flex-end;flex-wrap:wrap;margin-top:8px">
+        <div class="big">${fmt(last.best)}</div>
+        <div class="stats">
+          <span class="muted">vs your PB <span class="info" tabindex="0" data-g="vs_pb">i</span></span><b>${isPb?'<span class="pbtag">New PB</span>':(last.vs_pb!=null?'+'+last.vs_pb.toFixed(3):'--')}</b>
+          <span class="muted">Theoretical <span class="info" tabindex="0" data-g="theoretical">i</span></span><b class="good">${fmt(last.theo)}</b>
+          <span class="muted">Consistency σ</span><b class="${last.sigma==null?'':(last.sigma<0.2?'good':(last.sigma<0.4?'warn':'bad'))}">${last.sigma!=null?last.sigma.toFixed(3):'--'}</b>
+        </div>
+      </div>
+      <p class="take" id="heroTake"></p>
+      ${spark}
+    </section>
+    <section class="p refrow">
+      <div class="ph">Comparison lap</div>
+      <div>${refLine}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn pri" onclick="pickRef()">${combo.ref?'Replace reference lap':'Add Garage 61 reference lap'}</button>
+      <button class="btn" onclick="post('/api/open',{what:'garage61'})">Open Garage 61</button></div>
+      <ol><li>In Garage 61, open Laps and filter to ${esc(last.car)} at ${esc(last.track)}.</li><li>Open the fastest lap you trust and download its telemetry CSV.</li>
+      <li>Click the button above and pick the CSV, or drag it anywhere onto this window. Every session on this car and track is rebuilt against it.</li></ol>
+    </section></div>`;
+  fetch('/api/insight/'+last.id).then(r=>r.json()).then(x=>{if(x.headline)$('heroTake').innerHTML=esc(x.headline)+(x.focus?`<span class="f">Next session: ${esc(x.focus)}</span>`:'')}).catch(()=>{});
 }
 let _combos=null; async function combosCache(){if(!_combos)_combos=await (await fetch('/api/combos')).json();return _combos}
-async function loadCombos(){
-  _combos=null; const rows=await combosCache();
-  $('combos').innerHTML=rows.map(c=>`<div class="card combo" style="--c1:${(c.colors||[])[0]||'var(--red)'}">
-    <div class="lab">${esc(c.car)}</div><div style="font-weight:600;font-style:italic;font-size:15px">${esc(c.track)}</div>
-    <div class="mono" style="margin:6px 0">Best <span style="color:var(--me)">${fmt(c.best)}</span> · ${c.sessions} sessions · last ${esc(c.last)}</div>
-    <div class="mono" style="font-size:12px">${c.ref?`Reference <span style="color:var(--ref)">${fmt(c.ref.lap_time_s)}</span> ${esc(c.ref.driver)}`:'<span class="muted">No reference lap. Drop a Garage 61 lap CSV on the Sessions page.</span>'}</div>
-    ${(c.colors||[]).length?`<div style="margin-top:8px">${c.colors.map(x=>`<span class="sw" style="background:${x}"></span>`).join('')}</div>`:''}
-    <details style="margin-top:10px"><summary class="lab" style="cursor:pointer">Corner names</summary><div id="cn-${esc(c.track_slug)}" style="margin-top:8px"></div></details></div>`).join('') || '<p class="muted">Cars and tracks show up after your first session.</p>';
-  rows.forEach(c=>{const det=document.getElementById('cn-'+c.track_slug)?.parentElement; if(det) det.addEventListener('toggle',()=>det.open&&loadCorners(c.track_slug))});
+
+// ---------------------------------------------------------------- report viewer
+async function openSession(id,tr){
+  let row=sessionsCache.find(r=>r.id===id);
+  if(row&&row.report){openReport(row.report,id);return}
+  if(tr){tr.classList.add('busy');tr.cells[0].textContent='Building...'}
+  await rebuild(id);
 }
-async function loadCorners(slug){
-  const cs=await (await fetch('/api/track/'+encodeURIComponent(slug))).json(); const el=document.getElementById('cn-'+slug);
-  if(!cs.length){el.innerHTML='<span class="muted">Corners are found once a reference lap exists for this track.</span>';return}
-  el.innerHTML=cs.map((c,i)=>`<div style="display:grid;grid-template-columns:70px 1fr;gap:8px;margin:4px 0;align-items:center"><span class="mono muted">${Math.round(c.lap_pct*100)}%</span><input class="cn" value="${esc(c.name)}" data-i="${i}"></div>`).join('')
-    +`<button class="btn" style="margin-top:6px">Save names</button>`;
-  el.querySelector('button').onclick=async()=>{const names=[...el.querySelectorAll('input')].map(i=>i.value);await post('/api/track',{slug,names});toast('Corner names saved. Rebuild a report to see them.')};
+async function openReport(name,id){
+  if(!id){const m=/_(\d+)\.html$/.exec(name);id=m?+m[1]:null}
+  currentId=id;$('viewerName').textContent='';$('frame').src='/reports/'+encodeURIComponent(name);
+  $('viewer').classList.add('on');$('main').classList.add('locked');
+  $('rerender').onclick=()=>{$('vMenu').classList.remove('open');id&&rebuild(id)};
+  $('vPrev').disabled=$('vNext').disabled=true;
+  if(id){const m=await (await fetch('/api/session/'+id)).json();if(currentId!==id)return;
+    $('viewerName').textContent=[m.car,m.track,m.type,tLong(m.started_at)].filter(Boolean).join(' · ');
+    $('vPrev').disabled=!m.prev;$('vNext').disabled=!m.next;
+    $('vPrev').onclick=()=>m.prev&&openSession(m.prev);$('vNext').onclick=()=>m.next&&openSession(m.next);}
 }
-function openReport(name,id){currentReport=id;$('viewerName').textContent=name;$('frame').src='/reports/'+encodeURIComponent(name);$('viewer').classList.add('on');
-  $('rerender').onclick=()=>id&&rebuild(id)}
-function closeReport(){$('viewer').classList.remove('on');$('frame').src='about:blank'}
-async function rebuild(id){toast('Building report...');const r=await post('/api/rerender',{id:+id});if(r.report){openReport(r.report,id);loadSessions()}else toast(r.error||'Could not build that report',false)}
+function closeReport(){$('viewer').classList.remove('on');$('main').classList.remove('locked');$('frame').src='about:blank';currentId=null}
+async function rebuild(id){toast('Building report...');const r=await post('/api/rerender',{id:+id});if(r.report){const row=sessionsCache.find(x=>x.id===+id);if(row)row.report=r.report;openReport(r.report,+id);loadSessions()}else toast(r.error||'Could not build that report',false)}
+
+// ---------------------------------------------------------------- cars and tracks
+const C={car:store.get('cCar',''),q:'',recent:store.get('cRecent',true),noref:false,open:new Set(store.get('cOpen',[]))};
+$('cRecent').checked=C.recent;
+$('cCar').onchange=()=>{C.car=$('cCar').value;store.set('cCar',C.car);drawCombos()};
+$('cTrack').oninput=()=>{C.q=$('cTrack').value.toLowerCase();drawCombos()};
+$('cRecent').onchange=()=>{C.recent=$('cRecent').checked;store.set('cRecent',C.recent);drawCombos()};
+$('cNoRef').onchange=()=>{C.noref=$('cNoRef').checked;drawCombos()};
+async function loadCombos(){_combos=null;const rows=await combosCache();
+  fillSelect($('cCar'),[...new Set(rows.map(r=>r.car))].sort(),C.car,'All cars');drawCombos()}
+function refCell(c){
+  if(c.ref)return `<span style="color:var(--ref)">${esc(c.ref.driver)} ${fmt(c.ref.lap_time_s)}</span> <span class="muted">Garage 61</span>`;
+  if(c.ref_kind==='pb')return '<span>Your PB</span> <span class="muted">(add a Garage 61 lap for a faster driver)</span>';
+  return '<span class="muted">Needs a second session</span>';
+}
+let openDet=null;
+function drawCombos(){
+  const all=_combos||[];
+  const rows=all.filter(c=>(!C.car||c.car===C.car)&&(!C.q||c.track.toLowerCase().includes(C.q))&&(!C.recent||c.recent)&&(!C.noref||!c.ref));
+  $('cCount').textContent=`${rows.length} of ${all.length} car and track combos`;
+  $('cEmpty').style.display=rows.length?'none':'block';
+  $('cEmpty').textContent=all.length?'Nothing matches these filters.'+(C.recent?' Untick "Driven in the last 30 days" to see older combos.':''):'Cars and tracks show up after your first session.';
+  const byCar={};rows.forEach(c=>(byCar[c.car]=byCar[c.car]||[]).push(c));
+  let html='';
+  for(const car of Object.keys(byCar)){const list=byCar[car];const col=(list[0].colors||[])[0]||'var(--red)';const open=!C.open.has('x:'+car);
+    html+=`<tr class="grp" data-car="${esc(car)}" style="--c1:${col}"><td colspan="5">${open?'▾':'▸'} ${esc(car)} <span class="muted">· ${list.length} track${list.length===1?'':'s'}</span></td></tr>`;
+    if(!open)continue;
+    for(const c of list){html+=`<tr class="click" data-combo="${esc(c.combo)}"><td>${esc(c.track)}</td><td class="mono r">${c.sessions}</td><td class="mono r" style="color:var(--me)">${fmt(c.best)}</td>
+      <td class="mono r">${esc(tDate(c.last_at))}</td><td>${refCell(c)}</td></tr>`;
+      if(openDet===c.combo)html+=`<tr class="det"><td colspan="5" id="det-${esc(c.track_slug)}"><span class="muted">Loading...</span></td></tr>`}}
+  $('combos').innerHTML=html;
+  document.querySelectorAll('#combos tr.grp').forEach(tr=>tr.onclick=()=>{const k='x:'+tr.dataset.car;C.open.has(k)?C.open.delete(k):C.open.add(k);store.set('cOpen',[...C.open]);drawCombos()});
+  document.querySelectorAll('#combos tr.click').forEach(tr=>tr.onclick=()=>{openDet=openDet===tr.dataset.combo?null:tr.dataset.combo;drawCombos()});
+  if(openDet){const c=all.find(x=>x.combo===openDet);if(c)loadDetail(c)}
+}
+async function loadDetail(c){
+  const el=document.getElementById('det-'+c.track_slug);if(!el)return;
+  const cs=await (await fetch('/api/track/'+encodeURIComponent(c.track_slug))).json();
+  const btns=`<div style="display:flex;gap:8px;margin-top:10px">${c.best_session?`<button class="btn" id="dBest">Open best session</button>`:''}<button class="btn" id="dRef">${c.ref?'Replace reference lap':'Add Garage 61 reference lap'}</button><button class="btn" id="dG61">Open Garage 61</button></div>`;
+  if(!cs.length){el.innerHTML=`<div class="lab">Corner names</div><div class="muted" style="margin-top:6px">Corners appear once a report on this track has a lap to compare with (your PB from another session, or a Garage 61 lap).</div>${btns}`}
+  else{el.innerHTML=`<div class="lab">Corner names · ${esc(c.track)}</div><div class="cgrid">${cs.map((x,i)=>`<div><span class="mono muted">${Math.round(x.lap_pct*100)}%</span><input class="cn" value="${esc(x.name)}" data-i="${i}" aria-label="Name for the corner at ${Math.round(x.lap_pct*100)}% of the lap"></div>`).join('')}</div>
+    <button class="btn pri" id="dSave">Save names</button>${btns}`;
+    el.querySelector('#dSave').onclick=async e=>{e.stopPropagation();const names=[...el.querySelectorAll('input')].map(i=>i.value);await post('/api/track',{slug:c.track_slug,names});toast('Corner names saved. Reports on this track update the next time you open them.')}}
+  el.onclick=e=>e.stopPropagation();
+  const b=el.querySelector('#dBest');if(b)b.onclick=()=>openSession(c.best_session);
+  const g=el.querySelector('#dG61');if(g)g.onclick=()=>post('/api/open',{what:'garage61'});
+  const u=el.querySelector('#dRef');if(u)u.onclick=pickRef;
+}
+
+// ---------------------------------------------------------------- telemetry import
+async function loadImport(){const x=await (await fetch('/api/import')).json();
+  const bs=x.by_status||{}, tot=Object.values(bs).reduce((a,b)=>a+b,0);
+  const colr={ok:'var(--good)',error:'var(--bad)'};
+  $('impStack').innerHTML=tot?`<div class="tiles">${Object.entries(bs).map(([k,v])=>`<div class="tile"><div class="k">${esc(k)}</div><div class="v" style="color:${colr[k]||'var(--ink)'}">${v}</div></div>`).join('')}</div>
+    <div class="stack">${Object.entries(bs).map(([k,v])=>`<div title="${esc(k)} ${v}" style="width:${(100*v/tot).toFixed(1)}%;background:${colr[k]||'#3A4452'}"></div>`).join('')}</div>`:'';
+  $('impKv').innerHTML=[['Sessions in the library',x.sessions],['Oldest session',tDate(x.first)],['Newest session',tDate(x.last)]]
+    .map(([k,v])=>`<div>${esc(k)}</div><div class="mono">${esc(v)}</div>`).join('');
+  $('impFailCard').style.display=(x.failed||[]).length?'block':'none';
+  $('impFail').innerHTML='<tr><th>File</th><th>Reason</th></tr>'+(x.failed||[]).map(f=>`<tr><td class="mono">${esc(f.name)}</td><td class="muted">${esc(f.error)}</td></tr>`).join('');
+}
+
+// ---------------------------------------------------------------- settings
 function openThing(what){post('/api/open',{what})}
 async function runChecks(){$('checks').innerHTML='<tr><td class="muted">Running checks...</td></tr>';
   const rows=await (await fetch('/api/checks')).json(); const col={PASS:'var(--good)',WARN:'var(--me)',FAIL:'var(--bad)'};
-  $('checks').innerHTML=rows.map(([s,n,d])=>`<tr><td style="color:${col[s]}">${s}</td><td>${esc(n)}</td><td class="muted">${esc(d)}</td></tr>`).join('')}
-function quit(){post('/api/quit');document.body.innerHTML='<div style="padding:40px;font:16px Segoe UI;color:#8a8f99">iRacing AAR stopped. You can close this window.</div>'}
+  $('checks').innerHTML='<tr><th>Result</th><th>Check</th><th>Detail</th></tr>'+rows.map(([s,n,d])=>`<tr><td style="color:${col[s]}">${s}</td><td>${esc(n)}</td><td class="muted">${esc(d)}</td></tr>`).join('');
+  const n=rows.filter(r=>r[0]!=='PASS').length;$('setBadge').textContent=n;$('setBadge').style.display=n?'inline-block':'none'}
+function quit(){post('/api/quit');document.body.innerHTML='<div style="padding:40px;font:16px sans-serif;color:#9AA6B2">iRacing AAR stopped. You can close this window.</div>'}
 
-const drop=$('drop');
-['dragenter','dragover'].forEach(e=>document.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add('over')}));
-['dragleave','drop'].forEach(e=>document.addEventListener(e,ev=>{ev.preventDefault();if(e==='drop'||ev.target===drop)drop.classList.remove('over')}));
-document.addEventListener('drop',async ev=>{for(const f of ev.dataTransfer.files){
+// ---------------------------------------------------------------- drag and drop (anywhere on the window)
+const drop=$('drop');let dragDepth=0;
+document.addEventListener('dragenter',ev=>{ev.preventDefault();dragDepth++;drop.classList.add('over')});
+document.addEventListener('dragover',ev=>ev.preventDefault());
+document.addEventListener('dragleave',ev=>{ev.preventDefault();if(--dragDepth<=0){dragDepth=0;drop.classList.remove('over')}});
+async function uploadFiles(files){for(const f of files){
   const r=await fetch('/api/upload',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f}).then(r=>r.json());
-  toast(r.ok?`Got ${esc(r.name)}. Reports update in a moment.`:esc(r.error),!!r.ok)}});
+  toast(r.ok?`Got ${esc(r.name)}. Reports update in a moment.`:esc(r.error),!!r.ok)}}
+document.addEventListener('drop',ev=>{ev.preventDefault();dragDepth=0;drop.classList.remove('over');uploadFiles(ev.dataTransfer.files)});
+const refPicker=$('refPicker');refPicker.onchange=()=>{uploadFiles(refPicker.files);refPicker.value=''};
+function pickRef(){refPicker.click()}
 
-poll();loadSessions();setInterval(poll,2000);setInterval(()=>{if($('v-sessions').classList.contains('on'))loadSessions()},30000);
+poll();loadSessions();setInterval(poll,2000);setInterval(()=>{if($('v-sessions').classList.contains('on')&&!$('viewer').classList.contains('on'))loadSessions()},30000);
 </script>
 </body>
 </html>

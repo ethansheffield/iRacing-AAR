@@ -391,13 +391,42 @@ def _block_targets(block: dict, flags: list[Flag]) -> list[str]:
     return how["targets"] if how else []
 
 
+# ---------- wording when the reference is your own lap ----------
+
+_REF_WORD = re.compile(r"\breference\b")
+
+
+def relabel(text: str, long: str, word: str) -> str:
+    """Rule texts say 'the reference'. When the reference is your own PB, say so instead."""
+    if not isinstance(text, str):
+        return text
+    text = text.replace("The reference's", long[0].upper() + long[1:] + "'s").replace("the reference's", long + "'s")
+    text = text.replace("The reference", long[0].upper() + long[1:]).replace("the reference", long)
+    return _REF_WORD.sub(word, text)
+
+
+def _relabel_all(obj, long: str, word: str):
+    if isinstance(obj, str):
+        return relabel(obj, long, word)
+    if isinstance(obj, list):
+        return [_relabel_all(x, long, word) for x in obj]
+    if isinstance(obj, dict):
+        return {k: (_relabel_all(v, long, word) if k not in ("evidence", "flag_id", "corner") else v) for k, v in obj.items()}
+    return obj
+
+
 # ---------- entry point used by the pipeline ----------
 
-def build_coach(con, s: dict, session: dict | None, compare: dict, trend: dict | None, cfg: dict) -> dict:
+def build_coach(con, s: dict, session: dict | None, compare: dict, trend: dict | None, cfg: dict,
+                ref_label: dict | None = None, blocks: bool = True) -> dict:
+    """ref_label: set when the reference is your own lap ({"long": "your best lap", "word": "PB"}).
+    blocks: training blocks need a fixed reference, so they only run against a Garage 61 reference."""
     flags = all_flags(compare, session)
     focus = pick_focus(flags, _prev_corner_flags(con, s))
     items = compose(focus)
-    block = update_block(con, s, items["fix"], compare["me"]["lap_id"], compare["ref"]["lap_id"])
+    if ref_label:
+        items = {k: _relabel_all(v, ref_label["long"], ref_label["word"]) for k, v in items.items()}
+    block = update_block(con, s, items["fix"], compare["me"]["lap_id"], compare["ref"]["lap_id"]) if blocks else None
 
     sources = set()
     for k in ("fix", "stop"):
@@ -413,5 +442,7 @@ def build_coach(con, s: dict, session: dict | None, compare: dict, trend: dict |
     elif session:
         st = session["stats"]
         focus_item = {"title": "Consistency", "text": f"Average of best 5 is {st['avg5_s'] - st['best_lap_s']:.2f}s off your best."}
+    if ref_label and focus_item:
+        focus_item = _relabel_all(focus_item, ref_label["long"], ref_label["word"])
     return {"fix": items["fix"], "stop": items["stop"], "focus": focus_item, "block": None,
             "source": ", ".join(sorted(sources)) if sources else None, "flags": flags}
