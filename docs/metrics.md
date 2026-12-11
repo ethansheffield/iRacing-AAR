@@ -210,4 +210,41 @@ from `distance.py` (official track length). Time thresholds use real sample time
 | lap clock | elapsed time at each grid metre from the lap's own samples (index / tick rate, carried onto the grid), stretched uniformly so the last metre reads the real lap time (the first and last samples sit up to one sample inside the line, so the stretch is a few hundredths of a percent) |
 | loss_brake_s, loss_entry_s | own lap clock time over the phase minus the reference lap clock time over the same metres. Phase bounds come from the own lap. Stored for own laps only; reference rows carry their own zone points and no loss. The 1 / v integral over the official length is not used here: the car's real path is not exactly that long, and on Daytona it missed real lap times by -0.6 to +0.1 s |
 | reconciliation | zone losses plus the rest of the lap against the real lap time gap. With both clocks pinned to their real lap times this holds by construction; more than 0.05 s apart logs a warning (a wrong lap time or clock) and never fails |
-| brake_zones table | one row per zone per clean lap (`lap_key` S<session>R<run>L<lap>) measured against `ref_lap_id`, plus the reference lap's own zones (`lap_key` = its lap id, `is_ref` 1, `session_id` empty). Rerunning a session replaces its rows for that reference. Metric columns (rise_s to lockup_flag) are filled by the braking metrics |
+| brake_zones table | one row per zone per clean lap (`lap_key` S<session>R<run>L<lap>) measured against `ref_lap_id`, plus the reference lap's own zones (`lap_key` = its lap id, `is_ref` 1, `session_id` empty). Rerunning a session replaces its rows for that reference. Metric columns (rise_s to metric_skips_json) hold the braking metrics below for that lap and zone; a skipped metric is NULL and `metric_skips_json` gives the reason. An older table missing any current column is dropped and rebuilt (it is a derived cache) |
+
+### Braking metrics 1 to 9 (aar_lib/braking.py, brief 6.2)
+
+Computed per clean own lap and for the reference lap, per zone, keyed on the zone id. Inputs: Brake (0..1),
+Speed, LongAccel, SteeringWheelAngle (absolute value), YawRate, BrakeABSactive (CSV: ABSActive), dcABS,
+LFbrakeLinePress and RFbrakeLinePress, the four wheel speeds; own laps read from the .ibt by row range, the
+reference from its CSV (no line pressure, BrakeRaw or BrakeABSCutPct there). BrakeRaw is read but not used yet.
+Rise time, peak, cliff, ABS share and lock-up use the raw samples (header tick rate, 60 per second for CSVs);
+everything else uses the 1 m grid. All thresholds are proposed starting values in the constants block at the
+top of `braking.py`.
+
+Each metric declares REQUIRES and PREFERS channels (`braking.METRICS`) and is checked per side with
+`channels.check`. A missing channel skips the metric for that lap or the reference, with the reason, for
+example `own: missing SteeringWheelAngle (3 of 12 laps)` or `ref: missing LongAccel`. Nothing is guessed.
+
+Comparisons with the reference are relative to each lap's own peak (rise time, plateau, release and cliff use
+Brake against that lap's own peak). The peak itself is compared in bar (front line pressure, mean of LF and RF)
+when both laps have line pressure, in Brake 0..1 when the reference is your own lap (same rig), and not at all
+otherwise (skip reason given).
+
+| # | Metric | Per lap | Tip condition (per lap, then on the medians) | Kind |
+|---|---|---|---|---|
+| 1 | brake point delta | `brake_on_m` own minus ref; negative = earlier | abs(delta) >= 5 m, abs(delta) > own brake point SD, braking plus entry loss >= 0.05 s, same sign as the median delta; holds when the medians pass and the repeat share is at least 0.6 | FIX |
+| 2 | rise time `rise_s` | raw samples: interpolated time from 10% to 90% of the zone's own peak Brake. The 90% point is the first crossing after brake on, the 10% point the last crossing before it (searched up to 0.5 s before brake on) | own minus ref > 0.10 s and braking loss >= 0.05 s | FIX |
+| 3 | peak `peak`, `peak_unit`; plateau `plateau_m` | peak = highest raw Brake in the zone (or front line pressure in bar when both laps have it). Plateau = grid metres with Brake at or above 90% of the lap's own peak | underbraking: peak under 85% of ref and mean decel at least 0.5 m/s^2 lower. Overbraking (coach.py rule): peak over ref by more than 0.10 (Brake) or 10% (bar) and minimum speed more than 5 km/h lower | FIX |
+| 4 | ABS `abs_share`, `abs_cut_mean` | share of the braking phase's raw samples (so a share of time) with BrakeABSactive on. Mean BrakeABSCutPct only when recorded; otherwise NULL with "BrakeABSCutPct not recorded" (no car checked records it). Only on ABS cars: BrakeABSactive on at least once in the session's clean laps, or a dcABS channel | ABS share >= 0.5 (`ABS_SHARE_TIP`) and decel (metric 8, band ratio) no better than ref (ratio <= 1.0) | FIX |
+| 5 | lock-up `lockup_flag`, `lockup_method` | wheel speeds wherever the lap has LFspeed and RFspeed: `coach.lockup_starts` on the zone's raw samples (car over 15 m/s, Brake over 0.3, slower front wheel under 85% of car speed for 0.1 s; the same rule as the coach's lockup flag). Only when the lap has no wheel speeds and the car has no ABS: the brief's proxy (Brake within 10% of the zone peak while decel falls 15% or more inside 0.15 s, with abs(YawRate) rising 0.15 rad/s over its median of the previous 0.5 s). An ABS car without wheel speeds is skipped | seen on 2 or more clean laps at the zone | STOP |
+| 6 | release `release_m`, cliff `cliff` | release = metres from the last metre at 90% of the lap's own peak to brake off. Turn-in `turn_in_m` = first metre after brake on where abs steering passes 20% of the corner's peak steering (searched from brake on to 50 m past the min-speed point). Cliff = on the raw samples, Brake falls more than 50% of the lap's own peak in under 0.1 s, starting within 15 m of turn-in | cliff on 60% or more of clean laps, or release under half the ref's | STOP |
+| 7 | trail overlap `overlap_m`, brake-off point `brake_off_to_min_m` | overlap = grid metres in the braking phase with Brake over 0.05 and abs steering over 10% of the corner's peak steering. Brake-off point = min-speed point minus brake off (positive = released before the min-speed point) | overlap under 40% of ref with entry loss >= 0.05 s, or brake off more than 15 m earlier (relative to the min-speed point) than ref | FIX |
+| 8 | decel efficiency `decel_mean`, `decel_bands_json` | mean -LongAccel over the braking phase on the grid, overall and per 20 km/h speed band ({band low km/h: {decel, metres}}). Without LongAccel it is derived as v dv/ds from speed smoothed over a centred 5 m window | band by band against ref (bands where both laps spend 5 m or more), ratio weighted by own metres; 8% or more less decel (ratio <= 0.92). Evidence for 3 and 4 only, never its own tip | Evidence |
+| 9 | brake point scatter | SD (n - 1) of `brake_on_m` across clean laps | SD > 8 m; needs at least 5 clean laps (skip reason otherwise) | STOP |
+
+Per-zone summary (`session_zones(...)["metrics"][zone_id]`): for each metric the median over clean laps, the
+lap-to-lap SD, the reference value, own median minus reference, the tip condition per lap (True, False, or None
+when it cannot be evaluated), the repeat share (share of evaluable clean laps where it holds), `holds` (the
+condition on the medians, plus the repeat share or lap count where the condition names one) and skip reasons.
+Z zones (no corner) get metrics but stay not tip-eligible. Ranking, confidence and tip wording come later.

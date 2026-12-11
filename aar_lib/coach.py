@@ -111,6 +111,19 @@ def _events(mask: np.ndarray, min_len: int) -> list[int]:
     return starts
 
 
+def lockup_mask(speed, lf_speed, rf_speed, brake) -> np.ndarray:
+    """Samples where a front wheel is locking: car over 15 m/s, Brake over LOCKUP_BRAKE and the slower front
+    wheel under LOCKUP_RATIO of car speed. Pure; shared by wheel_flags and braking.py (metric 5)."""
+    v = np.asarray(speed)
+    front = np.minimum(np.asarray(lf_speed), np.asarray(rf_speed))
+    return (v > 15) & (np.asarray(brake) > LOCKUP_BRAKE) & (front < v * LOCKUP_RATIO)
+
+
+def lockup_starts(speed, lf_speed, rf_speed, brake, min_len: int = MIN_EVENT_SAMPLES) -> list[int]:
+    """Start indexes of front lockups: lockup_mask held for at least min_len samples."""
+    return _events(lockup_mask(speed, lf_speed, rf_speed, brake), min_len)
+
+
 def wheel_flags(own_df, corners: list[dict]) -> list[Flag]:
     """Lockups and wheelspin from wheel speeds. Own laps only (reference CSVs lack wheel speeds)."""
     need = {"LFspeed", "RFspeed", "LRspeed", "RRspeed", "Speed", "Brake", "Throttle", "LapDistPct"}
@@ -118,9 +131,8 @@ def wheel_flags(own_df, corners: list[dict]) -> list[Flag]:
         return []
     v = own_df["Speed"].to_numpy()
     fast = v > 15
-    front = np.minimum(own_df["LFspeed"].to_numpy(), own_df["RFspeed"].to_numpy())
     rear = np.maximum(own_df["LRspeed"].to_numpy(), own_df["RRspeed"].to_numpy())
-    lock = fast & (own_df["Brake"].to_numpy() > LOCKUP_BRAKE) & (front < v * LOCKUP_RATIO)
+    lock = lockup_mask(v, own_df["LFspeed"].to_numpy(), own_df["RFspeed"].to_numpy(), own_df["Brake"].to_numpy())
     spin = fast & (own_df["Throttle"].to_numpy() > WHEELSPIN_THROTTLE) & (rear > v * WHEELSPIN_RATIO)
     pct = own_df["LapDistPct"].to_numpy()
 

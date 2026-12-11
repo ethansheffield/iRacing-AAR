@@ -104,7 +104,9 @@ CREATE TABLE IF NOT EXISTS session_meta (
 -- zone_id: the zone's permanent id (S<sector>Z<n>, or Z<metres> for braking with no corner). The display label
 -- is never stored here (braking.zone_label), so renaming a corner never orphans rows.
 -- anchor_m: the corner map position the zone was matched to (NULL for Z zones).
--- rise_s .. lockup_flag are filled by the braking metrics (task 5); NULL until then.
+-- rise_s .. metric_skips_json are the braking metrics of this one lap and zone (braking.lap_metrics); NULL when a
+-- metric was skipped (metric_skips_json says why). peak_unit: 'brake' (0..1) or 'bar' (front line pressure).
+-- lockup_method: 'wheel_speed' or 'proxy'. decel_bands_json: {"<band low km/h>": {"decel": m/s^2, "m": metres}}.
 CREATE TABLE IF NOT EXISTS brake_zones (
   lap_key TEXT NOT NULL, ref_lap_id TEXT NOT NULL, zone_id TEXT NOT NULL,
   session_id INTEGER, run INTEGER, lap_no INTEGER, is_ref INTEGER NOT NULL DEFAULT 0,
@@ -113,6 +115,8 @@ CREATE TABLE IF NOT EXISTS brake_zones (
   loss_brake_s REAL, loss_entry_s REAL,
   rise_s REAL, peak REAL, plateau_m REAL, release_m REAL, cliff INTEGER, overlap_m REAL,
   abs_cut_mean REAL, abs_share REAL, decel_mean REAL, lockup_flag INTEGER,
+  peak_unit TEXT, turn_in_m REAL, brake_off_to_min_m REAL, lockup_method TEXT, decel_bands_json TEXT,
+  metric_skips_json TEXT,
   updated_at TEXT,
   PRIMARY KEY (lap_key, ref_lap_id, zone_id)
 );
@@ -138,9 +142,10 @@ _READY_LOCK = threading.Lock()
 
 def _init_schema(con) -> None:
     # brake_zones holds derived data only (rebuilt from the .ibt on demand). An early version keyed zones on the
-    # corner name; drop it so the table is recreated with permanent zone ids.
+    # corner name; drop it so the table is recreated with permanent zone ids. A table missing any current column
+    # (an older build, before the braking metrics) is dropped and rebuilt the same way.
     old = {r[1] for r in con.execute("PRAGMA table_info(brake_zones)")}
-    if "corner_name" in old:
+    if old and ("corner_name" in old or not set(BRAKE_ZONE_COLS) <= old):
         con.execute("DROP TABLE brake_zones")
     con.executescript(SCHEMA)
     cols = {r[1] for r in con.execute("PRAGMA table_info(sessions)")}
@@ -449,7 +454,8 @@ def session_meta(con, session_id: int) -> dict | None:
 BRAKE_ZONE_COLS = ("lap_key", "ref_lap_id", "zone_id", "session_id", "run", "lap_no", "is_ref", "anchor_m",
                    "tip_eligible", "brake_on_m", "brake_off_m", "min_speed_m", "min_speed_kph", "loss_brake_s",
                    "loss_entry_s", "rise_s", "peak", "plateau_m", "release_m", "cliff", "overlap_m", "abs_cut_mean",
-                   "abs_share", "decel_mean", "lockup_flag")
+                   "abs_share", "decel_mean", "lockup_flag", "peak_unit", "turn_in_m", "brake_off_to_min_m",
+                   "lockup_method", "decel_bands_json", "metric_skips_json")
 
 
 def replace_brake_zones(con, session_id: int, ref_lap_id: str, rows: list[dict]) -> None:

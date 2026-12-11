@@ -8,8 +8,12 @@ zone_label(...)        what a zone is called on screen (a display label only, ne
 zone_losses(...)       seconds lost to the reference in the braking and entry phase of each zone, read from the
                        two laps' sample clocks so they add up to the real lap time gap
 reconcile(...)         zone losses plus the rest of the lap against the lap time gap (warns, never fails)
+lap_metrics(...)       braking metrics 2 to 8 of one lap, per zone (rise time on raw samples, the rest on the grid)
+summarise_metrics(...) metrics 1 to 9 per zone over the clean laps against the reference: medians, lap-to-lap SD,
+                       deltas, the brief's tip condition per lap, repeat share and skip reasons
 session_zones(...)     the whole thing for one session: reads the clean laps from the session's .ibt by row
-                       range, the reference lap CSV, stores brake_zones rows and returns a summary. Never raises.
+                       range, the reference lap CSV, stores brake_zones rows and returns a summary (metrics in
+                       out["metrics"][zone_id]). Never raises.
 
 Zone ids: every corner position in data/tracks/<slug>.json (written by corners.py) is a zone anchor. The first
 time an anchor is seen it gets a permanent id S<sector>Z<n>, stored in that file as "zone_id": its sector from
@@ -29,6 +33,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from . import channels as ch
+from . import coach
 from . import distance as ds
 
 # ---- Tuning constants -------------------------------------------------------------------------
@@ -47,6 +53,60 @@ LAP_CHANNELS = ("Speed", "LapDistPct", "Brake")      # channels read from the .i
 # PlayerTrackSurface values that make a lap unclean: -1 not in world, 0 off track, 1 pit stall, 2 pit lane.
 OFF_TRACK_SURFACES = frozenset({-1, 0})
 PIT_SURFACES = frozenset({1, 2})
+
+# ---- Braking metrics 1 to 9 (brief 6.2). Every value is a proposed starting value: tune on your own laps ----
+# Extra channels read for metrics (own laps from the .ibt by row range, the reference from its CSV, where
+# ABSActive is renamed BrakeABSactive). BrakeRaw is read but no metric uses it yet.
+METRIC_CHANNELS = ("Brake", "Speed", "LapDistPct", "LongAccel", "SteeringWheelAngle", "YawRate", "BrakeABSactive",
+                   "BrakeABSCutPct", "dcABS", "BrakeRaw", "LFbrakeLinePress", "RFbrakeLinePress",
+                   "LFspeed", "RFspeed", "LRspeed", "RRspeed")
+GRID_CHANNELS = ("Speed", "LapDistPct", "Brake", "LongAccel", "SteeringWheelAngle")   # resampled to the 1 m grid
+REPEAT_SHARE = 0.6            # share of clean laps a condition must hold on (metrics 1 and 6)
+# 1 brake point
+BP_DELTA_M = 5.0              # abs(own minus ref brake point) at least this ...
+BP_LOSS_S = 0.05              # ... and braking plus entry loss at least this
+# 2 rise time (raw samples at the header tick rate)
+RISE_LO, RISE_HI = 0.10, 0.90 # rise = time from this share of the zone's own peak Brake to that one
+RISE_LOOKBACK_S = 0.5         # the 10% point is searched this far before brake on
+RISE_DELTA_S = 0.10           # own minus ref rise time above this ...
+RISE_LOSS_S = 0.05            # ... with braking loss at least this
+# 3 peak and plateau
+PLATEAU_FRAC = 0.90           # plateau = metres with Brake at or above this share of the lap's own peak
+UNDERBRAKE_PEAK_FRAC = 0.85   # underbraking: peak under this share of ref peak ...
+UNDERBRAKE_DECEL_MS2 = 0.5    # ... and mean decel at least this much lower (m/s^2)
+OVERBRAKE_PEAK_DIFF = 0.10    # overbraking (coach.py rule): peak over ref by this (Brake 0..1) ...
+OVERBRAKE_PEAK_FRAC_BAR = 0.10  # ... or by this share of ref peak when compared in bar ...
+OVERBRAKE_MIN_SPEED_KPH = 5.0   # ... and minimum speed lower than ref by more than this
+# 4 ABS (ABS cars only: BrakeABSactive ever on, or a dcABS channel)
+ABS_SHARE_TIP = 0.5           # share of the braking phase with ABS active at or above this, and decel no better than ref
+# 5 lock-up (wheel speeds: coach.lockup_starts; the proxy only without wheel speeds and without ABS)
+LOCKUP_MIN_LAPS = 2           # seen on this many clean laps at the same zone
+PROXY_PEAK_FRAC = 0.90        # proxy: Brake held within 10% of the zone peak ...
+PROXY_DECEL_DROP = 0.15       # ... while decel falls this share ...
+PROXY_WINDOW_S = 0.15         # ... inside this time ...
+PROXY_YAW_RISE = 0.15         # ... and abs(YawRate) rises this much (rad/s) ...
+PROXY_YAW_MEDIAN_S = 0.5      # ... over its median of the previous this many seconds
+# 6 release shape
+RELEASE_FROM_FRAC = 0.90      # release = metres from the last metre at this share of peak to brake off
+CLIFF_DROP_FRAC = 0.5         # cliff: Brake falls more than this share of peak ...
+CLIFF_TIME_S = 0.1            # ... in under this time ...
+CLIFF_TURN_IN_M = 15.0        # ... within this distance of turn-in
+TURN_IN_FRAC = 0.20           # turn-in = first metre after brake on where abs steering passes this share of corner peak
+TURN_PEAK_AFTER_M = 50.0      # corner peak steering is searched from brake on to this far past the min-speed point
+RELEASE_SHORT_FRAC = 0.5      # tip when release distance is under this share of ref
+# 7 trail overlap and brake-off point
+TRAIL_STEER_FRAC = 0.10       # overlap = metres with Brake over BRAKE_ON and abs steering over this share of corner peak
+TRAIL_OVERLAP_FRAC = 0.40     # tip: overlap under this share of ref with entry loss at least TRAIL_LOSS_S ...
+TRAIL_LOSS_S = 0.05
+BRAKE_OFF_EARLY_M = 15.0      # ... or brake off more than this many metres earlier (relative to min speed) than ref
+# 8 decel efficiency (evidence only)
+DECEL_BAND_KPH = 20.0         # speed band width
+DECEL_BAND_MIN_M = 5.0        # a band counts when both laps spend at least this many metres in it
+DECEL_LESS_FRAC = 0.08        # 8% or more less decel than ref
+DECEL_SMOOTH_M = 5            # centred window (metres) for speed when LongAccel is derived as v dv/ds
+# 9 brake point scatter
+SCATTER_SD_M = 8.0
+SCATTER_MIN_LAPS = 5
 # -----------------------------------------------------------------------------------------------
 
 KPH = 3.6
@@ -326,10 +386,11 @@ def assign_zones(zones: list[tuple[float, float]], cpts: list[dict], dist_m: np.
     return out
 
 
-def grid_lap(d: pd.DataFrame, track_length_m: float, rate_hz: float) -> pd.DataFrame:
+def grid_lap(d: pd.DataFrame, track_length_m: float, rate_hz: float,
+             channels: tuple[str, ...] = LAP_CHANNELS) -> pd.DataFrame:
     """One lap's samples on the 1 m grid, with t_s (sample time from the rate) carried along so time thresholds
-    are read from real sample times."""
-    cols = [c for c in d.columns if c in LAP_CHANNELS or c == "LapDist"]
+    are read from real sample times. Only `channels` (and a LapDist column) are resampled."""
+    cols = [c for c in d.columns if c in channels or c == "LapDist"]
     x = d[cols].copy()
     x["t_s"] = np.arange(len(x), dtype=float) / float(rate_hz)
     g, _info = ds.resample_to_grid(x, track_length_m)
@@ -377,6 +438,526 @@ def reconcile(dist_m: np.ndarray, clock_own: np.ndarray, clock_ref: np.ndarray, 
     return res
 
 
+# ---------------------------------------------------------------- braking metrics 1 to 9
+# lap_metrics() adds one lap's values to each of its zones; summarise_metrics() turns the clean laps and the
+# reference into the per-zone summary. Each metric declares the channels it REQUIRES (skipped, with the missing
+# names as the reason, when absent) and PREFERS (used when present). Checks run per side with channels.check, so
+# a reason is "own: ..." or "ref: ...". Comparisons are relative to each lap's own peak (rise, plateau, release
+# and cliff use Brake 0..1 against that lap's own peak), except the peak itself: it is compared in bar when both
+# laps have front line pressure, in Brake 0..1 when the reference is your own lap (same rig), and not at all
+# otherwise.
+
+METRICS = {
+    "brake_point": {"kind": "FIX", "unit": "m", "requires": ("Brake", "Speed"), "prefers": ()},
+    "rise_time": {"kind": "FIX", "unit": "s", "requires": ("Brake",), "prefers": ()},
+    "peak": {"kind": "FIX", "unit": None, "requires": ("Brake",),
+             "prefers": ("LFbrakeLinePress", "RFbrakeLinePress", "LongAccel")},
+    "plateau": {"kind": "FIX", "unit": "m", "requires": ("Brake",), "prefers": ()},
+    "abs": {"kind": "FIX", "unit": "share", "requires": ("BrakeABSactive",), "prefers": ("BrakeABSCutPct", "dcABS")},
+    "lockup": {"kind": "STOP", "unit": "laps", "requires": ("Brake", "Speed"),
+               "prefers": ("LFspeed", "RFspeed", "LongAccel", "YawRate")},
+    "release": {"kind": "STOP", "unit": "m", "requires": ("Brake",), "prefers": ("SteeringWheelAngle",)},
+    "trail": {"kind": "FIX", "unit": "m", "requires": ("Brake", "SteeringWheelAngle"), "prefers": ()},
+    "decel": {"kind": "Evidence", "unit": "m/s^2", "requires": ("Speed",), "prefers": ("LongAccel",)},
+    "scatter": {"kind": "STOP", "unit": "m", "requires": ("Brake",), "prefers": ()},
+}
+LOCKUP_WHEEL_REQUIRES = ("Brake", "Speed", "LFspeed", "RFspeed")
+LOCKUP_PROXY_REQUIRES = ("Brake", "LongAccel", "YawRate")
+CLIFF_REQUIRES = ("Brake", "SteeringWheelAngle")
+LINE_PRESS = ("LFbrakeLinePress", "RFbrakeLinePress")
+ABS_CUT_REASON = "BrakeABSCutPct not recorded"
+NO_ABS_REASON = "car has no ABS (BrakeABSactive never on and no dcABS channel)"
+ABS_NO_WHEELS_REASON = "no wheel speeds, and the lock-up proxy only runs on cars without ABS"
+NO_REF_ZONE_REASON = "ref: the reference lap has no braking zone with this id"
+PEAK_RIG_REASON = ("peak not compared: the reference is not your own lap and the two laps do not both have front "
+                   "line pressure")
+
+
+def _missing(requires, have) -> str | None:
+    ok, missing = ch.check(requires, have)
+    return None if ok else "missing " + ", ".join(missing)
+
+
+def _col(raw: pd.DataFrame, name: str) -> np.ndarray | None:
+    for n in (name, *ch.ALIASES.get(name, ())):
+        if n in raw:
+            return np.nan_to_num(raw[n].to_numpy(dtype=float))
+    return None
+
+
+def is_abs_car(have, abs_active=None) -> bool:
+    """ABS car: a dcABS channel, or BrakeABSactive on at least once."""
+    if ch.has("dcABS", have):
+        return True
+    if abs_active is None:
+        return False
+    a = np.nan_to_num(np.asarray(abs_active, dtype=float))
+    return bool(a.size and a.max() > 0)
+
+
+def raw_dist_m(raw: pd.DataFrame, track_length_m: float) -> np.ndarray:
+    """Metres along the lap for every raw sample, on the grid's axis (unwrapped, never decreasing)."""
+    d, _src, _conf = ds.lap_distance_m(raw, track_length_m)
+    d = ds.unwrap_distance(d, float(track_length_m))
+    return np.maximum.accumulate(np.where(np.isfinite(d), d, -np.inf))
+
+
+def derived_long_accel(speed_ms: np.ndarray, step_m: float = ds.GRID_STEP_M,
+                       window_m: float = DECEL_SMOOTH_M) -> np.ndarray:
+    """a = v dv/ds (m/s^2, negative when slowing) from speed smoothed over a centred window (brief 6.1)."""
+    v = pd.Series(np.asarray(speed_ms, dtype=float)).rolling(max(1, int(round(window_m / step_m))), center=True,
+                                                             min_periods=1).mean().to_numpy()
+    if len(v) < 2:
+        return np.zeros(len(v))
+    return v * np.gradient(v, step_m)
+
+
+def rise_time_s(brake: np.ndarray, i_on: int, i_off: int, rate_hz: float, *, lo: float = RISE_LO,
+                hi: float = RISE_HI, lookback_s: float = RISE_LOOKBACK_S) -> float | None:
+    """Seconds from lo to hi of the zone's own peak Brake, on raw samples (rows i_on..i_off are the zone), with
+    the crossings interpolated between samples. The lo crossing is the last one before the first hi crossing and
+    is searched up to lookback_s before brake on. None when there is no clean rise."""
+    b = np.clip(np.nan_to_num(np.asarray(brake, dtype=float)), 0.0, 1.0)
+    i_off = min(int(i_off), len(b) - 1)
+    i_on = int(i_on)
+    if i_off <= i_on or i_on < 1:
+        return None
+    peak = float(b[i_on:i_off + 1].max())
+    if peak <= 0:
+        return None
+    a_lo, a_hi = lo * peak, hi * peak
+    k90 = i_on + int(np.flatnonzero(b[i_on:i_off + 1] >= a_hi)[0])
+    if b[k90 - 1] >= a_hi:
+        return None
+    start = max(0, i_on - int(round(lookback_s * rate_hz)))
+    below = np.flatnonzero(b[start:k90] < a_lo)
+    if not below.size:
+        return None
+    k10 = start + int(below[-1])
+
+    def cross(k: int, thr: float) -> float:
+        step = b[k + 1] - b[k]
+        return k + ((thr - b[k]) / step if step > 0 else 0.0)
+
+    return float((cross(k90 - 1, a_hi) - cross(k10, a_lo)) / float(rate_hz))
+
+
+def has_cliff(brake: np.ndarray, raw_m: np.ndarray, i_on: int, i_off: int, rate_hz: float, turn_in_m: float,
+              peak: float) -> bool:
+    """Brake falls more than CLIFF_DROP_FRAC of the lap's own peak in under CLIFF_TIME_S, starting at a raw
+    sample within CLIFF_TURN_IN_M of turn-in (inside the zone)."""
+    b = np.clip(np.nan_to_num(np.asarray(brake, dtype=float)), 0.0, 1.0)
+    k = max(1, int(np.ceil(CLIFF_TIME_S * rate_hz - 1e-9)) - 1)      # later samples strictly under CLIFF_TIME_S
+    n = len(b)
+    near = np.flatnonzero(np.abs(np.asarray(raw_m, dtype=float)[i_on:i_off + 1] - turn_in_m) <= CLIFF_TURN_IN_M)
+    for i in near + i_on:
+        nxt = b[i + 1:min(i + k + 1, n)]
+        if nxt.size and b[i] - nxt.min() > CLIFF_DROP_FRAC * peak:
+            return True
+    return False
+
+
+def proxy_lockup(brake: np.ndarray, long_accel: np.ndarray, yaw_rate: np.ndarray, i_on: int, i_off: int,
+                 rate_hz: float) -> bool:
+    """Brief 6.2 lock-up proxy on raw samples (only for cars without ABS and without wheel speeds): Brake held
+    within 10% of the zone peak while decel falls PROXY_DECEL_DROP or more inside PROXY_WINDOW_S, with abs(YawRate)
+    rising PROXY_YAW_RISE over its median of the previous PROXY_YAW_MEDIAN_S."""
+    b = np.clip(np.nan_to_num(np.asarray(brake, dtype=float)), 0.0, 1.0)
+    dec = -np.nan_to_num(np.asarray(long_accel, dtype=float))
+    ay = np.abs(np.nan_to_num(np.asarray(yaw_rate, dtype=float)))
+    n = len(b)
+    i_off = min(int(i_off), n - 1)
+    if i_off <= i_on:
+        return False
+    hold = PROXY_PEAK_FRAC * float(b[i_on:i_off + 1].max())
+    w = max(1, int(round(PROXY_WINDOW_S * rate_hz)))
+    m = max(1, int(round(PROXY_YAW_MEDIAN_S * rate_hz)))
+    for i in np.flatnonzero(b[i_on:i_off + 1] >= hold) + i_on:
+        j = min(i + w, n - 1)
+        if j <= i or dec[i] <= 0 or b[i:j + 1].min() < hold:
+            continue
+        if dec[i + 1:j + 1].min() > (1 - PROXY_DECEL_DROP) * dec[i]:
+            continue
+        base = float(np.median(ay[max(0, i - m):i])) if i > 0 else float(ay[i])
+        if ay[i + 1:j + 1].max() - base >= PROXY_YAW_RISE:
+            return True
+    return False
+
+
+def lap_metrics(grid: pd.DataFrame, raw: pd.DataFrame, raw_m: np.ndarray, rate_hz: float, zones: list[dict], *,
+                have, abs_car: bool, peak_unit: str = "brake") -> list[dict]:
+    """Adds one lap's metric values to each of its zones (in place) and returns them.
+
+    grid: the lap on the 1 m grid (grid_lap with GRID_CHANNELS). raw: the lap's raw samples (METRIC_CHANNELS
+    present on that lap), raw_m: their metres (raw_dist_m), rate_hz: the header tick rate (CSV_RATE_HZ for CSVs).
+    have: the lap's channel names. abs_car: the car shows ABS (is_abs_car). peak_unit: 'bar' when both laps of
+    the comparison have front line pressure, else 'brake'.
+    Adds rise_s, peak, peak_unit, plateau_m, release_m, cliff, turn_in_m, overlap_m, brake_off_to_min_m,
+    abs_share, abs_cut_mean, decel_mean, decel_bands, decel_source, lockup_flag, lockup_method and skips
+    ({metric: reason} for every value left None)."""
+    have = set(have)
+    dist = grid["dist_m"].to_numpy(float)
+    step = float(dist[1] - dist[0]) if len(dist) > 1 else ds.GRID_STEP_M
+    gb = np.clip(np.nan_to_num(grid["Brake"].to_numpy(float)), 0.0, 1.0)
+    gv = grid["Speed"].to_numpy(float)
+    steer = np.abs(np.nan_to_num(grid["SteeringWheelAngle"].to_numpy(float))) \
+        if "SteeringWheelAngle" in grid and ch.has("SteeringWheelAngle", have) else None
+    if "LongAccel" in grid and ch.has("LongAccel", have):
+        acc, acc_src = np.nan_to_num(grid["LongAccel"].to_numpy(float)), "LongAccel"
+    else:
+        acc, acc_src = derived_long_accel(gv, step), "derived from speed"
+    rb = np.clip(np.nan_to_num(raw["Brake"].to_numpy(float)), 0.0, 1.0) if "Brake" in raw else np.zeros(len(raw))
+    rate = float(rate_hz)
+    raw_m = np.asarray(raw_m, dtype=float)
+    for z in zones:
+        sk: dict[str, str] = {}
+        on, off, vmin_m = float(z["brake_on_m"]), float(z["brake_off_m"]), float(z["min_speed_m"])
+        z.update(rise_s=None, peak=None, peak_unit=None, plateau_m=None, release_m=None, cliff=None, turn_in_m=None,
+                 overlap_m=None, brake_off_to_min_m=vmin_m - off, abs_share=None, abs_cut_mean=None,
+                 decel_mean=None, decel_bands={}, decel_source=None, lockup_flag=None, lockup_method=None, skips=sk)
+        g = (dist >= on) & (dist <= off)
+        ri = np.flatnonzero((raw_m >= on) & (raw_m <= off))
+        if not g.any() or not ri.size:
+            for k in ("rise_time", "peak", "plateau", "abs", "lockup", "release", "cliff", "trail", "decel"):
+                sk[k] = "no samples inside this zone"
+            continue
+        i_on, i_off = int(ri[0]), int(ri[-1])
+        # 2 rise time
+        z["rise_s"] = rise_time_s(rb, i_on, i_off, rate)
+        if z["rise_s"] is None:
+            sk["rise_time"] = "no clean 10% to 90% rise in this zone"
+        # 3 peak (Brake 0..1, or front line pressure in bar) and plateau
+        if peak_unit == "bar" and all(ch.has(c, have) for c in LINE_PRESS):
+            press = (_col(raw, LINE_PRESS[0]) + _col(raw, LINE_PRESS[1])) / 2.0
+            z["peak"], z["peak_unit"] = float(press[ri].max()), "bar"
+        else:
+            z["peak"], z["peak_unit"] = float(rb[ri].max()), "brake"
+        gpk = float(gb[g].max())
+        if gpk > 0:
+            z["plateau_m"] = float(np.count_nonzero(gb[g] >= PLATEAU_FRAC * gpk) * step)
+            # 6 release distance: last metre at RELEASE_FROM_FRAC of peak to brake off
+            z["release_m"] = float(off - dist[g][gb[g] >= RELEASE_FROM_FRAC * gpk][-1])
+        else:
+            sk["plateau"] = sk["release"] = "no brake pressure in this zone"
+        # turn-in and corner peak steering (6 and 7)
+        why = _missing(METRICS["trail"]["requires"], have)
+        if why is None and steer is None:
+            why = "missing SteeringWheelAngle"
+        speak = 0.0
+        if why is None:
+            w = (dist >= on) & (dist <= vmin_m + TURN_PEAK_AFTER_M)
+            speak = float(steer[w].max()) if w.any() else 0.0
+            if speak > 0:
+                after = (dist >= on) & (steer >= TURN_IN_FRAC * speak)
+                z["turn_in_m"] = float(dist[np.argmax(after)])
+                # 7 trail overlap
+                z["overlap_m"] = float(np.count_nonzero(g & (gb > BRAKE_ON) & (steer > TRAIL_STEER_FRAC * speak))
+                                       * step)
+            else:
+                why = "no steering in this zone"
+        if why:
+            sk["trail"] = why
+        # 6 cliff
+        why = _missing(CLIFF_REQUIRES, have)
+        if why:
+            sk["cliff"] = why
+        elif z["turn_in_m"] is None:
+            sk["cliff"] = "no turn-in found (no steering in this zone)"
+        else:
+            z["cliff"] = int(has_cliff(rb, raw_m, i_on, i_off, rate, z["turn_in_m"], float(rb[ri].max())))
+        # 4 ABS share of the braking phase (raw samples, so a share of time); mean cut only when recorded
+        if not abs_car:
+            sk["abs"] = NO_ABS_REASON
+        else:
+            why = _missing(METRICS["abs"]["requires"], have)
+            if why:
+                sk["abs"] = why
+            else:
+                z["abs_share"] = float(np.mean(_col(raw, "BrakeABSactive")[ri] > 0))
+            if ch.has("BrakeABSCutPct", have):
+                z["abs_cut_mean"] = float(np.mean(_col(raw, "BrakeABSCutPct")[ri]))
+            else:
+                sk["abs_cut"] = ABS_CUT_REASON
+        # 8 decel, overall and per speed band
+        dec = -acc[g]
+        z["decel_mean"], z["decel_source"] = float(np.mean(dec)), acc_src
+        band = np.floor(gv[g] * KPH / DECEL_BAND_KPH) * DECEL_BAND_KPH
+        for b_ in np.unique(band[np.isfinite(band)]):
+            m = band == b_
+            z["decel_bands"][str(int(b_))] = {"decel": float(np.mean(dec[m])), "m": float(m.sum() * step)}
+        # 5 lock-up: wheel speeds wherever they exist, the proxy only without wheel speeds and without ABS
+        if _missing(LOCKUP_WHEEL_REQUIRES, have) is None:
+            sl = slice(i_on, i_off + 1)
+            min_len = max(1, int(round(coach.MIN_EVENT_SAMPLES * rate / 60.0)))    # coach: 0.1 s at 60 Hz
+            starts = coach.lockup_starts(_col(raw, "Speed")[sl], _col(raw, "LFspeed")[sl], _col(raw, "RFspeed")[sl],
+                                         rb[sl], min_len)
+            z["lockup_flag"], z["lockup_method"] = int(bool(starts)), "wheel_speed"
+        elif abs_car:
+            sk["lockup"] = ABS_NO_WHEELS_REASON
+        else:
+            why = _missing(LOCKUP_PROXY_REQUIRES, have)
+            if why:
+                sk["lockup"] = f"no wheel speeds and the proxy is {why}"
+            else:
+                z["lockup_flag"] = int(proxy_lockup(rb, _col(raw, "LongAccel"), _col(raw, "YawRate"), i_on, i_off,
+                                                    rate))
+                z["lockup_method"] = "proxy"
+    return zones
+
+
+def decel_ratio(own_bands: dict, ref_bands: dict, min_m: float = DECEL_BAND_MIN_M) -> float | None:
+    """Own decel over ref decel, band by band, weighted by own metres. Only bands where both laps spend at least
+    min_m metres and the reference decelerates. None when no band is shared."""
+    num = den = 0.0
+    for b, o in (own_bands or {}).items():
+        r = (ref_bands or {}).get(b)
+        if not r or o["m"] < min_m or r["m"] < min_m or not r["decel"] > 0 or not np.isfinite(o["decel"]):
+            continue
+        num += o["m"] * o["decel"] / r["decel"]
+        den += o["m"]
+    return num / den if den else None
+
+
+def _fin(x) -> bool:
+    return x is not None and bool(np.isfinite(x))
+
+
+def _med(vals) -> float | None:
+    v = [float(x) for x in vals if _fin(x)]
+    return float(np.median(v)) if v else None
+
+
+def _sd(vals) -> float | None:
+    v = [float(x) for x in vals if _fin(x)]
+    return float(np.std(v, ddof=1)) if len(v) >= 2 else None
+
+
+def _share(per_lap: dict) -> float | None:
+    v = [bool(x) for x in per_lap.values() if x is not None]
+    return sum(v) / len(v) if v else None
+
+
+def _skip_list(keys, own: dict, ref: dict | None, needs_ref: bool) -> list[str]:
+    out = []
+    for key in keys:
+        counts: dict[str, int] = {}
+        for z in own.values():
+            r = (z.get("skips") or {}).get(key)
+            if r:
+                counts[r] = counts.get(r, 0) + 1
+        out += [f"own: {r} ({n} of {len(own)} laps)" for r, n in counts.items()]
+        if needs_ref and ref and (ref.get("skips") or {}).get(key):
+            out.append(f"ref: {ref['skips'][key]}")
+    if needs_ref and ref is None:
+        out.append(NO_REF_ZONE_REASON)
+    return out
+
+
+def _entry(name: str, own: dict, ref: dict | None, field: str | None, skip_keys=None, needs_ref: bool = True) -> dict:
+    spec = METRICS[name]
+    vals = [z.get(field) for z in own.values()] if field else []
+    e = {"kind": spec["kind"], "unit": spec["unit"], "own_median": _med(vals), "own_sd": _sd(vals),
+         "ref": (ref or {}).get(field) if field and needs_ref else None, "delta": None, "per_lap": {},
+         "repeat_share": None, "holds": False, "skip": _skip_list(skip_keys or [name], own, ref, needs_ref)}
+    if _fin(e["own_median"]) and _fin(e["ref"]):
+        e["delta"] = e["own_median"] - e["ref"]
+    return e
+
+
+def _cond(*parts) -> bool | None:
+    """All parts true; None when any part could not be evaluated."""
+    if any(p is None for p in parts):
+        return None
+    return all(bool(p) for p in parts)
+
+
+def _either(a, b) -> bool | None:
+    if a is True or b is True:
+        return True
+    return None if a is None and b is None else False
+
+
+def zone_summary(zone_id: str, own: dict[str, dict], ref: dict | None, *, peak_comparable: bool = True) -> dict:
+    """Metrics 1 to 9 for one zone. own: {lap_key: zone dict with lap_metrics values and losses} over the clean
+    laps that have this zone; ref: the reference lap's zone with the same id (None when it has none).
+
+    Per metric: own_median, own_sd (lap to lap), ref, delta (own median minus ref), per_lap {lap_key: True,
+    False or None (not evaluable)} for the brief's tip condition, repeat_share (share of evaluable laps where it
+    holds), holds (the condition on the medians, plus the repeat share or lap count where the brief's condition
+    names one), skip (reasons, 'own: ...' or 'ref: ...'), kind and unit."""
+    keys = list(own)
+    loss_b = {k: own[k].get("loss_brake_s") for k in keys}
+    loss_e = {k: own[k].get("loss_entry_s") for k in keys}
+    loss_be = {k: (loss_b[k] or 0.0) + (loss_e[k] or 0.0) if _fin(loss_b[k]) else None for k in keys}
+    out = {"zone_id": zone_id, "tip_eligible": any(bool(z.get("tip_eligible")) for z in own.values()),
+           "laps": len(keys), "ref_present": ref is not None}
+
+    # 1 brake point delta
+    e = _entry("brake_point", own, ref, "brake_on_m")
+    sd = e["own_sd"] or 0.0
+    e["loss_s"] = _med(loss_be.values())
+    if e["delta"] is not None:
+        sign = np.sign(e["delta"])
+        for k in keys:
+            d = own[k]["brake_on_m"] - ref["brake_on_m"]
+            lb = loss_be[k]
+            e["per_lap"][k] = _cond(abs(d) >= BP_DELTA_M, abs(d) > sd, None if lb is None else lb >= BP_LOSS_S,
+                                    np.sign(d) == sign)
+        e["repeat_share"] = _share(e["per_lap"])
+        e["holds"] = bool(abs(e["delta"]) >= BP_DELTA_M and abs(e["delta"]) > sd and _fin(e["loss_s"])
+                          and e["loss_s"] >= BP_LOSS_S and (e["repeat_share"] or 0) >= REPEAT_SHARE)
+    out["brake_point"] = e
+
+    # 2 rise time
+    e = _entry("rise_time", own, ref, "rise_s")
+    e["loss_s"] = _med(loss_b.values())
+    if _fin(e["ref"]):
+        for k in keys:
+            r, lb = own[k].get("rise_s"), loss_b[k]
+            e["per_lap"][k] = _cond(None if not _fin(r) else r - e["ref"] > RISE_DELTA_S,
+                                    None if not _fin(lb) else lb >= RISE_LOSS_S)
+        e["repeat_share"] = _share(e["per_lap"])
+        e["holds"] = bool(e["delta"] is not None and e["delta"] > RISE_DELTA_S and _fin(e["loss_s"])
+                          and e["loss_s"] >= RISE_LOSS_S)
+    out["rise_time"] = e
+
+    # 3 peak (underbraking and overbraking) and plateau
+    e = _entry("peak", own, ref, "peak")
+    e["unit"] = next((z.get("peak_unit") for z in own.values() if z.get("peak_unit")), None)
+    under = {"per_lap": {}, "repeat_share": None, "holds": False}
+    over = {"per_lap": {}, "repeat_share": None, "holds": False}
+    if not peak_comparable or (ref and ref.get("peak_unit") != e["unit"]):
+        e["ref"] = e["delta"] = None
+        e["skip"].append(PEAK_RIG_REASON)
+    elif _fin(e["ref"]) and e["ref"] > 0:
+        rp, rd, rv = e["ref"], ref.get("decel_mean"), ref.get("min_speed_kph")
+        over_by = (lambda p: p - rp > OVERBRAKE_PEAK_DIFF) if e["unit"] == "brake" \
+            else (lambda p: p - rp > OVERBRAKE_PEAK_FRAC_BAR * rp)
+        for k in keys:
+            z = own[k]
+            p, d, v = z.get("peak"), z.get("decel_mean"), z.get("min_speed_kph")
+            under["per_lap"][k] = _cond(None if not _fin(p) else p < UNDERBRAKE_PEAK_FRAC * rp,
+                                        None if not (_fin(d) and _fin(rd)) else d <= rd - UNDERBRAKE_DECEL_MS2)
+            over["per_lap"][k] = _cond(None if not _fin(p) else over_by(p),
+                                       None if not (_fin(v) and _fin(rv)) else rv - v > OVERBRAKE_MIN_SPEED_KPH)
+        md, mv, mp = _med(z.get("decel_mean") for z in own.values()), \
+            _med(z.get("min_speed_kph") for z in own.values()), e["own_median"]
+        under["holds"] = bool(_cond(_fin(mp) and mp < UNDERBRAKE_PEAK_FRAC * rp,
+                                    _fin(md) and _fin(rd) and md <= rd - UNDERBRAKE_DECEL_MS2))
+        over["holds"] = bool(_cond(_fin(mp) and over_by(mp), _fin(mv) and _fin(rv) and rv - mv > OVERBRAKE_MIN_SPEED_KPH))
+        under["repeat_share"], over["repeat_share"] = _share(under["per_lap"]), _share(over["per_lap"])
+    e["underbraking"], e["overbraking"] = under, over
+    e["holds"] = under["holds"] or over["holds"]
+    out["peak"] = e
+    out["plateau"] = _entry("plateau", own, ref, "plateau_m")
+
+    # 8 decel efficiency (needed by 4): band by band against the reference
+    e = _entry("decel", own, ref, "decel_mean")
+    e["source"] = sorted({z["decel_source"] for z in own.values() if z.get("decel_source")})
+    ratios = {k: decel_ratio(own[k].get("decel_bands"), (ref or {}).get("decel_bands")) for k in keys}
+    if ref is not None:
+        e["ratio"] = _med(ratios.values())
+        bands = {}
+        for b in sorted({b for z in own.values() for b in (z.get("decel_bands") or {})}, key=float):
+            ov = _med(z["decel_bands"][b]["decel"] for z in own.values()
+                      if b in (z.get("decel_bands") or {}) and z["decel_bands"][b]["m"] >= DECEL_BAND_MIN_M)
+            r = (ref.get("decel_bands") or {}).get(b)
+            rv = r["decel"] if r and r["m"] >= DECEL_BAND_MIN_M else None
+            ratio = ov / rv if _fin(ov) and _fin(rv) and rv > 0 else None
+            bands[b] = {"own": ov, "ref": rv, "ratio": ratio,
+                        "less": None if ratio is None else ratio <= 1 - DECEL_LESS_FRAC}
+        e["bands"] = bands
+        e["per_lap"] = {k: None if r is None else r <= 1 - DECEL_LESS_FRAC for k, r in ratios.items()}
+        e["repeat_share"] = _share(e["per_lap"])
+        e["holds"] = bool(_fin(e["ratio"]) and e["ratio"] <= 1 - DECEL_LESS_FRAC)
+    else:
+        e["ratio"], e["bands"] = None, {}
+    out["decel"] = e
+
+    # 4 ABS share of the braking phase (mean cut stays NULL unless BrakeABSCutPct is recorded)
+    e = _entry("abs", own, ref, "abs_share", skip_keys=["abs"])
+    e["cut_mean"] = _med(z.get("abs_cut_mean") for z in own.values())
+    e["cut_skip"] = None if e["cut_mean"] is not None else ABS_CUT_REASON
+    if e["own_median"] is not None:
+        for k in keys:
+            s = own[k].get("abs_share")
+            e["per_lap"][k] = _cond(None if not _fin(s) else s >= ABS_SHARE_TIP,
+                                    None if ratios[k] is None else ratios[k] <= 1.0)
+        e["repeat_share"] = _share(e["per_lap"])
+        e["holds"] = bool(e["own_median"] >= ABS_SHARE_TIP and _fin(out["decel"]["ratio"])
+                          and out["decel"]["ratio"] <= 1.0)
+    out["abs"] = e
+
+    # 5 lock-up (seen on LOCKUP_MIN_LAPS or more clean laps)
+    e = _entry("lockup", own, ref, None, needs_ref=False)
+    e["per_lap"] = {k: None if own[k].get("lockup_flag") is None else bool(own[k]["lockup_flag"]) for k in keys}
+    e["laps_flagged"] = sum(1 for v in e["per_lap"].values() if v)
+    e["methods"] = sorted({z["lockup_method"] for z in own.values() if z.get("lockup_method")})
+    e["ref"] = None if not ref or ref.get("lockup_flag") is None else bool(ref["lockup_flag"])
+    e["ref_method"] = (ref or {}).get("lockup_method")
+    e["repeat_share"] = _share(e["per_lap"])
+    e["holds"] = e["laps_flagged"] >= LOCKUP_MIN_LAPS
+    out["lockup"] = e
+
+    # 6 release shape and cliff
+    e = _entry("release", own, ref, "release_m", skip_keys=["release", "cliff"])
+    cl = {k: None if own[k].get("cliff") is None else bool(own[k]["cliff"]) for k in keys}
+    e["cliff_share"] = _share(cl)
+    e["ref_cliff"] = None if not ref or ref.get("cliff") is None else bool(ref["cliff"])
+    rr = e["ref"]
+    for k in keys:
+        r = own[k].get("release_m")
+        short = None if not (_fin(r) and _fin(rr)) else r < RELEASE_SHORT_FRAC * rr
+        e["per_lap"][k] = _either(cl[k], short)
+    e["repeat_share"] = _share(e["per_lap"])
+    e["holds"] = bool((e["cliff_share"] or 0) >= REPEAT_SHARE
+                      or (_fin(e["own_median"]) and _fin(rr) and e["own_median"] < RELEASE_SHORT_FRAC * rr))
+    out["release"] = e
+
+    # 7 trail overlap and brake-off point relative to the min-speed point
+    e = _entry("trail", own, ref, "overlap_m")
+    bo = [z.get("brake_off_to_min_m") for z in own.values()]
+    rbo = (ref or {}).get("brake_off_to_min_m")
+    e["brake_off_to_min"] = {"own_median": _med(bo), "own_sd": _sd(bo), "ref": rbo,
+                             "delta": _med(bo) - rbo if _fin(_med(bo)) and _fin(rbo) else None}
+    e["loss_s"] = _med(loss_e.values())
+    ro = e["ref"]
+    for k in keys:
+        o, le, b = own[k].get("overlap_m"), loss_e[k], own[k].get("brake_off_to_min_m")
+        low = _cond(None if not (_fin(o) and _fin(ro)) else o < TRAIL_OVERLAP_FRAC * ro,
+                    None if not _fin(le) else le >= TRAIL_LOSS_S)
+        early = None if not (_fin(b) and _fin(rbo)) else b - rbo > BRAKE_OFF_EARLY_M
+        e["per_lap"][k] = _either(low, early)
+    e["repeat_share"] = _share(e["per_lap"])
+    mo, d_bo = e["own_median"], e["brake_off_to_min"]["delta"]
+    e["holds"] = bool((_fin(mo) and _fin(ro) and mo < TRAIL_OVERLAP_FRAC * ro and _fin(e["loss_s"])
+                       and e["loss_s"] >= TRAIL_LOSS_S) or (_fin(d_bo) and d_bo > BRAKE_OFF_EARLY_M))
+    out["trail"] = e
+
+    # 9 brake point scatter (own laps only)
+    e = _entry("scatter", own, ref, None, skip_keys=[], needs_ref=False)
+    e["own_sd"] = out["brake_point"]["own_sd"]
+    e["own_median"] = e["own_sd"]
+    if len(keys) < SCATTER_MIN_LAPS:
+        e["skip"].append(f"needs {SCATTER_MIN_LAPS} clean laps, has {len(keys)}")
+    else:
+        e["holds"] = bool(_fin(e["own_sd"]) and e["own_sd"] > SCATTER_SD_M)
+    out["scatter"] = e
+    return out
+
+
+def summarise_metrics(zones_by_lap: dict[str, list[dict]], ref_zones: list[dict], *,
+                      peak_comparable: bool = True) -> dict[str, dict]:
+    """{zone_id: zone_summary} over every zone id seen on the clean laps, in track order (median brake point)."""
+    by_zone: dict[str, dict[str, dict]] = {}
+    for key, zs in zones_by_lap.items():
+        for z in zs:
+            by_zone.setdefault(z["zone_id"], {})[key] = z
+    ref_by = {z["zone_id"]: z for z in ref_zones or []}
+    order = sorted(by_zone, key=lambda zid: _med(z["brake_on_m"] for z in by_zone[zid].values()) or 0.0)
+    return {zid: zone_summary(zid, by_zone[zid], ref_by.get(zid), peak_comparable=peak_comparable) for zid in order}
+
+
 # ---------------------------------------------------------------- session entry point
 
 def lap_key(session_id: int, run: int, lap: int) -> str:
@@ -391,10 +972,11 @@ def _mode(a) -> int | None:
     return w if w > 0 else None                 # 0 = unknown
 
 
-def _read_lap(t, a: int, b: int) -> pd.DataFrame:
-    """LAP_CHANNELS of rows a..b of an open .ibt (nothing outside those rows is read)."""
+def _read_lap(t, a: int, b: int, names=LAP_CHANNELS) -> pd.DataFrame:
+    """`names` (LAP_CHANNELS by default) of rows a..b of an open .ibt (nothing outside those rows is read).
+    Channels the file lacks are left out, so the frame's columns are the lap's channel set."""
     cols = {}
-    for name in LAP_CHANNELS:
+    for name in names:
         c = t.channel(name, a, b)
         if c is not None:
             cols[name] = c
@@ -402,8 +984,27 @@ def _read_lap(t, a: int, b: int) -> pd.DataFrame:
 
 
 def _read_ref(path: str) -> pd.DataFrame:
-    keep = set(LAP_CHANNELS) | {"LapDist", "Lat", "Lon"}
-    return pd.read_csv(path, usecols=lambda c: c in keep)
+    """The reference lap CSV: LAP_CHANNELS, METRIC_CHANNELS, distance and GPS columns. ABSActive (the CSV name)
+    becomes BrakeABSactive so one name is used everywhere."""
+    keep = set(LAP_CHANNELS) | set(METRIC_CHANNELS) | {"LapDist", "Lat", "Lon"} | \
+        {a for n in METRIC_CHANNELS for a in ch.ALIASES.get(n, ())}
+    d = pd.read_csv(path, usecols=lambda c: c in keep)
+    for name, aliases in ch.ALIASES.items():
+        for a in aliases:
+            if a in d and name not in d:
+                d = d.rename(columns={a: name})
+    return d
+
+
+def _same_rig(con, ref_row: dict) -> bool:
+    """The reference is your own lap (an .ibt lap or one flagged is_own), so Brake 0..1 compares like for like."""
+    if str(ref_row.get("lap_id") or "").startswith("ibt-") or ref_row.get("is_own"):
+        return True
+    try:
+        r = con.execute("SELECT is_own FROM laps WHERE lap_id=?", (ref_row.get("lap_id"),)).fetchone()
+        return bool(r and r[0])
+    except Exception:
+        return False
 
 
 def _ref_wetness(con, ref_row: dict, log=print) -> int | None:
@@ -439,7 +1040,8 @@ def _summary(session_id, ref_lap_id, track_length_m) -> dict:
     return {"session_id": session_id, "ref_lap_id": ref_lap_id, "track_length_m": track_length_m,
             "skip_reason": None, "tips_blocked": None, "clean_count": 0, "laps_needed": MIN_CLEAN_LAPS,
             "clean_laps": [], "rejected": [], "settled_median_s": None, "corner_map": False,
-            "anchors": [], "labels": {}, "zones": {}, "ref_zones": [], "reconciliation": {}, "stored_rows": 0}
+            "anchors": [], "labels": {}, "zones": {}, "ref_zones": [], "reconciliation": {}, "stored_rows": 0,
+            "metrics": {}, "peak_unit": None, "peak_comparable": None, "abs_car": None}
 
 
 def session_zones(con, session: dict, ref_row: dict | None, *, tracks_dir, track_length_m: float | None,
@@ -537,36 +1139,54 @@ def _session_zones(con, s, ref_row, out, *, tracks_dir, track_length_m, sector_s
     corners = [(a["zone_id"], a["pos_m"]) for a in anchors]
     out["anchors"] = anchors
     out["corner_map"] = bool(corners)
-    ref_grid = grid_lap(_read_ref(ref_row["source_file"]), L, CSV_RATE_HZ)
+    ref_raw = _read_ref(ref_row["source_file"])
+    ref_have = set(ref_raw.columns)
+    ref_grid = grid_lap(ref_raw, L, CSV_RATE_HZ, GRID_CHANNELS)
     ref_zones = lap_zones(ref_grid, corners)
     out["ref_zones"] = ref_zones
     dist = ref_grid["dist_m"].to_numpy(float)
     ref_time = ref_row.get("lap_time_s")
     clock_ref = ds.lap_clock(ref_grid["t_s"].to_numpy(float), ref_time)
 
-    # 3. each clean lap: zones, losses, reconciliation (one .ibt open per file)
-    rows = [_row(z, ref_row["lap_id"], ref_row["lap_id"], None, None, None, True) for z in ref_zones]
+    # 3. clean laps' channels (METRIC_CHANNELS, lap rows only, one .ibt open per file)
     by_path: dict[str, list[dict]] = {}
     for l in clean:
         by_path.setdefault(l["path"], []).append(l)
+    frames: dict[str, pd.DataFrame] = {}
     for path, ls in by_path.items():
         t = ibt_mod.read(path)
         try:
-            frames = {l["key"]: _read_lap(t, l["start_idx"], l["end_idx"]) for l in ls}
+            for l in ls:
+                frames[l["key"]] = _read_lap(t, l["start_idx"], l["end_idx"], METRIC_CHANNELS)
         finally:
             t.close()
-        for l in ls:
-            g = grid_lap(frames[l["key"]], L, rates.get(l["run"], CSV_RATE_HZ))
-            zones = lap_zones(g, corners)
-            clock_own = ds.lap_clock(g["t_s"].to_numpy(float), l["lap_time_s"])
-            zone_losses(dist, clock_own, clock_ref, zones)
-            gap = float(l["lap_time_s"]) - float(ref_time) if ref_time else None
-            out["reconciliation"][l["key"]] = reconcile(dist, clock_own, clock_ref, zones, gap,
-                                                        label=f"lap {l['key']}", log=log)
-            out["zones"][l["key"]] = zones
-            rows += [_row(z, l["key"], ref_row["lap_id"], s["id"], l["run"], l["lap"], False) for z in zones]
+    abs_car = any(is_abs_car(set(f.columns), f.get("BrakeABSactive")) for f in frames.values())
+    both_press = all(all(c in f for c in LINE_PRESS) for f in frames.values()) and \
+        all(ch.has(c, ref_have) for c in LINE_PRESS)
+    peak_unit = "bar" if both_press else "brake"
+    peak_comparable = both_press or _same_rig(con, ref_row)
+    out.update(abs_car=abs_car, peak_unit=peak_unit, peak_comparable=peak_comparable)
+    lap_metrics(ref_grid, ref_raw, raw_dist_m(ref_raw, L), CSV_RATE_HZ, ref_zones, have=ref_have,
+                abs_car=is_abs_car(ref_have, ref_raw.get("BrakeABSactive")), peak_unit=peak_unit)
+
+    # 4. each clean lap: zones, losses, reconciliation, metrics
+    rows = [_row(z, ref_row["lap_id"], ref_row["lap_id"], None, None, None, True) for z in ref_zones]
+    for l in clean:
+        f = frames.pop(l["key"])
+        rate = rates.get(l["run"], CSV_RATE_HZ)
+        g = grid_lap(f, L, rate, GRID_CHANNELS)
+        zones = lap_zones(g, corners)
+        clock_own = ds.lap_clock(g["t_s"].to_numpy(float), l["lap_time_s"])
+        zone_losses(dist, clock_own, clock_ref, zones)
+        gap = float(l["lap_time_s"]) - float(ref_time) if ref_time else None
+        out["reconciliation"][l["key"]] = reconcile(dist, clock_own, clock_ref, zones, gap,
+                                                    label=f"lap {l['key']}", log=log)
+        lap_metrics(g, f, raw_dist_m(f, L), rate, zones, have=set(f.columns), abs_car=abs_car, peak_unit=peak_unit)
+        out["zones"][l["key"]] = zones
+        rows += [_row(z, l["key"], ref_row["lap_id"], s["id"], l["run"], l["lap"], False) for z in zones]
 
     out["labels"] = session_labels(anchors, out["zones"], ref_zones)
+    out["metrics"] = summarise_metrics(out["zones"], ref_zones, peak_comparable=peak_comparable)
     db.replace_brake_zones(con, s["id"], ref_row["lap_id"], rows)
     out["stored_rows"] = len(rows)
     return out
@@ -578,4 +1198,9 @@ def _row(z: dict, key: str, ref_lap_id: str, session_id, run, lap, is_ref: bool)
             "tip_eligible": int(bool(z["tip_eligible"])), "brake_on_m": z["brake_on_m"],
             "brake_off_m": z["brake_off_m"], "min_speed_m": z["min_speed_m"], "min_speed_kph": z["min_speed_kph"],
             "loss_brake_s": None if is_ref else z.get("loss_brake_s"),
-            "loss_entry_s": None if is_ref else z.get("loss_entry_s")}
+            "loss_entry_s": None if is_ref else z.get("loss_entry_s"),
+            **{c: z.get(c) for c in ("rise_s", "peak", "peak_unit", "plateau_m", "release_m", "cliff", "overlap_m",
+                                     "turn_in_m", "brake_off_to_min_m", "abs_cut_mean", "abs_share", "decel_mean",
+                                     "lockup_flag", "lockup_method")},
+            "decel_bands_json": json.dumps(z["decel_bands"]) if z.get("decel_bands") else None,
+            "metric_skips_json": json.dumps(z["skips"]) if z.get("skips") else None}

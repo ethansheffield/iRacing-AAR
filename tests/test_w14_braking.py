@@ -262,3 +262,275 @@ def test_session_zones_never_raises(tmp_path):
     out = bk.session_zones(None, s, {"lap_id": "R", "source_file": str(ref)}, tracks_dir=tmp_path,
                            track_length_m=None, log=logged.append)
     assert out["skip_reason"].startswith("no official track length")
+
+
+# ---------------------------------------------------------------- braking metrics 1 to 9 (task 5)
+
+def _raw_lap(brake_fn, *, steer_fn=None, extra=None, rate=60):
+    """Raw 60 Hz samples of a lap at 50 m/s with a V dip to 20 m/s at 1250 m (half width 200 m). brake_fn and
+    steer_fn take the samples' metres; extra maps a column name to fn(metres, speed)."""
+    d = np.arange(int(L) + 1, dtype=float)
+    v = np.minimum(50.0, 50.0 - 30.0 * np.clip(1 - np.abs(d - 1250) / 200, 0, 1))
+    t = np.concatenate([[0.0], np.cumsum(1.0 / v[:-1])])
+    dr = np.interp(np.arange(0, t[-1], 1.0 / rate), t, d)
+    vr = np.interp(dr, d, v)
+    b = brake_fn(dr)
+    raw = pd.DataFrame({"LapDistPct": dr / L, "Speed": vr, "Brake": b, "LongAccel": np.where(b > 0.05, -10.0, 0.0),
+                        "SteeringWheelAngle": steer_fn(dr) if steer_fn else np.zeros_like(dr),
+                        "YawRate": np.zeros_like(dr)})
+    for k, fn in (extra or {}).items():
+        raw[k] = fn(dr, vr)
+    return raw
+
+
+def _measure(raw, *, abs_car=False):
+    g = bk.grid_lap(raw, L, 60, bk.GRID_CHANNELS)
+    zones = bk.lap_zones(g, [("S1Z1", 1250.0)])
+    return bk.lap_metrics(g, raw, bk.raw_dist_m(raw, L), 60, zones, have=set(raw.columns), abs_car=abs_car)[0]
+
+
+def _hold(x):
+    return np.where((x >= 1000) & (x < 1150), 0.8, 0.0)
+
+
+def _ramp(x):                                         # 0.8 from 1000 m, released linearly to 0 over 1150..1180 m
+    return np.where(x >= 1000, 0.8 * np.clip((1180 - x) / 30, 0, 1), 0.0)
+
+
+def _steer(x):                                        # turns in from 1140 m, full lock 0.3 rad from 1200 m
+    return 0.3 * np.clip((x - 1140) / 60, 0, 1)
+
+
+def _z(**kw):
+    """One lap's zone with metric values, as lap_metrics and zone_losses leave it."""
+    z = {"zone_id": "S1Z1", "tip_eligible": True, "brake_on_m": 1000.0, "brake_off_m": 1150.0, "min_speed_m": 1250.0,
+         "min_speed_kph": 80.0, "loss_brake_s": 0.1, "loss_entry_s": 0.05, "rise_s": 0.3, "peak": 0.8,
+         "peak_unit": "brake", "plateau_m": 100.0, "release_m": 30.0, "cliff": 0, "turn_in_m": 1140.0,
+         "overlap_m": 30.0, "brake_off_to_min_m": 100.0, "abs_share": None, "abs_cut_mean": None, "decel_mean": 10.0,
+         "decel_bands": {"100": {"decel": 10.0, "m": 50.0}}, "decel_source": "LongAccel", "lockup_flag": 0,
+         "lockup_method": "wheel_speed", "skips": {}}
+    z.update(kw)
+    return z
+
+
+def _ref(**kw):
+    return _z(loss_brake_s=None, loss_entry_s=None, **kw)
+
+
+def _laps(n=5, **kw):
+    return {f"S1R1L{i}": _z(**kw) for i in range(n)}
+
+
+def test_brake_point_delta_sign_and_size():
+    own = {f"S1R1L{i}": _z(brake_on_m=990.0 + (i % 2)) for i in range(5)}      # 10 m earlier than the reference
+    bp = bk.zone_summary("S1Z1", own, _ref(brake_on_m=1000.0))["brake_point"]
+    assert bp["delta"] == -10.0 and bp["own_median"] == 990.0
+    assert bp["repeat_share"] == 1.0 and bp["holds"]
+    later = bk.zone_summary("S1Z1", _laps(brake_on_m=1012.0), _ref(brake_on_m=1000.0))["brake_point"]
+    assert later["delta"] == 12.0 and later["holds"]
+    assert not bk.zone_summary("S1Z1", _laps(brake_on_m=1003.0), _ref())["brake_point"]["holds"]   # under 5 m
+    wide = {f"S1R1L{i}": _z(brake_on_m=b) for i, b in enumerate([950.0, 1030.0, 990.0, 960.0, 1040.0])}
+    assert not bk.zone_summary("S1Z1", wide, _ref())["brake_point"]["holds"]    # delta inside own SD
+
+
+def test_rise_time_on_a_ramp_of_known_slope():
+    k = np.arange(300)
+    brake = np.clip((k - 60) / 30, 0, 1) * 0.8                    # 0 to 0.8 in 0.5 s at 60 Hz, then held
+    i_on = int(np.flatnonzero(brake > bk.BRAKE_ON)[0])
+    assert abs(bk.rise_time_s(brake, i_on, 250, 60) - 0.4) < 1e-9    # 10% to 90% of the peak = 0.4 s
+    assert abs(bk.rise_time_s(brake, i_on, 250, 120) - 0.2) < 1e-9   # same samples read at 120 Hz
+    r = bk.zone_summary("S1Z1", _laps(rise_s=0.45), _ref(rise_s=0.3))["rise_time"]
+    assert abs(r["delta"] - 0.15) < 1e-9 and r["holds"] and r["repeat_share"] == 1.0
+    assert not bk.zone_summary("S1Z1", _laps(rise_s=0.35), _ref(rise_s=0.3))["rise_time"]["holds"]
+
+
+def test_underbraking_flag():
+    p = bk.zone_summary("S1Z1", _laps(peak=0.6, decel_mean=9.0), _ref(peak=0.8, decel_mean=10.0))["peak"]
+    assert p["underbraking"]["holds"] and p["underbraking"]["repeat_share"] == 1.0
+    assert not p["overbraking"]["holds"]
+    p = bk.zone_summary("S1Z1", _laps(peak=0.6, decel_mean=9.8), _ref(peak=0.8, decel_mean=10.0))["peak"]
+    assert not p["underbraking"]["holds"]                                  # decel only 0.2 m/s^2 lower
+    p = bk.zone_summary("S1Z1", _laps(peak=0.95, min_speed_kph=70.0), _ref(peak=0.8))["peak"]
+    assert p["overbraking"]["holds"]                                       # coach.py rule on the new data
+    p = bk.zone_summary("S1Z1", _laps(peak=0.6, decel_mean=9.0), _ref(peak=0.8, decel_mean=10.0),
+                        peak_comparable=False)["peak"]
+    assert p["ref"] is None and not p["underbraking"]["holds"] and bk.PEAK_RIG_REASON in p["skip"]
+
+
+def test_abs_share_and_its_condition_and_non_abs_car_skip():
+    abs_on = lambda x, v: (_hold(x) > 0.05).astype(int)
+    z = _measure(_raw_lap(_hold, extra={"BrakeABSactive": abs_on, "dcABS": lambda x, v: np.full_like(x, 3.0)}),
+                 abs_car=True)
+    assert z["abs_share"] > 0.95 and z["abs_cut_mean"] is None and z["skips"]["abs_cut"] == bk.ABS_CUT_REASON
+    a = bk.zone_summary("S1Z1", _laps(abs_share=0.6), _ref(abs_share=0.2))["abs"]
+    assert a["holds"] and a["repeat_share"] == 1.0 and a["cut_skip"] == bk.ABS_CUT_REASON
+    better = {"100": {"decel": 12.0, "m": 50.0}}                         # own decel better than the reference
+    assert not bk.zone_summary("S1Z1", _laps(abs_share=0.6, decel_bands=better), _ref())["abs"]["holds"]
+    assert not bk.zone_summary("S1Z1", _laps(abs_share=0.3), _ref())["abs"]["holds"]
+    raw = _raw_lap(_hold)                                                  # no dcABS, ABS never on
+    assert not bk.is_abs_car(set(raw.columns), None)
+    z = _measure(raw, abs_car=False)
+    assert z["abs_share"] is None and z["skips"]["abs"] == bk.NO_ABS_REASON
+    s = bk.zone_summary("S1Z1", {"S1R1L1": z}, _ref())["abs"]
+    assert not s["holds"] and any(bk.NO_ABS_REASON in r for r in s["skip"])
+
+
+def test_cliff_versus_a_30m_ramp_release():
+    step = _measure(_raw_lap(_hold, steer_fn=_steer))
+    ramp = _measure(_raw_lap(_ramp, steer_fn=_steer))
+    assert abs(step["turn_in_m"] - 1152) <= 1
+    assert step["cliff"] == 1 and ramp["cliff"] == 0
+    assert step["release_m"] <= 2 and 24 <= ramp["release_m"] <= 28
+    own = {f"S1R1L{i}": _z(cliff=1) for i in range(5)}
+    assert bk.zone_summary("S1Z1", own, _ref())["release"]["holds"]
+    assert bk.zone_summary("S1Z1", _laps(release_m=10.0), _ref(release_m=30.0))["release"]["holds"]
+    assert not bk.zone_summary("S1Z1", _laps(), _ref())["release"]["holds"]
+
+
+def test_trail_overlap_and_brake_off_point():
+    z = _measure(_raw_lap(_ramp, steer_fn=_steer))
+    assert z["brake_off_m"] == 1179.0
+    assert 30 <= z["overlap_m"] <= 34                      # Brake over 0.05 while steering over 10% of its peak
+    assert z["brake_off_to_min_m"] == 1250.0 - 1179.0
+    t = bk.zone_summary("S1Z1", _laps(overlap_m=10.0, loss_entry_s=0.1), _ref(overlap_m=40.0))["trail"]
+    assert t["holds"] and t["repeat_share"] == 1.0
+    t = bk.zone_summary("S1Z1", _laps(brake_off_to_min_m=120.0), _ref(brake_off_to_min_m=100.0))["trail"]
+    assert t["brake_off_to_min"]["delta"] == 20.0 and t["holds"]           # released 20 m earlier
+    assert not bk.zone_summary("S1Z1", _laps(), _ref())["trail"]["holds"]
+
+
+def test_brake_point_scatter_needs_five_laps():
+    ons = [980.0, 1000.0, 1020.0, 990.0, 1010.0, 1000.0]
+    own = {f"S1R1L{i}": _z(brake_on_m=b) for i, b in enumerate(ons)}
+    s = bk.zone_summary("S1Z1", own, _ref())["scatter"]
+    assert abs(s["own_sd"] - float(np.std(ons, ddof=1))) < 1e-9 and s["own_sd"] > 8 and s["holds"]
+    four = dict(list(own.items())[:4])
+    s = bk.zone_summary("S1Z1", four, _ref())["scatter"]
+    assert not s["holds"] and s["skip"] == ["needs 5 clean laps, has 4"]
+    assert not bk.zone_summary("S1Z1", _laps(6), _ref())["scatter"]["holds"]       # SD 0
+
+
+def _wheels(lock_from=None):
+    def lf(x, v):
+        out = v.copy()
+        if lock_from is not None:
+            m = (x >= lock_from) & (x < lock_from + 15)                            # 15 m at 50 m/s = 0.3 s
+            out[m] = v[m] * 0.7
+        return out
+    same = lambda x, v: v.copy()
+    return {"LFspeed": lf, "RFspeed": same, "LRspeed": same, "RRspeed": same}
+
+
+def test_lockup_from_wheel_speeds_fires_on_a_locked_front_only():
+    z = _measure(_raw_lap(_hold, extra=_wheels(lock_from=1050)))
+    assert z["lockup_flag"] == 1 and z["lockup_method"] == "wheel_speed"
+    z = _measure(_raw_lap(_hold, extra=_wheels()))
+    assert z["lockup_flag"] == 0 and z["lockup_method"] == "wheel_speed"
+    own = {f"S1R1L{i}": _z(lockup_flag=int(i < 2)) for i in range(5)}
+    lk = bk.zone_summary("S1Z1", own, _ref())["lockup"]
+    assert lk["laps_flagged"] == 2 and lk["holds"] and lk["methods"] == ["wheel_speed"]
+    own["S1R1L1"]["lockup_flag"] = 0
+    assert not bk.zone_summary("S1Z1", own, _ref())["lockup"]["holds"]
+
+
+def test_lockup_proxy_only_without_wheel_speeds_and_without_abs():
+    z = _measure(_raw_lap(_hold), abs_car=False)                           # no wheel speeds, no ABS: proxy
+    assert z["lockup_method"] == "proxy" and z["lockup_flag"] == 0
+    z = _measure(_raw_lap(_hold, extra={"dcABS": lambda x, v: np.full_like(x, 3.0)}), abs_car=True)
+    assert z["lockup_flag"] is None and z["lockup_method"] is None
+    assert z["skips"]["lockup"] == bk.ABS_NO_WHEELS_REASON
+    z = _measure(_raw_lap(_hold, extra=_wheels()), abs_car=False)           # wheel speeds win over the proxy
+    assert z["lockup_method"] == "wheel_speed"
+    # the proxy itself: Brake held, decel falls 20% in 0.03 s and abs(YawRate) jumps 0.3 rad/s
+    n = 200
+    brake = np.where((np.arange(n) >= 20) & (np.arange(n) < 180), 0.8, 0.0)
+    acc = np.where(np.arange(n) < 100, -10.0, -8.0)
+    yaw = np.where(np.arange(n) < 102, 0.0, 0.3)
+    assert bk.proxy_lockup(brake, acc, yaw, 20, 179, 60)
+    assert not bk.proxy_lockup(brake, acc, np.zeros(n), 20, 179, 60)
+    assert not bk.proxy_lockup(brake, np.full(n, -10.0), yaw, 20, 179, 60)
+
+
+def _old_wheel_flags(own_df, corners):
+    """coach.wheel_flags as it was before the lock-up detection was factored out (regression reference)."""
+    from aar_lib import coach
+    v = own_df["Speed"].to_numpy()
+    fast = v > 15
+    front = np.minimum(own_df["LFspeed"].to_numpy(), own_df["RFspeed"].to_numpy())
+    rear = np.maximum(own_df["LRspeed"].to_numpy(), own_df["RRspeed"].to_numpy())
+    lock = fast & (own_df["Brake"].to_numpy() > coach.LOCKUP_BRAKE) & (front < v * coach.LOCKUP_RATIO)
+    spin = fast & (own_df["Throttle"].to_numpy() > coach.WHEELSPIN_THROTTLE) & (rear > v * coach.WHEELSPIN_RATIO)
+    pct = own_df["LapDistPct"].to_numpy()
+
+    def corner_at(p):
+        best = min(corners, key=lambda c: abs(c["lap_pct"] - p), default=None)
+        return best["name"] if best and abs(best["lap_pct"] - p) < 0.05 else None
+
+    out = []
+    for kind, mask, verb in (("lockup", lock, "Front lockup"), ("wheelspin", spin, "Rear wheelspin")):
+        for s in coach._events(mask, coach.MIN_EVENT_SAMPLES):
+            name = corner_at(pct[s])
+            e = {"lap_pct": round(float(pct[s]) * 100), "corner": name}
+            out.append((kind, name, 0.1, e, f"{verb} at {e['lap_pct']}% of the lap{' (' + name + ')' if name else ''}."))
+    return out
+
+
+def test_coach_wheel_flags_output_unchanged():
+    from aar_lib import coach
+    n = 600
+    i = np.arange(n)
+    v = np.full(n, 40.0)
+    brake = np.where(((i >= 100) & (i < 130)) | ((i >= 200) & (i < 204)) | ((i >= 400) & (i < 420)), 0.6, 0.0)
+    lf = np.where(((i >= 100) & (i < 120)) | ((i >= 200) & (i < 204)) | ((i >= 400) & (i < 410)), 25.0, v)
+    rr = np.where((i >= 300) & (i < 320), 46.0, v)
+    df = pd.DataFrame({"Speed": v, "Brake": brake, "Throttle": np.where((i >= 300) & (i < 320), 0.8, 0.0),
+                       "LFspeed": lf, "RFspeed": v, "LRspeed": v, "RRspeed": rr, "LapDistPct": i / n})
+    corners = [{"name": "C1", "lap_pct": 0.18}, {"name": "C2", "lap_pct": 0.68}]
+    got = [(f.id, f.corner, f.severity_s, f.evidence, f.text) for f in coach.wheel_flags(df, corners)]
+    assert got == _old_wheel_flags(df, corners)
+    assert [g[0] for g in got] == ["lockup", "lockup", "wheelspin"]          # the 4-sample lock is too short
+    assert coach.lockup_starts(v, lf, v, brake) == [100, 400]
+
+
+def test_decel_band_comparison():
+    own = {"100": {"decel": 9.0, "m": 20.0}, "120": {"decel": 9.0, "m": 20.0}, "140": {"decel": 20.0, "m": 2.0}}
+    ref = {"100": {"decel": 10.0, "m": 20.0}, "120": {"decel": 10.0, "m": 30.0}, "140": {"decel": 10.0, "m": 20.0}}
+    assert abs(bk.decel_ratio(own, ref) - 0.9) < 1e-9                       # the 2 m band does not count
+    d = bk.zone_summary("S1Z1", _laps(decel_bands=own), _ref(decel_bands=ref))["decel"]
+    assert d["holds"] and d["kind"] == "Evidence" and d["bands"]["100"]["less"] and d["bands"]["140"]["own"] is None
+    assert not bk.zone_summary("S1Z1", _laps(), _ref())["decel"]["holds"]
+    # derived LongAccel: v^2 = 50^2 - 2 * 8 * s gives a constant -8 m/s^2
+    s = np.arange(100, dtype=float)
+    a = bk.derived_long_accel(np.sqrt(50.0 ** 2 - 2 * 8.0 * s))
+    assert np.allclose(a[5:-5], -8.0, atol=0.05)
+
+
+def test_metric_with_a_missing_channel_is_skipped_with_a_reason():
+    raw = _raw_lap(_ramp, steer_fn=_steer).drop(columns=["SteeringWheelAngle"])
+    z = _measure(raw)
+    assert z["overlap_m"] is None and z["cliff"] is None and z["turn_in_m"] is None
+    assert z["skips"]["trail"] == "missing SteeringWheelAngle"
+    assert z["skips"]["cliff"] == "missing SteeringWheelAngle"
+    assert z["release_m"] is not None                                     # release distance needs only Brake
+    t = bk.zone_summary("S1Z1", {"S1R1L1": z}, _ref())["trail"]
+    assert "own: missing SteeringWheelAngle (1 of 1 laps)" in t["skip"] and not t["holds"]
+    t = bk.zone_summary("S1Z1", _laps(), _ref(overlap_m=None, skips={"trail": "missing SteeringWheelAngle"}))["trail"]
+    assert "ref: missing SteeringWheelAngle" in t["skip"]
+    assert bk.NO_REF_ZONE_REASON in bk.zone_summary("S1Z1", _laps(), None)["brake_point"]["skip"]
+
+
+def test_brake_zones_table_missing_a_metric_column_is_rebuilt(tmp_path):
+    import sqlite3
+    path = tmp_path / "task4.db"
+    old = sqlite3.connect(path)
+    old.execute("""CREATE TABLE brake_zones (lap_key TEXT NOT NULL, ref_lap_id TEXT NOT NULL, zone_id TEXT NOT NULL,
+                   session_id INTEGER, brake_on_m REAL, rise_s REAL, lockup_flag INTEGER, updated_at TEXT,
+                   PRIMARY KEY (lap_key, ref_lap_id, zone_id))""")
+    old.execute("INSERT INTO brake_zones (lap_key, ref_lap_id, zone_id) VALUES ('S1R1L1', 'REF', 'S1Z1')")
+    old.commit()
+    old.close()
+    con = db.connect(path)
+    cols = {r[1] for r in con.execute("PRAGMA table_info(brake_zones)")}
+    assert {"peak_unit", "turn_in_m", "brake_off_to_min_m", "lockup_method", "decel_bands_json",
+            "metric_skips_json"} <= cols
+    assert db.brake_zones(con) == []
