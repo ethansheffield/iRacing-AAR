@@ -45,12 +45,26 @@ def _compare_kwargs(cfg: Cfg) -> dict:
                 prominence_kph=cfg.prominence_kph, spacing=cfg.spacing)
 
 
+def _official_length_m(con, session_id: int | None) -> float | None:
+    """The session's TrackLength from its .ibt probe, in metres. None (GPS fallback) when never probed,
+    probe unavailable, or the value is missing or zero."""
+    if not session_id:
+        return None
+    try:
+        m = db.session_meta(con, session_id)
+    except Exception:
+        return None
+    v = m.get("track_length_m") if m and m.get("probe_state") == db.PROBE_OK else None
+    return float(v) if v and v > 0 else None
+
+
 def _compare_lap(con, cfg: Cfg, lap_row: dict, ref: dict, metrics_only: bool = False) -> dict | None:
     """Compare one stored own lap against the stored reference and save corner rows."""
     if not Path(lap_row["source_file"]).exists() or not Path(ref["source_file"]).exists():
         return None
     comp = build_compare(lap_row["source_file"], ref["source_file"], me_lap_time_s=lap_row["lap_time_s"],
-                         ref_lap_time_s=ref["lap_time_s"], metrics_only=metrics_only, **_compare_kwargs(cfg))
+                         ref_lap_time_s=ref["lap_time_s"], metrics_only=metrics_only,
+                         track_length_m=_official_length_m(con, lap_row.get("session_id")), **_compare_kwargs(cfg))
     db.save_corners(con, lap_row["lap_id"], ref["lap_id"], comp["corners"])
     return comp
 
@@ -199,6 +213,7 @@ def render_session(con, cfg: Cfg, sid: int, log=print) -> Path | None:
     if not s:
         log(f"No session {sid}")
         return None
+    ensure_session_meta(con, s, log=log)            # channel probe backfill; cheap, never raises
     exp = session_export_path(con, sid)
     sess = build_session(exp, cfg.slow_cutoff_pct) if exp and Path(exp).exists() else None
 
@@ -352,6 +367,55 @@ def _sector_trend(con, sessions: list[dict], this_id: int) -> list[dict]:
     return rows
 
 
+# ---------------------------------------------------------------- channel probe and session meta
+
+def _ibt_paths_for(con, export_file: str) -> list[str]:
+    """Paths of the .ibt files behind a session, found by the tag in its export filename. Reads no file and
+    no lap summary. Empty for Garage 61 sessions and when nothing is known."""
+    import hashlib
+    if not export_file or not export_file.startswith("iRacing - "):
+        return []
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ibt_files'").fetchone():
+        return []
+    tag = Path(export_file).stem.rsplit(" - ", 1)[-1]
+    rows = con.execute("SELECT path, session_key, laps FROM ibt_files WHERE session_key IS NOT NULL "
+                       "ORDER BY (COALESCE(laps, 0) > 0) DESC, name").fetchall()
+    return [r["path"] for r in rows if hashlib.sha1(r["session_key"].encode()).hexdigest()[:10] == tag]
+
+
+def ensure_session_meta(con, s: dict, log=print) -> dict | None:
+    """The session's session_meta row, created on first use. Uses a stored probe of one of its .ibt files, else
+    probes a file still on disk (variable table and YAML only, never the sample block), else stores
+    'probe_unavailable'. Any error is logged and None returned, so a report never fails here."""
+    try:
+        have = db.session_meta(con, s["id"])
+        if have:
+            return have
+        from . import channels
+        paths = _ibt_paths_for(con, s.get("export_file") or "")
+        row = next((r for r in (db.ibt_probe(con, p) for p in paths) if r), None)
+        if row is None:
+            for p in paths:
+                if not Path(p).exists():
+                    continue
+                try:
+                    db.save_probe(con, p, channels.probe_file(p))
+                except Exception as e:                  # a corrupt file: try the next one of the session
+                    log(f"Channel probe failed for {Path(p).name}: {type(e).__name__}: {e}")
+                    continue
+                row = db.ibt_probe(con, p)
+                break
+        if row:
+            db.save_session_meta(con, s["id"], row["meta"], db.PROBE_OK, ibt_path=row["path"],
+                                 tick_rate=row["tick_rate"])
+        else:
+            db.save_session_meta(con, s["id"], {}, db.PROBE_UNAVAILABLE)
+        return db.session_meta(con, s["id"])
+    except Exception as e:
+        log(f"Channel probe skipped for session {s.get('id')}: {type(e).__name__}: {e}")
+        return None
+
+
 # ---------------------------------------------------------------- best lap vs typical lap (from the .ibt)
 
 def _ibt_group_for(con, export_file: str) -> list | None:
@@ -422,7 +486,8 @@ def typical_lap_compare(con, cfg: Cfg, s: dict, sess: dict, best_lap: dict, log=
         with gzip.open(out, "wt", newline="", encoding="utf-8") as fh:
             df.to_csv(fh, index=False, float_format="%.6g")
     comp = build_compare(out, best_lap["source_file"], me_lap_time_s=l["lap_time_s"],
-                         ref_lap_time_s=best_lap["lap_time_s"], metrics_only=True, **_compare_kwargs(cfg))
+                         ref_lap_time_s=best_lap["lap_time_s"], metrics_only=True,
+                         track_length_m=_official_length_m(con, s["id"]), **_compare_kwargs(cfg))
     from . import coach as coach_mod
     rows = comp["corners"]
     flags = sorted(coach_mod.corner_flags(rows), key=lambda f: -f.severity_s)

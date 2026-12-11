@@ -73,6 +73,30 @@ CREATE TABLE IF NOT EXISTS focus_blocks (
   last_session_id INTEGER,
   status TEXT DEFAULT 'active'
 );
+
+-- channel probe (aar_lib/channels.py), one row per .ibt file; path matches ibt_files.path
+CREATE TABLE IF NOT EXISTS ibt_probe (
+  path TEXT PRIMARY KEY,
+  car TEXT, car_path TEXT, car_id INTEGER,
+  track_id INTEGER, track_name TEXT, track_config TEXT,
+  tick_rate INTEGER, started_at TEXT,
+  meta TEXT,                      -- JSON of channels.session_fields()
+  probed_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ibt_channels (
+  path TEXT NOT NULL, channel TEXT NOT NULL, unit TEXT, count INTEGER,
+  PRIMARY KEY (path, channel)
+);
+
+-- session facts from the .ibt YAML; probe_state 'ok' or 'probe_unavailable' (no .ibt on disk or none known)
+CREATE TABLE IF NOT EXISTS session_meta (
+  session_id INTEGER PRIMARY KEY,
+  ibt_path TEXT, car_path TEXT, car_id INTEGER, track_name TEXT,
+  track_length_m REAL, track_id INTEGER, track_config TEXT, num_turns INTEGER,
+  redline_rpm REAL, sl_first_rpm REAL, sl_shift_rpm REAL, sl_last_rpm REAL, sl_blink_rpm REAL,
+  gears_fwd INTEGER, est_lap_s REAL, fuel_max_l REAL, sector_starts_json TEXT, tick_rate INTEGER,
+  probe_state TEXT NOT NULL, updated_at TEXT
+);
 """
 
 
@@ -319,3 +343,77 @@ def trend(con, combo: str, upto_session_id: int, n: int = 5, ref_lap_id: str | N
                              (lap["lap_id"], ref_lap_id)):
             corners.setdefault(c["corner_name"], []).append((s["id"], c["lap_pct"], c["time_lost_s"]))
     return {"sessions": sess, "corners": corners}
+
+
+# ---------- channel probe and session meta (aar_lib/channels.py) ----------
+
+PROBE_OK = "ok"
+PROBE_UNAVAILABLE = "probe_unavailable"
+
+SESSION_META_FIELDS = ("track_length_m", "track_id", "track_config", "track_name", "num_turns", "redline_rpm",
+                       "sl_first_rpm", "sl_shift_rpm", "sl_last_rpm", "sl_blink_rpm", "gears_fwd", "est_lap_s",
+                       "fuel_max_l", "car_id", "car_path")
+
+
+def save_probe(con, path: str, probe: dict) -> None:
+    """Store a channels.probe() result for one .ibt file (replaces any earlier probe of that path)."""
+    import json
+    path = str(path)
+    con.execute("""INSERT OR REPLACE INTO ibt_probe (path, car, car_path, car_id, track_id, track_name, track_config,
+                   tick_rate, started_at, meta, probed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                (path, probe.get("car"), probe.get("car_path"), probe.get("car_id"), probe.get("track_id"),
+                 probe.get("track_name"), probe.get("track_config"), probe.get("tick_rate"), probe.get("started_at"),
+                 json.dumps(probe.get("meta") or {}), now()))
+    con.execute("DELETE FROM ibt_channels WHERE path=?", (path,))
+    con.executemany("INSERT INTO ibt_channels VALUES (?,?,?,?)",
+                    [(path, n, c.get("unit"), c.get("count")) for n, c in (probe.get("channels") or {}).items()])
+    con.commit()
+
+
+def ibt_probe(con, path: str) -> dict | None:
+    """Stored probe of one .ibt file, with `meta` parsed back to a dict. None when it was never probed."""
+    import json
+    r = con.execute("SELECT * FROM ibt_probe WHERE path=?", (str(path),)).fetchone()
+    if not r:
+        return None
+    d = dict(r)
+    try:
+        d["meta"] = json.loads(d["meta"] or "{}")
+    except ValueError:
+        d["meta"] = {}
+    return d
+
+
+def ibt_channels(con, path: str) -> dict[str, tuple[str, int]]:
+    """{channel: (unit, count)} for one probed .ibt file. Empty when it was never probed."""
+    return {r["channel"]: (r["unit"], r["count"])
+            for r in con.execute("SELECT channel, unit, count FROM ibt_channels WHERE path=?", (str(path),))}
+
+
+def save_session_meta(con, session_id: int, fields: dict | None, probe_state: str,
+                      ibt_path: str | None = None, tick_rate: int | None = None) -> None:
+    """Write the session_meta row. fields is channels.session_fields() output (or {} when unavailable)."""
+    import json
+    f = fields or {}
+    starts = f.get("sector_starts")
+    con.execute(f"""INSERT OR REPLACE INTO session_meta
+                    (session_id, ibt_path, {", ".join(SESSION_META_FIELDS)}, sector_starts_json, tick_rate,
+                     probe_state, updated_at)
+                    VALUES ({", ".join("?" * (len(SESSION_META_FIELDS) + 6))})""",
+                (session_id, ibt_path, *[f.get(k) for k in SESSION_META_FIELDS],
+                 json.dumps(starts) if starts is not None else None, tick_rate, probe_state, now()))
+    con.commit()
+
+
+def session_meta(con, session_id: int) -> dict | None:
+    """The session_meta row with `sector_starts` parsed to a list. None when the session was never probed."""
+    import json
+    r = con.execute("SELECT * FROM session_meta WHERE session_id=?", (session_id,)).fetchone()
+    if not r:
+        return None
+    d = dict(r)
+    try:
+        d["sector_starts"] = json.loads(d["sector_starts_json"]) if d["sector_starts_json"] else None
+    except ValueError:
+        d["sector_starts"] = None
+    return d

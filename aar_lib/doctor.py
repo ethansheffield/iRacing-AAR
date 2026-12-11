@@ -12,6 +12,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+# ---------------------------------------------------------------- Phase 1 channel check (information only)
+CHANNELS_CHECK_NAME = "Phase 1 channels"
+CHANNELS_DEFAULT_RECENT_DAYS = 7     # used when the settings carry no IBT_RECENT_DAYS
+CHANNELS_MAX_FILE_OPENS = 5          # cars with no stored probe: read at most this many .ibt headers in total
+
 
 def _check(name, fn):
     try:
@@ -138,6 +143,8 @@ def run(cfg: dict, online: bool = True) -> list[tuple[str, str, str]]:
             else ("PASS", f"reference lap set for all {len(combos)} car/track combos")
     out.append(_check("Reference laps", references))
 
+    out.extend(phase1_channels(cfg["DB_PATH"], cfg.get("IBT_RECENT_DAYS", CHANNELS_DEFAULT_RECENT_DAYS)))
+
     def api_budget():
         from .sync import requests_today
         con = sqlite3.connect(cfg["DB_PATH"])
@@ -171,6 +178,78 @@ def run(cfg: dict, online: bool = True) -> list[tuple[str, str, str]]:
         out.append(_check("Report charts", charts))
 
     return out
+
+
+def phase1_channels(db_path: str, recent_days: float | None, now: float | None = None) -> list[tuple[str, str, str]]:
+    """Information only, never FAIL or WARN: one row per car seen in the last recent_days (all files when
+    recent_days is empty) listing which Phase 1 channels its .ibt files carry. Uses the stored probe rows
+    (ibt_probe, ibt_channels); a car with none gets one .ibt header read, capped by CHANNELS_MAX_FILE_OPENS.
+    Never writes to the database and makes no network calls."""
+    import json
+    import time
+    from . import channels
+    name = CHANNELS_CHECK_NAME
+    want = channels.PHASE1_CHANNELS
+    try:
+        con = sqlite3.connect(db_path)
+        con.row_factory = sqlite3.Row
+        try:
+            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "ibt_files" not in tables:
+                return [("PASS", name, "no .ibt files read yet (information only)")]
+            probed = "ibt_probe" in tables and "ibt_channels" in tables
+            cutoff = (now or time.time()) - recent_days * 86400 if recent_days else None
+            sql = "SELECT path, summary FROM ibt_files WHERE COALESCE(status, '') <> 'error'"
+            args: tuple = ()
+            if cutoff is not None:
+                sql += " AND mtime >= ?"
+                args = (cutoff,)
+            cars: dict[str, list[str]] = {}
+            for r in con.execute(sql + " ORDER BY mtime DESC", args).fetchall():
+                car = None
+                if probed:
+                    p = con.execute("SELECT car FROM ibt_probe WHERE path=?", (r["path"],)).fetchone()
+                    car = p["car"] if p else None
+                if not car and r["summary"]:
+                    try:
+                        car = json.loads(r["summary"]).get("meta", {}).get("car")
+                    except (ValueError, AttributeError):
+                        car = None
+                if car:
+                    cars.setdefault(car, []).append(r["path"])
+            if not cars:
+                days = f"the last {recent_days:g} days" if recent_days else "any session"
+                return [("PASS", name, f"no cars in {days} (information only)")]
+            out, opens = [], 0
+            for car in sorted(cars):
+                have = None
+                if probed:
+                    for path in cars[car]:
+                        rows = con.execute("SELECT channel FROM ibt_channels WHERE path=?", (path,)).fetchall()
+                        if rows:
+                            have = {x[0] for x in rows}
+                            break
+                if have is None and opens < CHANNELS_MAX_FILE_OPENS:
+                    path = next((x for x in cars[car] if Path(x).exists()), None)
+                    if path:
+                        opens += 1
+                        try:
+                            have = set(channels.probe_file(path)["channels"])
+                        except Exception:
+                            have = None
+                if have is None:
+                    out.append(("PASS", name, f"{car}: not probed yet; probed when a report for it rebuilds"))
+                    continue
+                present = [c for c in want if channels.has(c, have)]
+                missing = [c for c in want if c not in present]
+                detail = f"{car}: {len(present)} of {len(want)} present"
+                detail += f"; missing {', '.join(missing)}" if missing else " (all)"
+                out.append(("PASS", name, detail))
+            return out
+        finally:
+            con.close()
+    except Exception as e:
+        return [("PASS", name, f"could not read probe data ({type(e).__name__}: {e}); information only")]
 
 
 def print_report(results) -> int:

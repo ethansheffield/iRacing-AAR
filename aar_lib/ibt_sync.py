@@ -80,6 +80,12 @@ def import_files(con, files: list[Path], *, inbox_dir: str, driver_name: str, lo
             m = fl.meta
             if m.get("car_path"):
                 con.execute("INSERT OR REPLACE INTO car_info VALUES (?,?,?)", (m["car"], m["car_path"], m.get("user_id")))
+            if getattr(fl, "probe", None):
+                try:                                           # channel probe (channels.py); never stops the import
+                    from . import db
+                    db.save_probe(con, str(p), fl.probe)
+                except Exception as e:
+                    log(f"Channel probe not stored for {p.name}: {type(e).__name__}: {e}")
         except Exception as e:                                 # a corrupt or half-written file
             status, err, key, n = "error", f"{type(e).__name__}: {e}", None, 0
             log(f"Could not read {p.name}: {err}")

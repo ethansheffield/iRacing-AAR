@@ -26,9 +26,10 @@ def load_lap_cached(path: str | Path, lap_time_s: float):
 def build_compare(me_path: str | Path, ref_path: str | Path, *, tracks_dir: str | Path,
                   me_lap_time_s: float | None = None, ref_lap_time_s: float | None = None,
                   grid_points: int = 4000, prominence_kph: float = 6, spacing: int = 40,
-                  metrics_only: bool = False) -> dict:
+                  metrics_only: bool = False, track_length_m: float | None = None) -> dict:
     """metrics_only skips everything only the report needs (trace, zooms, map, stability) and returns
-    just the per-corner rows, which is all that saving a lap's corners to the database uses."""
+    just the per-corner rows, which is all that saving a lap's corners to the database uses.
+    track_length_m: the session's official track length in metres; None keeps the GPS length."""
     me_meta = parse_g61_filename(me_path)
     ref_meta = parse_g61_filename(ref_path)
     me_lt = me_lap_time_s or me_meta.get("lap_time_s")
@@ -38,7 +39,7 @@ def build_compare(me_path: str | Path, ref_path: str | Path, *, tracks_dir: str 
 
     me = load_lap(me_path, me_lt)
     ref = load_lap_cached(ref_path, ref_lt)
-    aligned = al.align(me, ref, grid_points)
+    aligned = al.align(me, ref, grid_points, track_length_m=track_length_m)
     corners = cn.detect_corners(aligned, prominence_kph, spacing)
     track_slug = slug(me_meta.get("track") or ref_meta.get("track") or "unknown-track")
     cn.load_or_create_corner_map(tracks_dir, track_slug, corners)

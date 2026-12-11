@@ -23,14 +23,27 @@ def _interp(grid: np.ndarray, d: pd.DataFrame, col: str) -> np.ndarray:
     return np.interp(grid, d["LapDistPct"].to_numpy(), d[col].astype(float).to_numpy())
 
 
-def align(me: pd.DataFrame, ref: pd.DataFrame, grid_points: int = 4000) -> dict:
+def lap_length_m(me: pd.DataFrame, ref: pd.DataFrame, official_m: float | None = None) -> float:
+    """The one place that decides the metre length of the distance axis.
+
+    official_m (the session's TrackLength from the .ibt YAML) wins when it is a positive number; the
+    GPS track is then never touched, so NaN GPS cannot leak into distances. Otherwise the old
+    behaviour: mean GPS length of the two laps. GPS stays the source for drawing the track map."""
+    if official_m is not None and np.isfinite(official_m) and official_m > 0:
+        return float(official_m)
+    return (track_length_m(me) + track_length_m(ref)) / 2
+
+
+def align(me: pd.DataFrame, ref: pd.DataFrame, grid_points: int = 4000,
+          track_length_m: float | None = None) -> dict:
     """Resample both laps onto a common LapDistPct grid.
 
     Returns a dict of numpy arrays: pct, dist_m, delta (s, positive = me behind),
     and me_<ch> / ref_<ch> for each channel, plus ref_offtrack (bool) and track_length_m.
+    track_length_m: official track length in metres; None (or not a positive number) uses GPS.
     """
     grid = np.linspace(0.001, 0.999, grid_points)
-    length = (track_length_m(me) + track_length_m(ref)) / 2
+    length = lap_length_m(me, ref, track_length_m)
     out: dict = {"pct": grid, "dist_m": grid * length, "track_length_m": length}
     for ch in _CHANNELS:
         out[f"me_{ch}"] = _interp(grid, me, ch)

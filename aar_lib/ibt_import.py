@@ -45,6 +45,7 @@ class FileLaps:
     session_key: str
     meta: dict
     laps: list[dict] = field(default_factory=list)
+    probe: dict | None = None      # channels.probe() of the file; not part of the stored summary JSON
 
 
 def _num(text, default=None):
@@ -117,6 +118,11 @@ def _laps_from_ibt(t: ibt_mod.IBT, path: str | Path) -> FileLaps:
     meta = file_meta(t)
     key = meta["session_key"] or "file-" + hashlib.sha1(Path(path).name.encode()).hexdigest()[:10]
     out = FileLaps(str(path), key, meta)
+    try:                                       # variable table and YAML only; a failed probe never stops the import
+        from . import channels
+        out.probe = channels.probe(t)
+    except Exception:
+        out.probe = None
     if t.record_count < 120:
         return out
     ch = t.channels(["Lap", "LapDistPct", "SessionTime", "PlayerTrackSurface", "PlayerCarMyIncidentCount",

@@ -143,3 +143,50 @@ no lockups or wheelspin on the 1:46.168 lap.
 | tyre temps | lap average of each tireTemp channel, shown inside, middle, outside (left tyres reversed so index 0 is the inside); panel hidden when the lap has no tyre channels |
 | brake bias | median dcBrakeBias over the lap, this lap and the comparison lap |
 
+## Distance base (aar_lib/distance.py)
+
+Metres come from the official track length (`TrackLength` in the session's .ibt YAML), not GPS.
+GPS is kept only for drawing the track map. Constants sit at the top of `distance.py`.
+
+| Metric | Definition |
+|---|---|
+| dist_m | LapDistPct * track_length_m. The start-finish wrap is unwrapped (a drop of more than half a lap adds one track length, then the lap is shifted so its bulk sits in 0..track_length_m; samples from before the line are negative). Samples more than 1 m behind the furthest distance so far are dropped (pit and reset noise), and so are exact repeats |
+| 1 m grid | 0 to track_length_m in 1 m steps. Every numeric channel linear; Gear, flags (ABSActive, BrakeABSactive, PositionType and similar) and any bool or integer column take the nearest sample. Outside the sampled range the edge value is held |
+| reference distance | LapDistPct present: own session's track_length_m, confidence high. Only a metre distance column (`LapDist`): scaled so its largest value equals track_length_m, confidence high. Neither: cumulative GPS distance (scaled to track_length_m when known), confidence low |
+| time on grid | elapsed s = sum of 1 m / max(v, 5 m/s) over the grid steps |
+| phase loss_s | sum over grid metres start <= d < end of (1 / v_own - 1 / v_ref), both speeds floored at 5 m/s. Positive means own is slower. A metre with NaN speed adds nothing |
+| compare distance axis | `align.align(..., track_length_m=)` uses the official length when it is a positive number; None, 0 or NaN keeps the old mean GPS length of the two laps |
+
+## Channel probe and session meta (aar_lib/channels.py)
+
+Every Phase 1 metric checks its channels before it runs and is skipped with a stated reason when one is missing.
+
+| Item | Definition |
+|---|---|
+| probe | per .ibt file: every channel's name, unit and array length (1, or 6 for `_ST` channels) from the variable table, the tick rate from the header, car (screen name, `CarPath`, `CarID`) and track (`TrackID`, `TrackName`, `TrackConfigName`). Header and YAML only, never the sample block. Stored at import in `ibt_probe` and `ibt_channels`, keyed by the .ibt path |
+| session_meta | per session, from the YAML: track_length_m, track_id, track_name, track_config, num_turns, redline_rpm, sl_first/shift/last/blink_rpm, gears_fwd, est_lap_s, fuel_max_l, sector_starts (sorted `SectorStartPct`), car_id, car_path, tick_rate. Filled the first time the session's report builds, from a stored probe or the .ibt if still on disk |
+| probe_state | `ok`, or `probe_unavailable` when no .ibt for the session is known or on disk (Garage 61 sessions, deleted files). Phase 1 metrics skip such sessions with that reason |
+| track_length_m | `TrackLength` text parsed to metres: km x 1000, mi x 1609.344, m as is, a bare number is km. "5.6873 km" (Daytona Road Course) gives 5687.3 |
+| REQUIRES / PREFERS check | `channels.check(REQUIRES, own, ref)` returns (ok, missing). Own-lap names come bare, reference names carry `ref:` (for example `ref:LongAccel`). `missing_preferred(PREFERS, ...)` lists absent optional channels and never blocks. A channel set is an .ibt probe or a plain set of CSV column names; `ABSActive` in a CSV counts as `BrakeABSactive` |
+| doctor "Phase 1 channels" | information only, never FAIL: per car seen in the last IBT_RECENT_DAYS, how many of Brake, BrakeRaw, LFbrakeLinePress, RFbrakeLinePress, BrakeABSactive, BrakeABSCutPct, LongAccel, SteeringWheelAngle, YawRate, Lat, Lon, dcABS its files carry, from the stored probe rows (one .ibt header read for a car with none, at most 5 per run) |
+
+### Garage 61 reference CSV columns (checked on Corvette Z06 GT3.R laps, Daytona and Interlagos)
+
+| Column | Unit and notes |
+|---|---|
+| Speed | m/s |
+| LapDistPct | 0 to 1 |
+| Lat, Lon | degrees |
+| Brake, Throttle, Clutch | 0 to 1 (Brake is a fraction, the same as the .ibt; do not rescale) |
+| RPM, Gear | rpm, gear number |
+| SteeringWheelAngle | rad |
+| ABSActive | flag; the .ibt name is BrakeABSactive |
+| LatAccel, LongAccel, VertAccel | m/s^2 |
+| Yaw, YawRate | rad, rad/s |
+| PositionType | 0 unknown, 1 pit lane, 2 pit stall, 3 on track, 4 off track |
+| dcBrakeBias, dcABS, dcTractionControl | in-car settings |
+| LFspeed, RFspeed, LRspeed, RRspeed | wheel speeds, plus tyre pressures, ride heights, shock data and tyre temps per corner |
+
+Not in the CSV: a time column (rows are 60 per second), line pressure, BrakeRaw, BrakeABSCutPct, track temperature,
+wetness and fuel. Peak brake comparisons against a Garage 61 lap are made relative to each lap's own peak.
+
