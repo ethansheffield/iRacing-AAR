@@ -1041,7 +1041,8 @@ def _summary(session_id, ref_lap_id, track_length_m) -> dict:
             "skip_reason": None, "tips_blocked": None, "clean_count": 0, "laps_needed": MIN_CLEAN_LAPS,
             "clean_laps": [], "rejected": [], "settled_median_s": None, "corner_map": False,
             "anchors": [], "labels": {}, "zones": {}, "ref_zones": [], "reconciliation": {}, "stored_rows": 0,
-            "metrics": {}, "peak_unit": None, "peak_comparable": None, "abs_car": None}
+            "metrics": {}, "peak_unit": None, "peak_comparable": None, "abs_car": None,
+            "_clocks": None}       # {"dist": grid metres, "ref": ref lap clock, "own": {lap_key: clock}}; not stored
 
 
 def session_zones(con, session: dict, ref_row: dict | None, *, tracks_dir, track_length_m: float | None,
@@ -1147,6 +1148,7 @@ def _session_zones(con, s, ref_row, out, *, tracks_dir, track_length_m, sector_s
     dist = ref_grid["dist_m"].to_numpy(float)
     ref_time = ref_row.get("lap_time_s")
     clock_ref = ds.lap_clock(ref_grid["t_s"].to_numpy(float), ref_time)
+    out["_clocks"] = {"dist": dist, "ref": clock_ref, "own": {}}     # tips.py reads net loss per zone from these
 
     # 3. clean laps' channels (METRIC_CHANNELS, lap rows only, one .ibt open per file)
     by_path: dict[str, list[dict]] = {}
@@ -1178,7 +1180,8 @@ def _session_zones(con, s, ref_row, out, *, tracks_dir, track_length_m, sector_s
         zones = lap_zones(g, corners)
         clock_own = ds.lap_clock(g["t_s"].to_numpy(float), l["lap_time_s"])
         zone_losses(dist, clock_own, clock_ref, zones)
-        gap = float(l["lap_time_s"]) - float(ref_time) if ref_time else None
+        out["_clocks"]["own"][l["key"]] = clock_own
+        gap =float(l["lap_time_s"]) - float(ref_time) if ref_time else None
         out["reconciliation"][l["key"]] = reconcile(dist, clock_own, clock_ref, zones, gap,
                                                     label=f"lap {l['key']}", log=log)
         lap_metrics(g, f, raw_dist_m(f, L), rate, zones, have=set(f.columns), abs_car=abs_car, peak_unit=peak_unit)

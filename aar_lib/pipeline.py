@@ -268,6 +268,9 @@ def render_session(con, cfg: Cfg, sid: int, log=print) -> Path | None:
         if labels["kind"] != "g61" and ins and ins.get("focus") and not (coach.get("focus") or {}).get("targets"):
             coach["focus"] = ins["focus"] | {"title": "Next session: " + ins["focus"]["title"]}
 
+    # braking tips against the same reference (Garage 61 lap, own PB or previous best); never stops the report
+    tips_res = session_tips(con, cfg, s, ref, log=log) if ref else None
+
     typical = None
     if sess and lap:
         try:
@@ -285,9 +288,68 @@ def render_session(con, cfg: Cfg, sid: int, log=print) -> Path | None:
     path = report.render(Path(cfg.reports_dir) / name, title=f"{car} at {track}", subtitle=sub,
                          compare=comp, session=sess, trend=trend_section, coach=coach, accent=accent,
                          missing_ref=missing_ref, insights=ins, typical=typical, ref_labels=labels, session_id=sid,
-                         best_lap_s=s.get("best_lap_s"))
+                         best_lap_s=s.get("best_lap_s"), tips=tips_res)
     log(f"Report: {path}")
     return path
+
+
+def _old_zones_fn(con, cfg: Cfg, log=print):
+    """compute_old for tips.build: braking.session_zones of an older session against the reference its stored tips
+    were made with (tips.ref_id). Only called when a stored tip lacks its own value and the old session's
+    brake_zones rows are gone. One result per session per report build, so FIX and STOP share one .ibt pass."""
+    cache: dict[int, dict] = {}
+
+    def compute(old_sid: int) -> dict:
+        if old_sid in cache:
+            return cache[old_sid]
+        from . import braking
+        out = {"skip_reason": "old session or its reference lap not found"}
+        try:
+            old = db.session(con, old_sid)
+            r = con.execute("SELECT ref_id FROM tips WHERE session_id=? AND ref_id IS NOT NULL LIMIT 1",
+                            (old_sid,)).fetchone()
+            ref = con.execute("SELECT * FROM laps WHERE lap_id=?", (r["ref_id"],)).fetchone() if r else None
+            if old and ref:
+                out = braking.session_zones(con, old, dict(ref), tracks_dir=cfg.tracks_dir,
+                                            track_length_m=_official_length_m(con, old_sid), log=log)
+        except Exception as e:
+            log(f"Tips: old session {old_sid} zones skipped: {type(e).__name__}: {e}")
+            out = {"skip_reason": f"{type(e).__name__}: {e}"}
+        cache[old_sid] = out
+        return out
+
+    return compute
+
+
+def _later_session_exists(con, s: dict) -> bool:
+    """True when a newer, not hidden session exists on the same car and track. An older report opened again (for
+    example after a report version bump) still shows its tips but does not save them, so a later session is never
+    checked against a tip made after the fact, possibly against that later session's own lap."""
+    r = con.execute("""SELECT 1 FROM sessions WHERE car=? AND track=? AND id<>? AND COALESCE(hidden, 0) = 0
+                       AND COALESCE(started_at, '') > COALESCE(?, '') LIMIT 1""",
+                    (s.get("car"), s.get("track"), s["id"], s.get("started_at"))).fetchone()
+    return r is not None
+
+
+def session_tips(con, cfg: Cfg, s: dict, ref: dict, log=print) -> dict | None:
+    """Braking tips (tips.build) for one session against the reference the report uses, saved with
+    tips.store_tips when the report shows any of them (a FIX, a STOP or a follow-through line) and this is the
+    newest session on its car and track. Saving again on a rebuilt report updates the same rows. Any failure is
+    logged and gives None, so the report still builds."""
+    from . import tips
+    try:
+        res = tips.build(con, s, ref, tracks_dir=cfg.tracks_dir, track_length_m=_official_length_m(con, s["id"]),
+                         grid_points=cfg.grid_points, prominence_kph=cfg.prominence_kph, spacing=cfg.spacing,
+                         compute_old=_old_zones_fn(con, cfg, log), log=log)
+    except Exception as e:
+        log(f"Braking tips skipped for session {s.get('id')}: {type(e).__name__}: {e}")
+        return None
+    if (res.get("fix") or res.get("stop") or res.get("lines")) and not _later_session_exists(con, s):
+        try:
+            tips.store_tips(con, s, res)
+        except Exception as e:
+            log(f"Saving braking tips failed for session {s.get('id')}: {type(e).__name__}: {e}")
+    return res
 
 
 def _best_lap_sectors(sess: dict) -> list[float]:

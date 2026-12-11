@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from datetime import datetime
 from pathlib import Path
@@ -14,7 +15,10 @@ G61_APP_URL = "https://garage61.net/app"
 
 # Bump when the template or the report's content changes. Reports with an older stamp are rebuilt the next
 # time they are opened from the app (never all at once).
-REPORT_VERSION = 6
+REPORT_VERSION = 7
+# A braking tip's mini trace is the corner zoom whose lap position is this close (fraction of a lap) to the tip
+# zone's corner. Same window corners.py uses to match detected corners to the saved corner map.
+TIP_ZOOM_MATCH = 0.02
 _VERSION_RE = re.compile(rb'<meta name="aar-report-version" content="(\d+)"')
 
 # Plain-language help shown behind the (i) icons in the report and the app. Keep in step with docs/metrics.md.
@@ -38,7 +42,35 @@ GLOSSARY = {
     "ref": "The lap you are compared with corner by corner. Your own PB unless you add a faster Garage 61 lap.",
     "trend_lap": "Fitted change in lap time per lap over settled laps. Negative means you were getting faster.",
     "temp": "Track surface temperature. Hot tracks are slower, so compare sessions at similar temperatures.",
+    "brake_point": "Where you start braking: your median brake point over clean laps minus the reference's, in "
+                   "metres. Negative means you brake earlier.",
+    "peak": "The hardest you press the brake in the zone. Pedal % when both laps are yours, bar when both laps "
+            "record line pressure. Never compared with another driver's pedal.",
+    "rise_time": "How long the brake takes to go from 10% to 90% of your peak in the zone. Shorter means you reach "
+                 "full pressure in one firm stroke.",
+    "release": "Metres over which you come off the brake, from the last point near your peak to brake off. Too "
+               "short and the nose unloads as you turn in.",
+    "trail_overlap": "Metres where you are still on the brake while turning in. Some overlap keeps the front "
+                     "loaded and helps the car rotate.",
+    "abs_share": "Share of your braking time with ABS working. Cars with ABS only. A high share often means the "
+                 "first hit is too hard.",
+    "braking_loss": "Time lost from your brake point to brake off against the reference, median of your clean "
+                    "laps. Positive means slower.",
+    "entry_loss": "Time lost from brake off to the slowest point of the corner against the reference, median of "
+                  "your clean laps. Positive means slower.",
+    "repeat_share": "Share of your clean laps where this zone's main braking issue showed up. A tip needs 60% or "
+                    "more, so one bad lap never becomes a tip.",
+    "confidence": "How sure the tip is. It starts high and drops a level for an unknown or different fuel load, a "
+                  "big top speed difference against another driver, or only 3 or 4 clean laps. Medium and low "
+                  "tips are worded as something to try.",
+    "follow_through": "Each report checks the tips from your last session here: done, moving toward the target, "
+                      "not moved yet, or retired when it moved but gained no time.",
 }
+
+# The one line the Braking panel shows when there is no FIX and no STOP (tips.pick's reason, in plain words).
+NO_PICK_LINE = "No braking change stood out this session: nothing held on enough clean laps or cost enough time."
+NO_DATA_LINE = "No braking analysis this session: {why}."
+FAILED_LINE = "Braking tips could not be built this time ({why}). The rest of the report is unaffected."
 
 
 def _env() -> Environment:
@@ -92,17 +124,181 @@ def missing_ref_block(car: str, track: str, inbox_dir: str, g61_url: str = G61_A
     ]}
 
 
+def _fin(x) -> bool:
+    try:
+        return x is not None and math.isfinite(float(x))
+    except (TypeError, ValueError):
+        return False
+
+
+def _plain(text) -> str:
+    """No em or en dashes in report text (corner names come from a file the driver edits)."""
+    return str(text or "").replace(chr(0x2014), "-").replace(chr(0x2013), "-")
+
+
+def tips_reason(result: dict | None) -> str | None:
+    """The one line shown when tips.build gave no FIX and no STOP, in plain words. None when there is a pick."""
+    if not result or result.get("fix") or result.get("stop"):
+        return None
+    r = _plain(result.get("reason")).strip()
+    if not r:
+        return None
+    if r == "no candidate qualifies":
+        return NO_PICK_LINE
+    for prefix, line in (("no braking data: ", NO_DATA_LINE), ("tips failed: ", FAILED_LINE)):
+        if r.startswith(prefix):
+            return line.format(why=r[len(prefix):].rstrip("."))
+    return r
+
+
+def tip_zoom_index(zone_id, summary: dict | None, zooms: list[dict] | None) -> int | None:
+    """Index into compare.zooms of the corner zoom for a tip's zone: the zoom whose lap_pct is nearest the zone's
+    corner (its corner map anchor, else the reference lap's min-speed point), within TIP_ZOOM_MATCH. None when no
+    zoom is that close (no mini trace then)."""
+    if not zooms or not zone_id:
+        return None
+    summary = summary or {}
+    pct = None
+    a = next((a for a in summary.get("anchors") or [] if a.get("zone_id") == zone_id), None)
+    if a and _fin(a.get("lap_pct")):
+        pct = float(a["lap_pct"])
+    else:
+        L = summary.get("track_length_m")
+        rz = next((z for z in summary.get("ref_zones") or [] if z.get("zone_id") == zone_id), None)
+        if rz and _fin(L) and float(L) > 0 and _fin(rz.get("min_speed_m")):
+            pct = (float(rz["min_speed_m"]) / float(L)) % 1.0
+    if pct is None:
+        return None
+    best, idx = None, None
+    for i, z in enumerate(zooms):
+        if not _fin(z.get("lap_pct")):
+            continue
+        d = abs(float(z["lap_pct"]) - pct)
+        d = min(d, 1.0 - d)
+        if d <= TIP_ZOOM_MATCH and (best is None or d < best):
+            best, idx = d, i
+    return idx
+
+
+def _tip_item(item: dict | None, summary: dict, zooms) -> dict | None:
+    if not item:
+        return None
+    v = dict(item)
+    short = _plain(item.get("short") or item.get("label") or "")
+    v["title"] = short[:1].upper() + short[1:]
+    v["label"] = _plain(item.get("label"))
+    v["zoom"] = tip_zoom_index(item.get("zone_id"), summary, zooms)
+    v["details"] = [_plain(x) for x in [*(item.get("reasons") or []), *(item.get("evidence") or [])]]
+    return v
+
+
+def _cell(own=None, ref=None, why=None) -> dict:
+    """One Braking panel value: own (and ref) as display strings, None shows a dash; why is the hover reason."""
+    return {"own": own, "ref": ref, "why": _plain(why) if why else None}
+
+
+def _skips(e: dict) -> str | None:
+    return "; ".join(e.get("skip") or []) or None
+
+
+def _pair(e: dict, fmt, field: str = "own_median") -> dict:
+    own, ref = e.get(field), e.get("ref")
+    why = None
+    if not (_fin(own) and _fin(ref)):
+        why = _skips(e) or ("not measured on these laps" if not _fin(own) else "no reference value at this zone")
+    return _cell(fmt(own) if _fin(own) else None, fmt(ref) if _fin(ref) else None, why)
+
+
+def _empty_view() -> dict:
+    return {"lines": [], "fix": None, "stop": None, "reason": None, "rows": [], "zones_s": None, "gap_s": None,
+            "ref_label": None, "clean_count": None}
+
+
+def tips_view(result: dict | None, compare: dict | None = None) -> dict | None:
+    """What the report shows from a tips.build result: follow-through lines, the FIX and STOP items (each with the
+    index of its corner zoom for the mini trace, or None), the no-pick line, and the Braking panel rows (one per
+    zone, sorted by braking plus entry loss) with the zones' total loss and the median clean lap gap. Pure."""
+    if not result:
+        return None
+    from . import tips as tips_mod
+    summary = result.get("zones_summary") or {}
+    zooms = (compare or {}).get("zooms") or []
+    v = _empty_view()
+    v["lines"] = [_plain(x) for x in result.get("lines") or []]
+    v["fix"] = _tip_item(result.get("fix"), summary, zooms)
+    v["stop"] = _tip_item(result.get("stop"), summary, zooms)
+    v["reason"] = tips_reason(result)
+    v["ref_label"] = _plain((result.get("conditions") or {}).get("ref_label")) or None
+    v["clean_count"] = summary.get("clean_count")
+    metrics = summary.get("metrics") or {}
+    if not metrics:
+        return v
+    labels = summary.get("labels") or {}
+    losses = tips_mod.zone_losses(summary)
+    cands = result.get("candidates") or []
+    roots = {c["zone_id"]: c for c in cands if c.get("root")}
+    pct = lambda x: f"{round(float(x) * 100)}%"
+    m_ = lambda x: f"{float(x):.0f} m"
+    s_ = lambda x: f"{float(x):.2f} s"
+    rows = []
+    for zid, m in metrics.items():
+        bp = m.get("brake_point") or {}
+        d = bp.get("delta")
+        bp_cell = _cell(f"{float(d):+.0f} m" if _fin(d) else None, None,
+                        None if _fin(d) else (_skips(bp) or "no reference value at this zone"))
+        pk = m.get("peak") or {}
+        pfmt = pct if pk.get("unit") != "bar" else (lambda x: f"{float(x):.0f} bar")
+        ab = m.get("abs") or {}
+        abs_cell = _pair(ab, pct)
+        if summary.get("abs_car") is False and abs_cell["own"] is None:
+            abs_cell["why"] = _plain(_skips(ab) or "car has no ABS")
+        root = roots.get(zid)
+        if root and _fin(root.get("repeat_share")):
+            rep = _cell(pct(root["repeat_share"]))
+        else:
+            rep = _cell(None, None, "no braking issue held at this zone" if cands else None)
+        lz = losses.get(zid) or {}
+        b, e = lz.get("brake"), lz.get("entry")
+        total = (float(b) if _fin(b) else 0.0) + (float(e) if _fin(e) else 0.0) if (_fin(b) or _fin(e)) else None
+        rows.append({"zone_id": zid, "label": _plain(labels.get(zid) or zid), "brake_point": bp_cell,
+                     "peak": _pair(pk, pfmt), "rise": _pair(m.get("rise_time") or {}, s_),
+                     "release": _pair(m.get("release") or {}, m_), "trail": _pair(m.get("trail") or {}, m_),
+                     "abs": abs_cell, "brake_s": float(b) if _fin(b) else None,
+                     "entry_s": float(e) if _fin(e) else None, "total_s": total, "repeat": rep,
+                     "tip": bool((v["fix"] and v["fix"].get("zone_id") == zid)
+                                 or (v["stop"] and v["stop"].get("zone_id") == zid))})
+    rows.sort(key=lambda r: (r["total_s"] is None, -(r["total_s"] or 0.0)))
+    v["rows"] = rows
+    tot = [r["total_s"] for r in rows if r["total_s"] is not None]
+    v["zones_s"] = sum(tot) if tot else None
+    gaps = sorted(float(x["lap_gap_s"]) for x in (summary.get("reconciliation") or {}).values()
+                  if isinstance(x, dict) and _fin(x.get("lap_gap_s")))
+    if gaps:
+        n = len(gaps)
+        v["gap_s"] = gaps[n // 2] if n % 2 else (gaps[n // 2 - 1] + gaps[n // 2]) / 2
+    return v
+
+
 def render(out_path: str | Path, *, title: str, subtitle: str = "", compare: dict | None = None,
            session: dict | None = None, trend: dict | None = None, coach: dict | None = None,
            accent: list[str] | None = None, missing_ref: dict | None = None, insights: dict | None = None,
            typical: dict | None = None, ref_labels: dict | None = None, session_id: int | None = None,
-           best_lap_s: float | None = None) -> Path:
-    """Write the report. Each section dict is produced by its module; None skips the section."""
+           best_lap_s: float | None = None, tips: dict | None = None) -> Path:
+    """Write the report. Each section dict is produced by its module; None skips the section. tips: the
+    tips.build result (FIX and STOP cards, follow-through lines, Braking panel); a problem turning it into the
+    view shows as one line in the Braking panel and never stops the report."""
+    brk = None
+    if tips:
+        try:
+            brk = tips_view(tips, compare)
+        except Exception as e:
+            brk = _empty_view()
+            brk["reason"] = FAILED_LINE.format(why=f"{type(e).__name__}: {e}")
     html = _env().get_template("report.html.j2").render(
         title=title, subtitle=subtitle, compare=compare, session=session, trend=trend, coach=coach,
         accent=accent or [], missing_ref=missing_ref, insights=insights, typical=typical,
         ref_labels=ref_labels or {}, glossary=GLOSSARY, version=REPORT_VERSION, session_id=session_id,
-        best_lap_s=best_lap_s,
+        best_lap_s=best_lap_s, brk=brk,
     )
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)

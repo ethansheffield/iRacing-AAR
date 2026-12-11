@@ -1,0 +1,130 @@
+"""Report wiring of the braking tips (braking suite task 7): coach row, Braking panel, no-pick line, version.
+Synthetic zone dicts and tips results only; nothing reads an .ibt."""
+import re
+
+from markupsafe import escape
+
+from aar_lib import report, tips
+from test_w14_tips import OWN, _early, _laps, _ref, _summary
+
+NOTE = "Track was 13 C hotter than your reference lap, so treat brake point distances as a guide."
+LINE = ("Last time: brake 12 m later into Turn 1. This session you moved 6 m toward the target and gained 0.05 s a "
+        "lap. Keep going.")
+DASHES = (chr(0x2014), chr(0x2013))
+
+
+def _in(text, html) -> bool:
+    """Text as the autoescaped template writes it (apostrophes become &#39;)."""
+    return str(escape(text)) in html
+
+
+def _result():
+    """A real tips.pick FIX on S1Z1 (brake point 10 m early, 0.18 s), a hand-made STOP on S2Z1, one
+    follow-through line and the temp note on both cards."""
+    s = _summary(_laps(per_lap=lambda i: [_early(i, loss_entry_s=0.08), _early(i, "S2Z1", 3000.0)]),
+                 [_ref(), _ref("S2Z1", 3000.0)],
+                 labels={"S1Z1": "Turn 1", "S2Z1": "S2 zone 1 (2990 m)"},
+                 reconciliation={f"S9R1L{i}": {"lap_gap_s": 0.40 + 0.01 * i} for i in range(5)})
+    res = tips.pick(None, None, {"lap_id": "R", "lap_time_s": 99.5}, s, [], conditions=OWN)
+    assert res["fix"] and res["fix"]["metric"] == "brake_point" and res["fix"]["zone_id"] == "S1Z1"
+    res["fix"]["note"] = NOTE
+    res["stop"] = dict(res["fix"], role="STOP", metric="scatter", zone_id="S2Z1", label="S2 zone 1 (2990 m)",
+                       text="Against your Dec 10 PB at 31 C. S2 zone 1 (2990 m): your brake point moves around by "
+                            "11 m from lap to lap. Next session, pick one marker and use it every lap. The next "
+                            "report checks that the spread is under 8 m.",
+                       short="use one brake marker every lap at S2 zone 1 (2990 m)", confidence="medium",
+                       reasons=["only 4 clean laps"], evidence=[])
+    res["lines"] = [LINE]
+    res["follow_through"] = [{"line": LINE}]
+    res["zones_summary"] = s
+    return res
+
+
+def _html(tmp_path, **kw):
+    return report.render(tmp_path / "r.html", title="t", **kw).read_text(encoding="utf-8")
+
+
+def _panel(html):
+    p = html[html.index('id="braking"'):]
+    return p[:p.index("</section>")]
+
+
+def test_version_is_7():
+    assert report.REPORT_VERSION == 7
+
+
+def test_report_renders_tips_cards_follow_through_note_and_panel(tmp_path):
+    coach = {"fix": {"corner": "C9", "title": "Old coach fix", "text": "old coach text"},
+             "stop": {"title": "Old coach stop", "text": "old stop text"}}
+    html = _html(tmp_path, tips=_result(), coach=coach)
+    # follow-through line first, then FIX and STOP, replacing the old coach cards
+    assert html.index(LINE) < html.index('class="p card-fix"') < html.index('class="p card-stop"')
+    assert "Old coach fix" not in html and "Old coach stop" not in html
+    assert "high confidence" in html and "medium confidence" in html
+    assert "Brake 10 m later into Turn 1" in html
+    assert html.count(NOTE) == 2
+    assert "Why this tip" in html and "only 4 clean laps" in html
+    # Braking panel: one row per zone, footer with the zones total against the median clean lap gap
+    panel = _panel(html)
+    assert "Turn 1" in panel and "S2 zone 1 (2990 m)" in panel
+    assert panel.count("<tr") == 3
+    assert panel.index("Turn 1") < panel.index("S2 zone 1 (2990 m)")      # sorted by loss: 0.18 s before 0.15 s
+    assert "-10 m" in panel and "100%" in panel
+    assert "Zones total +0.33s against the +0.42s lap gap" in panel
+    assert "brakingReason" not in panel                                     # there is a pick, so no reason line
+    for key in ("brake_point", "peak", "rise_time", "release", "trail_overlap", "abs_share", "braking_loss",
+                "entry_loss", "repeat_share", "confidence", "follow_through"):
+        assert _in(report.GLOSSARY[key], html)
+    assert not any(d in html for d in DASHES)
+
+
+def test_skipped_metric_shows_a_dash_with_the_reason_on_hover(tmp_path):
+    panel = _panel(_html(tmp_path, tips=_result()))
+    # ABS share is not measured on these laps: a dash plus an (i) carrying the reason
+    assert re.search(r'<span class="sub">--</span><span class="info"[^>]*data-tip="not measured on these laps"',
+                     panel)
+
+
+def test_no_pick_shows_one_line_reason_and_keeps_the_old_coach(tmp_path):
+    s = _summary(_laps(), [_ref()])
+    res = tips.pick(None, None, {"lap_id": "R", "lap_time_s": 99.5}, s, [], conditions=OWN)
+    res["zones_summary"] = s
+    assert res["fix"] is None and res["stop"] is None
+    coach = {"fix": {"corner": "C9", "title": "Old coach fix", "text": "old coach text"}}
+    html = _html(tmp_path, tips=res, coach=coach)
+    assert "Old coach fix" in html
+    assert report.NO_PICK_LINE in html and 'id="brakingReason"' in html
+
+
+def test_gone_ibt_gives_one_line_and_no_rows(tmp_path):
+    why = "the session's .ibt file is no longer on disk"
+    res = tips.pick(None, None, {"lap_id": "R"}, {"skip_reason": why}, [], conditions=OWN)
+    html = _html(tmp_path, tips=res)
+    assert _in(f"No braking analysis this session: {why}.", html)
+    assert "<table>" not in _panel(html)
+
+
+def test_not_enough_laps_line(tmp_path):
+    s = _summary(_laps(n=2), [_ref()], laps_needed=1)
+    res = tips.pick(None, None, {"lap_id": "R"}, s, [], conditions=OWN)
+    res["zones_summary"] = s
+    assert "Corner tips need at least 3 clean laps; this session has 2." in _html(tmp_path, tips=res)
+
+
+def test_no_tips_at_all_renders_without_panel(tmp_path):
+    html = _html(tmp_path, tips=None)
+    assert 'id="braking"' not in html and "card-ft" not in html.split("</style>")[1]
+
+
+def test_tip_zone_maps_to_the_nearest_corner_zoom():
+    s = _summary(_laps(), [_ref()])                           # no anchors: ref min-speed point 1250 m of 5000 m
+    zooms = [{"name": "T3", "lap_pct": 0.60}, {"name": "T1", "lap_pct": 0.255}]
+    assert report.tip_zoom_index("S1Z1", s, zooms) == 1
+    assert report.tip_zoom_index("S1Z1", s, [{"name": "T3", "lap_pct": 0.60}]) is None
+    s["anchors"] = [{"zone_id": "S1Z1", "lap_pct": 0.59}]     # the corner map anchor wins
+    assert report.tip_zoom_index("S1Z1", s, zooms) == 0
+
+
+def test_a_broken_tips_result_never_stops_the_report(tmp_path):
+    html = _html(tmp_path, tips={"fix": None, "stop": None, "reason": None, "zones_summary": {"metrics": 5}})
+    assert "Braking tips could not be built this time" in html

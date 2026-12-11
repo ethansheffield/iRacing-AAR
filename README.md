@@ -23,7 +23,9 @@ trend vs previous sessions on the same car and track, and one fix / one stop / n
 | 11. Braking suite, Phase 0: channel probe, session meta, official track length distance base (tasks 2 and 3) | `docs/superpowers/specs/2026-12-11-braking-suite-design.md` | Done (needs your pytest run, doctor run and a visual check of the track map) |
 | 12. Braking suite: clean laps and braking zones (task 4) | `tests/test_w14_braking.py` | Done, not wired into the report yet (needs your pytest run) |
 | 13. Braking suite: braking metrics 1 to 9 per zone (task 5) | `tests/test_w14_braking.py` | Done, not wired into the report yet (needs your pytest run) |
-| 14. Braking suite: ranking, confidence, follow-through, report wiring (tasks 6 to 8) | `phase0-1-handoff.md` | Not started |
+| 14. Braking suite: ranking (coach rules compete by seconds), confidence, follow-through (task 6) | `tests/test_w14_tips.py` | Done and wired into the report (task 7) |
+| 15. Braking suite: report wiring, coach row tips, Braking panel, report v7 (task 7) | `tests/test_w15_report_tips.py` | Done (needs your pytest run and a visual check in the app) |
+| 16. Braking suite: final review (task 8) | `phase0-1-handoff.md` | Not started |
 
 Run order and parallelism: see `workers/README.md`.
 
