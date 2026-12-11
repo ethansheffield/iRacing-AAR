@@ -97,6 +97,26 @@ CREATE TABLE IF NOT EXISTS session_meta (
   gears_fwd INTEGER, est_lap_s REAL, fuel_max_l REAL, sector_starts_json TEXT, tick_rate INTEGER,
   probe_state TEXT NOT NULL, updated_at TEXT
 );
+
+-- braking zones (aar_lib/braking.py), one row per zone per clean lap, plus the reference lap's own zones.
+-- lap_key: own laps S<session_id>R<run>L<lap>, a reference lap its lap_id (is_ref 1, session_id NULL).
+-- ref_lap_id: the reference the row was measured against (a reference row carries its own lap_id).
+-- zone_id: the zone's permanent id (S<sector>Z<n>, or Z<metres> for braking with no corner). The display label
+-- is never stored here (braking.zone_label), so renaming a corner never orphans rows.
+-- anchor_m: the corner map position the zone was matched to (NULL for Z zones).
+-- rise_s .. lockup_flag are filled by the braking metrics (task 5); NULL until then.
+CREATE TABLE IF NOT EXISTS brake_zones (
+  lap_key TEXT NOT NULL, ref_lap_id TEXT NOT NULL, zone_id TEXT NOT NULL,
+  session_id INTEGER, run INTEGER, lap_no INTEGER, is_ref INTEGER NOT NULL DEFAULT 0,
+  anchor_m REAL, tip_eligible INTEGER NOT NULL DEFAULT 0,
+  brake_on_m REAL, brake_off_m REAL, min_speed_m REAL, min_speed_kph REAL,
+  loss_brake_s REAL, loss_entry_s REAL,
+  rise_s REAL, peak REAL, plateau_m REAL, release_m REAL, cliff INTEGER, overlap_m REAL,
+  abs_cut_mean REAL, abs_share REAL, decel_mean REAL, lockup_flag INTEGER,
+  updated_at TEXT,
+  PRIMARY KEY (lap_key, ref_lap_id, zone_id)
+);
+CREATE INDEX IF NOT EXISTS idx_brake_zones_session ON brake_zones(session_id);
 """
 
 
@@ -117,6 +137,11 @@ _READY_LOCK = threading.Lock()
 
 
 def _init_schema(con) -> None:
+    # brake_zones holds derived data only (rebuilt from the .ibt on demand). An early version keyed zones on the
+    # corner name; drop it so the table is recreated with permanent zone ids.
+    old = {r[1] for r in con.execute("PRAGMA table_info(brake_zones)")}
+    if "corner_name" in old:
+        con.execute("DROP TABLE brake_zones")
     con.executescript(SCHEMA)
     cols = {r[1] for r in con.execute("PRAGMA table_info(sessions)")}
     if "hidden" not in cols:
@@ -417,3 +442,38 @@ def session_meta(con, session_id: int) -> dict | None:
     except ValueError:
         d["sector_starts"] = None
     return d
+
+
+# ---------- braking zones (aar_lib/braking.py) ----------
+
+BRAKE_ZONE_COLS = ("lap_key", "ref_lap_id", "zone_id", "session_id", "run", "lap_no", "is_ref", "anchor_m",
+                   "tip_eligible", "brake_on_m", "brake_off_m", "min_speed_m", "min_speed_kph", "loss_brake_s",
+                   "loss_entry_s", "rise_s", "peak", "plateau_m", "release_m", "cliff", "overlap_m", "abs_cut_mean",
+                   "abs_share", "decel_mean", "lockup_flag")
+
+
+def replace_brake_zones(con, session_id: int, ref_lap_id: str, rows: list[dict]) -> None:
+    """Replace a session's zone rows measured against ref_lap_id, and the reference's own rows, with `rows`
+    (dicts keyed by BRAKE_ZONE_COLS; missing keys are stored as NULL). One transaction."""
+    con.execute("DELETE FROM brake_zones WHERE session_id=? AND ref_lap_id=?", (session_id, ref_lap_id))
+    con.execute("DELETE FROM brake_zones WHERE is_ref=1 AND lap_key=? AND ref_lap_id=?", (ref_lap_id, ref_lap_id))
+    stamp = now()
+    defaults = {"is_ref": 0, "tip_eligible": 0}
+    con.executemany(f"""INSERT OR REPLACE INTO brake_zones ({", ".join(BRAKE_ZONE_COLS)}, updated_at)
+                        VALUES ({", ".join("?" * (len(BRAKE_ZONE_COLS) + 1))})""",
+                    [tuple(r.get(c) if r.get(c) is not None else defaults.get(c) for c in BRAKE_ZONE_COLS)
+                     + (stamp,) for r in rows])
+    con.commit()
+
+
+def brake_zones(con, *, session_id: int | None = None, lap_key: str | None = None,
+                ref_lap_id: str | None = None) -> list[dict]:
+    """Stored zone rows, filtered by any of session_id, lap_key and ref_lap_id, ordered by lap and brake point.
+    The reference's own rows: lap_key=<ref lap_id>, ref_lap_id=<ref lap_id>."""
+    where, args = [], []
+    for col, val in (("session_id", session_id), ("lap_key", lap_key), ("ref_lap_id", ref_lap_id)):
+        if val is not None:
+            where.append(f"{col}=?")
+            args.append(val)
+    sql = "SELECT * FROM brake_zones" + (" WHERE " + " AND ".join(where) if where else "")
+    return [dict(r) for r in con.execute(sql + " ORDER BY run, lap_no, lap_key, brake_on_m", args)]

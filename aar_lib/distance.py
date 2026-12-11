@@ -187,3 +187,40 @@ def phase_loss_s(dist_m: np.ndarray, v_own: np.ndarray, v_ref: np.ndarray, start
     vo = np.maximum(np.asarray(v_own, dtype=float)[m], min_speed_ms)
     vr = np.maximum(np.asarray(v_ref, dtype=float)[m], min_speed_ms)
     return float(np.nansum(step_m * (1.0 / vo - 1.0 / vr)))
+
+
+# ---------------------------------------------------------------- sample clock (used for phase times)
+# The 1 / v integral above runs over the official track length, but the car's real path is not exactly that
+# long, so on real laps it misses the lap time by up to about half a second. Phase times are read from the
+# sample clock instead: each sample's time, carried onto the 1 m grid, then pinned to the lap's real time.
+
+def lap_clock(t_grid: np.ndarray, lap_time_s: float | None = None) -> np.ndarray:
+    """Elapsed seconds at each grid metre from a lap's sample times (t_grid: the samples' own times,
+    resampled onto the grid). Starts at 0. When lap_time_s is given, the clock is stretched uniformly so the
+    last metre reads exactly lap_time_s (the samples start and end up to one sample inside the line, so the
+    stretch is a few hundredths of a percent). The result never decreases."""
+    t = np.asarray(t_grid, dtype=float)
+    if len(t) == 0:
+        return t
+    t = np.maximum.accumulate(np.nan_to_num(t - t[0], nan=0.0))
+    span = float(t[-1])
+    if lap_time_s and span > 0:
+        t = t * (float(lap_time_s) / span)
+    return t
+
+
+def clock_at(dist_m: np.ndarray, clock: np.ndarray, x_m: float) -> float:
+    """Clock reading at x_m metres (linear between grid metres, held at the ends)."""
+    return float(np.interp(x_m, np.asarray(dist_m, dtype=float), np.asarray(clock, dtype=float)))
+
+
+def phase_time_loss_s(dist_m: np.ndarray, clock_own: np.ndarray, clock_ref: np.ndarray,
+                      start_m: float, end_m: float) -> float:
+    """Seconds the own lap loses to the reference between start_m and end_m, from the two lap clocks on the
+    same grid: (own time over the span) - (reference time over the span). Positive means own is slower.
+    Phase times read this way add up to the real lap time gap."""
+    if end_m <= start_m:
+        return 0.0
+    own = clock_at(dist_m, clock_own, end_m) - clock_at(dist_m, clock_own, start_m)
+    ref = clock_at(dist_m, clock_ref, end_m) - clock_at(dist_m, clock_ref, start_m)
+    return float(own - ref)

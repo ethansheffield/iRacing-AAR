@@ -190,3 +190,24 @@ Every Phase 1 metric checks its channels before it runs and is skipped with a st
 Not in the CSV: a time column (rows are 60 per second), line pressure, BrakeRaw, BrakeABSCutPct, track temperature,
 wetness and fuel. Peak brake comparisons against a Garage 61 lap are made relative to each lap's own peak.
 
+
+## Clean laps and braking zones (aar_lib/braking.py)
+
+Groundwork for the braking suite. Constants sit at the top of `braking.py`. Distances are metres on the 1 m grid
+from `distance.py` (official track length). Time thresholds use real sample times (index / tick rate from the
+.ibt header, 60 per second for CSV laps).
+
+| Item | Definition |
+|---|---|
+| clean lap | all of: valid (session.py rules: not an out, pit in or pit out lap, all sectors present, not a partial lap); no PlayerTrackSurface sample off track (-1 or 0) or on pit road (1 or 2) when the channel exists; summary clean flag set (no off-track sample, no incident); settled (session.py warm-up rule per run, applied to the laps left so far); lap time at most 107% of the median of the settled laps; TrackWetness (most common value over the lap) equal to the reference lap's when both are known. Garage 61 references carry no wetness, so the check is skipped for them. Every other lap gets one reason |
+| laps needed | fewer than 3 clean laps: no corner tips, and the summary says how many more clean laps are needed |
+| braking zone | starts where Brake (clamped to 0..1) goes above 0.05 and stays there for 0.2 s or 10 m. Dips below 0.05 shorter than 0.1 s stay inside the zone. Brake off = first metre of a release that stays below 0.05 for 0.1 s. Zones closer than 20 m (brake off to next brake on) merge |
+| zone anchor | each corner position in the saved corner map (`tracks/<slug>.json`). The first time an anchor is used it gets a permanent `zone_id` written into that file: `S<sector>Z<n>`, the sector from the session's SplitTimeInfo split points and n the next free number in that sector (anchors present at first use are numbered in track order). Stored ids are never renumbered, even if the split points change later |
+| zone id | the id of the first anchor whose min-speed point lies after the zone start and within 400 m. Each lap finds its own min-speed point: the slowest metre within 100 m of the anchor (`lap_pct` x track length), never past halfway to a neighbouring anchor. Zones leading into the same anchor become one zone (first brake on to last brake off). A zone with no anchor gets `Z<brake on rounded to 10 m>`, uses its slowest metre before the next zone (at most 400 m on) as its min-speed point, and is never tip-eligible. Stored zones and tips key on the id, never on a name |
+| zone label | display only, never stored as a key: the corner name typed into the map's `name` field when it is not the automatic `C<n>`, else `S3 zone 2 (1580 m)` with the session's median brake point. Z zones read `Braking on a straight at 1580 m`. Renaming a corner, or adding official turn numbers later, changes only the label |
+| braking phase | brake on to brake off |
+| entry phase | brake off to the min-speed point; length 0 when still braking at the min-speed point (all of it counts as braking) |
+| lap clock | elapsed time at each grid metre from the lap's own samples (index / tick rate, carried onto the grid), stretched uniformly so the last metre reads the real lap time (the first and last samples sit up to one sample inside the line, so the stretch is a few hundredths of a percent) |
+| loss_brake_s, loss_entry_s | own lap clock time over the phase minus the reference lap clock time over the same metres. Phase bounds come from the own lap. Stored for own laps only; reference rows carry their own zone points and no loss. The 1 / v integral over the official length is not used here: the car's real path is not exactly that long, and on Daytona it missed real lap times by -0.6 to +0.1 s |
+| reconciliation | zone losses plus the rest of the lap against the real lap time gap. With both clocks pinned to their real lap times this holds by construction; more than 0.05 s apart logs a warning (a wrong lap time or clock) and never fails |
+| brake_zones table | one row per zone per clean lap (`lap_key` S<session>R<run>L<lap>) measured against `ref_lap_id`, plus the reference lap's own zones (`lap_key` = its lap id, `is_ref` 1, `session_id` empty). Rerunning a session replaces its rows for that reference. Metric columns (rise_s to lockup_flag) are filled by the braking metrics |

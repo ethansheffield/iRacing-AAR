@@ -21,7 +21,8 @@ trend vs previous sessions on the same car and track, and one fix / one stop / n
 | 9. Dense telemetry restyle (report and app, branch `ui-update`) | iRacing AAR design direction doc | Done (needs your pytest run and a visual check in the app) |
 | 10. Report fixes: PB no longer compared with its own G61 copy, reference upload inside the report, 13px minimum text, chart line order | `tests/test_w13_hidden_copy.py` | Done (needs your pytest run and a visual check in the app) |
 | 11. Braking suite, Phase 0: channel probe, session meta, official track length distance base (tasks 2 and 3) | `docs/superpowers/specs/2026-12-11-braking-suite-design.md` | Done (needs your pytest run, doctor run and a visual check of the track map) |
-| 12. Braking suite: clean laps and zones, metrics, tips, report wiring (tasks 4 to 8) | `phase0-1-handoff.md` | Not started |
+| 12. Braking suite: clean laps and braking zones (task 4) | `tests/test_w14_braking.py` | Done, not wired into the report yet (needs your pytest run) |
+| 13. Braking suite: metrics, tips, report wiring (tasks 5 to 8) | `phase0-1-handoff.md` | Not started |
 
 Run order and parallelism: see `workers/README.md`.
 
