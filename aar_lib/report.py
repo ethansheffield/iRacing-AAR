@@ -15,7 +15,7 @@ G61_APP_URL = "https://garage61.net/app"
 
 # Bump when the template or the report's content changes. Reports with an older stamp are rebuilt the next
 # time they are opened from the app (never all at once).
-REPORT_VERSION = 7
+REPORT_VERSION = 8
 # A braking tip's mini trace is the corner zoom whose lap position is this close (fraction of a lap) to the tip
 # zone's corner. Same window corners.py uses to match detected corners to the saved corner map.
 TIP_ZOOM_MATCH = 0.02
@@ -64,7 +64,8 @@ GLOSSARY = {
                   "big top speed difference against another driver, or only 3 or 4 clean laps. Medium and low "
                   "tips are worded as something to try.",
     "follow_through": "Each report checks the tips from your last session here: done, moving toward the target, "
-                      "not moved yet, or retired when it moved but gained no time.",
+                      "not moved yet, retired when it moved but gained no time, or not judged (fewer than 3 clean "
+                      "laps, or the check could not run) so the tip stays open.",
 }
 
 # The one line the Braking panel shows when there is no FIX and no STOP (tips.pick's reason, in plain words).
@@ -210,8 +211,32 @@ def _pair(e: dict, fmt, field: str = "own_median") -> dict:
 
 
 def _empty_view() -> dict:
-    return {"lines": [], "fix": None, "stop": None, "reason": None, "rows": [], "zones_s": None, "gap_s": None,
-            "ref_label": None, "clean_count": None}
+    return {"lines": [], "fix": None, "stop": None, "next": None, "reason": None, "rows": [], "zones_s": None,
+            "gap_s": None, "ref_label": None, "clean_count": None, "coach_hidden": False}
+
+
+# Target chip on the "Next session" card when it follows a braking FIX, per measure checked next session
+NEXT_CHIPS = {
+    "brake_on_m": lambda t: f"Brake on at {t:.0f} m from the line",
+    "brake_off_to_min_m": lambda t: f"Brake off within {t:.0f} m of the apex",
+    "overlap_m": lambda t: f"Trail the brake {t:.0f} m past turn-in",
+    "release_m": lambda t: f"Release over about {t:.0f} m",
+    "rise_s": lambda t: f"Full pressure in {t:.2f} s",
+    "abs_share": lambda t: f"ABS on {t * 100:.0f}% of the zone or less",
+}
+NEXT_TEXT = "The one change for next session is at {label}{cost}."
+
+
+def _next_from_fix(fix: dict | None) -> dict | None:
+    """The "Next session" card when a braking FIX exists: it follows the FIX's zone, not the old coach's pick."""
+    if not fix:
+        return None
+    secs = fix.get("seconds")
+    cost = f", where you lose {float(secs):.2f} s a lap" if _fin(secs) else ""
+    text = _plain(NEXT_TEXT.format(label=fix.get("label") or "this zone", cost=cost))
+    tgt, chip = fix.get("target_value"), NEXT_CHIPS.get(str(fix.get("measure") or ""))
+    return {"title": f"Next session: {fix.get('title') or ''}", "text": text,
+            "targets": [chip(float(tgt))] if chip and _fin(tgt) else []}
 
 
 def tips_view(result: dict | None, compare: dict | None = None) -> dict | None:
@@ -227,6 +252,7 @@ def tips_view(result: dict | None, compare: dict | None = None) -> dict | None:
     v["lines"] = [_plain(x) for x in result.get("lines") or []]
     v["fix"] = _tip_item(result.get("fix"), summary, zooms)
     v["stop"] = _tip_item(result.get("stop"), summary, zooms)
+    v["next"] = _next_from_fix(v["fix"])
     v["reason"] = tips_reason(result)
     v["ref_label"] = _plain((result.get("conditions") or {}).get("ref_label")) or None
     v["clean_count"] = summary.get("clean_count")
@@ -279,6 +305,27 @@ def tips_view(result: dict | None, compare: dict | None = None) -> dict | None:
     return v
 
 
+def coach_cards(coach: dict | None, result: dict | None) -> tuple[dict | None, bool]:
+    """The old coach cards when the braking tips have no FIX and no STOP (Ethan, 2026-12-11): a coach FIX or STOP
+    card shows only when its flag held on at least tips.MIN_REPEAT_SHARE of clean laps at that corner (the same
+    60% rule the tips use; never a cross-rig pedal comparison). Applies only when the coach rules ran on every
+    clean lap (result["coach_ran"]); otherwise the cards are left as they are. Returns (coach, nothing_passed):
+    nothing_passed means the report shows the no-pick line in their place and no Next session card."""
+    if not coach or not result or not result.get("coach_ran") or result.get("fix") or result.get("stop"):
+        return coach, False
+    from . import tips as tips_mod
+    ok = {(c.get("flag"), c.get("map_corner")) for c in result.get("candidates") or []
+          if c.get("source") == "coach" and _fin(c.get("repeat_share"))
+          and float(c["repeat_share"]) >= tips_mod.MIN_REPEAT_SHARE and c.get("why") != tips_mod.COACH_PEDAL_SKIP}
+    out = dict(coach)
+    fix, stop = coach.get("fix"), coach.get("stop")
+    if fix and (fix.get("flag_id"), fix.get("corner")) not in ok:
+        out["fix"], out["focus"] = None, None
+    if stop and not any((stop.get("flag_id"), c) in ok for c in stop.get("corners") or []):
+        out["stop"] = None
+    return out, not (out.get("fix") or out.get("stop"))
+
+
 def render(out_path: str | Path, *, title: str, subtitle: str = "", compare: dict | None = None,
            session: dict | None = None, trend: dict | None = None, coach: dict | None = None,
            accent: list[str] | None = None, missing_ref: dict | None = None, insights: dict | None = None,
@@ -294,6 +341,7 @@ def render(out_path: str | Path, *, title: str, subtitle: str = "", compare: dic
         except Exception as e:
             brk = _empty_view()
             brk["reason"] = FAILED_LINE.format(why=f"{type(e).__name__}: {e}")
+        coach, brk["coach_hidden"] = coach_cards(coach, tips)
     html = _env().get_template("report.html.j2").render(
         title=title, subtitle=subtitle, compare=compare, session=session, trend=trend, coach=coach,
         accent=accent or [], missing_ref=missing_ref, insights=insights, typical=typical,

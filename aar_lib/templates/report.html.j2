@@ -311,8 +311,10 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
   </section>
   {% endif %}
 
-  {% set nxt = coach.focus if (coach and coach.focus) else (insights.focus if insights else none) %}
-  {% if nxt %}
+  {% set nxt = brk.next if (brk and brk.next) else (none if (brk and brk.coach_hidden) else (coach.focus if (coach and coach.focus) else (insights.focus if insights else none))) %}
+  {% if brk and brk.coach_hidden and not use_tips %}
+  <section class="p card-next" id="coach"><div class="ctop"><span>Coach</span></div><p class="sub">{{ brk.reason or "No braking change stood out this session." }}</p></section>
+  {% elif nxt %}
   <section class="p card-next"{% if not ((coach and coach.fix) or use_tips) %} id="coach"{% endif %}>
     <div class="ctop"><span class="badge" style="border-color:var(--ref)">→</span><span>Next session</span></div>
     <h3>{{ nxt.title }}</h3>

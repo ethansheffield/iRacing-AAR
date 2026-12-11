@@ -333,8 +333,8 @@ def _later_session_exists(con, s: dict) -> bool:
 
 def session_tips(con, cfg: Cfg, s: dict, ref: dict, log=print) -> dict | None:
     """Braking tips (tips.build) for one session against the reference the report uses, saved with
-    tips.store_tips when the report shows any of them (a FIX, a STOP or a follow-through line) and this is the
-    newest session on its car and track. Saving again on a rebuilt report updates the same rows. Any failure is
+    tips.store_tips whenever this is the newest session on its car and track (a rebuild that no longer shows a
+    FIX or STOP drops that row). Saving again on a rebuilt report updates the same rows. Any failure is
     logged and gives None, so the report still builds."""
     from . import tips
     try:
@@ -344,7 +344,8 @@ def session_tips(con, cfg: Cfg, s: dict, ref: dict, log=print) -> dict | None:
     except Exception as e:
         log(f"Braking tips skipped for session {s.get('id')}: {type(e).__name__}: {e}")
         return None
-    if (res.get("fix") or res.get("stop") or res.get("lines")) and not _later_session_exists(con, s):
+    failed = str(res.get("reason") or "").startswith("tips failed")    # a crash never drops stored tips
+    if not failed and not _later_session_exists(con, s):    # also when nothing shows: a dropped FIX or STOP row goes
         try:
             tips.store_tips(con, s, res)
         except Exception as e:

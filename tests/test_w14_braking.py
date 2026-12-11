@@ -3,6 +3,7 @@ import json
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from aar_lib import braking as bk
 from aar_lib import db
@@ -534,3 +535,34 @@ def test_brake_zones_table_missing_a_metric_column_is_rebuilt(tmp_path):
     assert {"peak_unit", "turn_in_m", "brake_off_to_min_m", "lockup_method", "decel_bands_json",
             "metric_skips_json"} <= cols
     assert db.brake_zones(con) == []
+
+
+# ---------------------------------------------------------------- a zone over the start/finish line
+
+def test_a_zone_over_the_start_finish_line_is_one_zone_with_its_stable_id():
+    from aar_lib import distance as ds
+    # braking from 4950 m over the line to 40 m, apex at 70 m (the speed dip wraps over the line too)
+    g = _grid([(4950, 5001), (0, 40), (2800, 2950)], v_min_at=[70, 5070, 3000])
+    zones = bk.lap_zones(g, [("S1Z1", 70.0), ("S2Z1", 3000.0)])
+    assert [z["zone_id"] for z in zones] == ["S2Z1", "S1Z1"]
+    z = zones[1]
+    assert z["tip_eligible"] and z["brake_on_m"] == 4950.0 and z["brake_off_m"] == 5040.0
+    assert abs(z["min_speed_m"] - 5070) <= 1 and z["entry_m"] == pytest.approx(z["min_speed_m"] - 5040)
+    assert not any(x["brake_on_m"] < 100 for x in zones)               # the start-of-lap half is gone
+    # time lost over the joined zone reads on into the start of the lap
+    d = g["dist_m"].to_numpy()
+    assert ds.phase_time_loss_s(d, d / 45.0, d / 50.0, 4950, 5040) == pytest.approx(90 / 45 - 90 / 50)
+    bk.zone_losses(d, d / 45.0, d / 50.0, [z])
+    assert z["loss_brake_s"] == pytest.approx(90 / 45 - 90 / 50)
+    # metrics read the samples on both sides of the line
+    raw = pd.DataFrame({"LapDistPct": d / L, "Speed": g["Speed"], "Brake": g["Brake"]})
+    m = bk.lap_metrics(g, raw, d, 60, [z], have={"LapDistPct", "Speed", "Brake"}, abs_car=False)[0]
+    assert m["peak"] == pytest.approx(0.8)
+    assert m["skips"].get("peak") is None and "no samples inside this zone" not in m["skips"].values()
+    assert m["release_m"] == pytest.approx(1.0)                        # last braking metre 5039, brake off 5040
+
+
+def test_zones_near_the_line_with_a_gap_stay_apart():
+    g = _grid([(4900, 4960), (30, 80)], v_min_at=[150, 4990])
+    zones = bk.lap_zones(g, [("S1Z1", 150.0)])
+    assert len(zones) == 2 and min(z["brake_on_m"] for z in zones) == 30.0

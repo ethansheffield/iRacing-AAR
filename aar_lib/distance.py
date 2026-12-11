@@ -218,9 +218,20 @@ def phase_time_loss_s(dist_m: np.ndarray, clock_own: np.ndarray, clock_ref: np.n
                       start_m: float, end_m: float) -> float:
     """Seconds the own lap loses to the reference between start_m and end_m, from the two lap clocks on the
     same grid: (own time over the span) - (reference time over the span). Positive means own is slower.
-    Phase times read this way add up to the real lap time gap."""
+    Phase times read this way add up to the real lap time gap. A span running past the last metre (a braking
+    zone over the start/finish line) reads on from the start of the same lap's clock."""
     if end_m <= start_m:
         return 0.0
-    own = clock_at(dist_m, clock_own, end_m) - clock_at(dist_m, clock_own, start_m)
-    ref = clock_at(dist_m, clock_ref, end_m) - clock_at(dist_m, clock_ref, start_m)
+    own = clock_across_line(dist_m, clock_own, end_m) - clock_across_line(dist_m, clock_own, start_m)
+    ref = clock_across_line(dist_m, clock_ref, end_m) - clock_across_line(dist_m, clock_ref, start_m)
     return float(own - ref)
+
+
+def clock_across_line(dist_m: np.ndarray, clock: np.ndarray, x_m: float) -> float:
+    """clock_at, except that a point past the last metre reads the full lap plus the clock that far into the
+    lap (the lap length on the grid is its last metre minus its first)."""
+    d = np.asarray(dist_m, dtype=float)
+    c = np.asarray(clock, dtype=float)
+    if len(d) > 1 and x_m > d[-1]:
+        return float(c[-1] - c[0]) + clock_at(d, c, x_m - (d[-1] - d[0]))
+    return clock_at(d, c, x_m)

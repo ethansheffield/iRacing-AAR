@@ -405,7 +405,32 @@ def lap_zones(grid: pd.DataFrame, corners: list[tuple[str, float]], *, window_m:
     t = grid["t_s"].to_numpy(float) if "t_s" in grid else ds.time_on_grid(speed)
     raw = find_brake_zones(dist, grid["Brake"].to_numpy(float), t, **detect_kw)
     cpts = corner_points(dist, speed, corners, search_m)
+    raw, joined = join_across_line(raw, float(dist[0]), float(dist[-1]), detect_kw.get("merge_m", MERGE_GAP_M))
+    if joined:
+        # the joined zone runs past the last metre: corners and speeds near the start of the lap are read again
+        # one lap length on, so it takes the stable id of the corner just after the line
+        lap_m = float(dist[-1] - dist[0])
+        cpts = cpts + [dict(c, min_speed_m=c["min_speed_m"] + lap_m) for c in cpts
+                       if c["min_speed_m"] - dist[0] <= window_m]
+        head = dist <= dist[0] + window_m
+        dist = np.concatenate([dist, dist[head][1:] + lap_m])
+        speed = np.concatenate([speed, speed[head][1:]])
     return assign_zones(raw, cpts, dist, speed, window_m)
+
+
+def join_across_line(zones: list[tuple[float, float]], start_m: float, end_m: float,
+                     merge_m: float = MERGE_GAP_M) -> tuple[list[tuple[float, float]], bool]:
+    """A zone braking over the start/finish line shows on one lap as a zone ending at the last metre and one
+    starting at the first. When the gap across the line is under merge_m (the same rule as any two zones), they
+    become one zone from the end-of-lap brake on to the start-of-lap brake off read one lap length on, so its
+    brake_off_m is past end_m. Returns (zones sorted by brake on, joined)."""
+    zs = list(zones)
+    if len(zs) < 2:
+        return zs, False
+    (a0, b0), (a1, b1) = zs[0], zs[-1]
+    if (end_m - b1) + (a0 - start_m) >= merge_m:
+        return zs, False
+    return zs[1:-1] + [(a1, b0 + (end_m - start_m))], True
 
 
 # ---------------------------------------------------------------- loss per phase and reconciliation
@@ -594,8 +619,10 @@ def lap_metrics(grid: pd.DataFrame, raw: pd.DataFrame, raw_m: np.ndarray, rate_h
     the comparison have front line pressure, else 'brake'.
     Adds rise_s, peak, peak_unit, plateau_m, release_m, cliff, turn_in_m, overlap_m, brake_off_to_min_m,
     abs_share, abs_cut_mean, decel_mean, decel_bands, decel_source, lockup_flag, lockup_method and skips
-    ({metric: reason} for every value left None)."""
+    ({metric: reason} for every value left None). A zone over the start/finish line (brake off or min speed past
+    the last metre, see join_across_line) reads on into the start of the same lap."""
     have = set(have)
+    grid, raw, raw_m = _extend_past_line(grid, raw, raw_m, zones)
     dist = grid["dist_m"].to_numpy(float)
     step = float(dist[1] - dist[0]) if len(dist) > 1 else ds.GRID_STEP_M
     gb = np.clip(np.nan_to_num(grid["Brake"].to_numpy(float)), 0.0, 1.0)
@@ -703,6 +730,25 @@ def lap_metrics(grid: pd.DataFrame, raw: pd.DataFrame, raw_m: np.ndarray, rate_h
                                                     rate))
                 z["lockup_method"] = "proxy"
     return zones
+
+
+def _extend_past_line(grid: pd.DataFrame, raw: pd.DataFrame, raw_m: np.ndarray, zones: list[dict]):
+    """(grid, raw, raw_m) with the start of the lap appended one lap length on, far enough for every zone that
+    runs past the last metre (plus TURN_PEAK_AFTER_M for the corner peak steering). Unchanged when none does."""
+    dist = grid["dist_m"].to_numpy(float)
+    raw_m = np.asarray(raw_m, dtype=float)
+    if len(dist) < 2:
+        return grid, raw, raw_m
+    reach = max((max(float(z["brake_off_m"]), float(z["min_speed_m"])) for z in zones), default=0.0)
+    if reach <= dist[-1]:
+        return grid, raw, raw_m
+    lap_m = float(dist[-1] - dist[0])
+    upto = reach + TURN_PEAK_AFTER_M - lap_m
+    head = grid[(grid["dist_m"] > dist[0]) & (grid["dist_m"] <= upto)]
+    grid = pd.concat([grid, head.assign(dist_m=head["dist_m"] + lap_m)], ignore_index=True)
+    rh = (raw_m > dist[0]) & (raw_m <= upto)
+    raw = pd.concat([raw, raw[rh]], ignore_index=True)
+    return grid, raw, np.concatenate([raw_m, raw_m[rh] + lap_m])
 
 
 def decel_ratio(own_bands: dict, ref_bands: dict, min_m: float = DECEL_BAND_MIN_M) -> float | None:

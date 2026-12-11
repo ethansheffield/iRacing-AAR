@@ -49,8 +49,8 @@ def _panel(html):
     return p[:p.index("</section>")]
 
 
-def test_version_is_7():
-    assert report.REPORT_VERSION == 7
+def test_version_is_8():
+    assert report.REPORT_VERSION == 8
 
 
 def test_report_renders_tips_cards_follow_through_note_and_panel(tmp_path):
@@ -85,14 +85,14 @@ def test_skipped_metric_shows_a_dash_with_the_reason_on_hover(tmp_path):
                      panel)
 
 
-def test_no_pick_shows_one_line_reason_and_keeps_the_old_coach(tmp_path):
+def test_no_pick_shows_one_line_reason_and_keeps_the_old_coach_when_the_coach_rules_did_not_run(tmp_path):
     s = _summary(_laps(), [_ref()])
-    res = tips.pick(None, None, {"lap_id": "R", "lap_time_s": 99.5}, s, [], conditions=OWN)
+    res = tips.pick(None, None, {"lap_id": "R", "lap_time_s": 99.5}, s, None, conditions=OWN)
     res["zones_summary"] = s
-    assert res["fix"] is None and res["stop"] is None
-    coach = {"fix": {"corner": "C9", "title": "Old coach fix", "text": "old coach text"}}
+    assert res["fix"] is None and res["stop"] is None and not res["coach_ran"]
+    coach = {"fix": {"corner": "C9", "flag_id": "coasting", "title": "Old coach fix", "text": "old coach text"}}
     html = _html(tmp_path, tips=res, coach=coach)
-    assert "Old coach fix" in html
+    assert "Old coach fix" in html                    # the 60% rule could not be checked, so the card stays
     assert report.NO_PICK_LINE in html and 'id="brakingReason"' in html
 
 
@@ -128,3 +128,46 @@ def test_tip_zone_maps_to_the_nearest_corner_zoom():
 def test_a_broken_tips_result_never_stops_the_report(tmp_path):
     html = _html(tmp_path, tips={"fix": None, "stop": None, "reason": None, "zones_summary": {"metrics": 5}})
     assert "Braking tips could not be built this time" in html
+
+
+def _next_card(html):
+    p = html[html.index('class="p card-next"'):]
+    return p[:p.index("</section>")]
+
+
+def test_next_session_card_follows_the_braking_fix(tmp_path):
+    coach = {"focus": {"title": "Next session: Make your best S5 your normal S5", "text": "old focus text"}}
+    card = _next_card(_html(tmp_path, tips=_result(), coach=coach))
+    assert "Next session: Brake 10 m later into Turn 1" in card
+    assert "The one change for next session is at Turn 1, where you lose" in card
+    assert "Brake on at 1000 m from the line" in card
+    assert "Make your best S5" not in card and "old focus text" not in card
+
+
+def test_next_session_card_keeps_the_old_pick_without_a_braking_fix(tmp_path):
+    res = _result()
+    res["fix"] = None
+    coach = {"focus": {"title": "Next session: Make your best S5 your normal S5", "text": "old focus text"}}
+    card = _next_card(_html(tmp_path, tips=res, coach=coach))
+    assert "Make your best S5 your normal S5" in card
+
+
+def test_no_pick_hides_old_coach_cards_that_fail_the_60_percent_rule(tmp_path):
+    from test_w14_tips import _coach_laps
+    s = _summary(_laps(), [_ref()])
+    held = tips.coach_candidates(_coach_laps("coasting", "C2", "S2Z1", 0.01))          # every lap, tiny loss
+    once = tips.coach_candidates({f"S9R1L{i}": {"flags": [], "compared": {"C9": "S1Z1"}} for i in range(4)}
+                                 | _coach_laps("overbraking", "C9", "S1Z1", 0.3, n=1))   # 1 of 4 laps
+    res = tips.pick(None, None, {"lap_id": "R", "lap_time_s": 99.5}, s, held + once, conditions=OWN)
+    res["zones_summary"] = s
+    assert res["fix"] is None and res["stop"] is None and res["coach_ran"]
+    fails = {"fix": {"corner": "C9", "flag_id": "overbraking", "title": "Old coach fix", "text": "old coach text"},
+             "stop": {"flag_id": "overbraking", "corners": ["C9"], "title": "Old coach stop", "text": "old stop"},
+             "focus": {"title": "Next session: old focus", "text": "old focus text"}}
+    html = _html(tmp_path, tips=res, coach=fails)
+    assert "Old coach fix" not in html and "Old coach stop" not in html and "old focus text" not in html
+    coach_row = html[html.index('class="row r-coach"'):html.index('id="summary"')]
+    assert report.NO_PICK_LINE in coach_row
+    passes = dict(fails, fix={"corner": "C2", "flag_id": "coasting", "title": "Old coach fix", "text": "old"})
+    html = _html(tmp_path, tips=res, coach=passes)
+    assert "Old coach fix" in html and "Old coach stop" not in html

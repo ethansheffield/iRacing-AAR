@@ -126,15 +126,17 @@ CREATE INDEX IF NOT EXISTS idx_brake_zones_session ON brake_zones(session_id);
 -- car, track_config: sessions.car and sessions.track (the track name includes its config).
 -- metric: braking metric name (brake_point, underbraking, overbraking, rise_time, abs, trail, release, lockup,
 -- scatter) or coach:<flag id>. measure: the value checked next session (brake_on_m, rise_s, ...), own_value and
--- target_value in absolute units (never deltas), so a changed reference cannot fake progress.
+-- target_value in absolute units (never deltas), so a changed reference cannot fake progress. direction: 'down' or
+-- 'up', the way the tip asked the value to move; follow-through judges that move (ABS and other shares: always down).
 -- phase: which loss the tip was ranked on (brake, entry, brake_entry, coach); phase_loss_s and net_loss_s at the time.
--- status: open, moving, done, retired. last_shown_session_id: the latest session whose report showed it.
+-- status: open, moving, done, retired, or withdrawn (a rebuilt report no longer shows it; never checked).
+-- last_shown_session_id: the latest session whose report showed it.
 CREATE TABLE IF NOT EXISTS tips (
   tip_id INTEGER PRIMARY KEY,
   car TEXT NOT NULL, track_config TEXT NOT NULL, combo TEXT,
   session_id INTEGER NOT NULL, role TEXT NOT NULL, source TEXT NOT NULL,
   metric TEXT NOT NULL, zone_id TEXT NOT NULL, label TEXT,
-  measure TEXT, unit TEXT, own_value REAL, target_value REAL, tolerance REAL,
+  measure TEXT, unit TEXT, own_value REAL, target_value REAL, tolerance REAL, direction TEXT,
   phase TEXT, phase_loss_s REAL, net_loss_s REAL,
   track_temp_c REAL, wetness INTEGER,
   ref_id TEXT, ref_label TEXT, ref_temp_c REAL,
@@ -145,8 +147,8 @@ CREATE TABLE IF NOT EXISTS tips (
 );
 CREATE INDEX IF NOT EXISTS idx_tips_car_track_status ON tips(car, track_config, status);
 
--- one follow-through check of a tip in a later session. outcome: done, moving, not_yet or retired
--- (conditions differed, so the tip was not judged and its status did not change).
+-- one follow-through check of a tip in a later session. outcome: done, moving, not_yet, retired, or not_judged
+-- (under 3 clean laps, coach rules not run, or the reference changed for a peak tip; the tip's status is unchanged).
 CREATE TABLE IF NOT EXISTS tip_checks (
   tip_id INTEGER NOT NULL, session_id INTEGER NOT NULL,
   outcome TEXT NOT NULL, now_value REAL, progress REAL, phase_loss_s REAL, track_temp_c REAL,
@@ -185,6 +187,8 @@ def _init_schema(con) -> None:
         con.execute("ALTER TABLE sessions ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
     if "source" not in cols:
         con.execute("ALTER TABLE sessions ADD COLUMN source TEXT")
+    if "direction" not in {r[1] for r in con.execute("PRAGMA table_info(tips)")}:
+        con.execute("ALTER TABLE tips ADD COLUMN direction TEXT")       # tips saved before the direction was kept
     row = con.execute("SELECT MAX(version) FROM schema_version").fetchone()
     if row[0] is None:
         con.execute("INSERT INTO schema_version VALUES (?)", (SCHEMA_VERSION,))
@@ -520,8 +524,8 @@ def brake_zones(con, *, session_id: int | None = None, lap_key: str | None = Non
 # ---------- braking tips and their follow-through (aar_lib/tips.py) ----------
 
 TIP_COLS = ("car", "track_config", "combo", "session_id", "role", "source", "metric", "zone_id", "label", "measure",
-            "unit", "own_value", "target_value", "tolerance", "phase", "phase_loss_s", "net_loss_s", "track_temp_c",
-            "wetness", "ref_id", "ref_label", "ref_temp_c", "confidence", "text", "short_text")
+            "unit", "own_value", "target_value", "tolerance", "direction", "phase", "phase_loss_s", "net_loss_s",
+            "track_temp_c", "wetness", "ref_id", "ref_label", "ref_temp_c", "confidence", "text", "short_text")
 TIP_STATUSES = ("open", "moving", "done", "retired")
 
 
@@ -532,7 +536,8 @@ def save_tip(con, row: dict) -> int:
     upd = ", ".join(f"{c}=excluded.{c}" for c in TIP_COLS if c not in ("session_id", "role"))
     con.execute(f"""INSERT INTO tips ({", ".join(TIP_COLS)}, shown_at, last_shown_session_id, status)
                     VALUES ({", ".join("?" * (len(TIP_COLS) + 3))})
-                    ON CONFLICT(session_id, role) DO UPDATE SET {upd}, shown_at=excluded.shown_at""",
+                    ON CONFLICT(session_id, role) DO UPDATE SET {upd}, shown_at=excluded.shown_at,
+                    status=CASE WHEN tips.status='withdrawn' THEN 'open' ELSE tips.status END""",
                 (*vals, now(), row.get("session_id"), "open"))
     con.commit()
     r = con.execute("SELECT tip_id FROM tips WHERE session_id=? AND role=?",
@@ -552,7 +557,8 @@ def tips_to_check(con, car: str, track_config: str, session_id: int) -> list[dic
     if not this:
         return []
     checked = [dict(r) for r in con.execute("""SELECT t.* FROM tips t JOIN tip_checks c ON c.tip_id = t.tip_id
-                                               WHERE c.session_id=? AND t.car=? AND t.track_config=?""",
+                                               WHERE c.session_id=? AND t.car=? AND t.track_config=?
+                                                 AND t.status <> 'withdrawn'""",
                                             (session_id, car, track_config))]
     if checked:
         return checked
@@ -569,9 +575,23 @@ def tips_to_check(con, car: str, track_config: str, session_id: int) -> list[dic
                                             ORDER BY role""", (car, track_config, prev["sid"]))]
 
 
+def drop_session_tip(con, session_id: int, role: str) -> None:
+    """A rebuilt report of session_id no longer shows its own tip in this role (FIX or STOP): delete the row, or,
+    when a later session already checked it, mark it withdrawn so follow-through never checks it again."""
+    r = con.execute("SELECT tip_id FROM tips WHERE session_id=? AND role=?", (session_id, role)).fetchone()
+    if not r:
+        return
+    if con.execute("SELECT 1 FROM tip_checks WHERE tip_id=? LIMIT 1", (r["tip_id"],)).fetchone():
+        con.execute("UPDATE tips SET status='withdrawn' WHERE tip_id=?", (r["tip_id"],))
+    else:
+        con.execute("DELETE FROM tips WHERE tip_id=?", (r["tip_id"],))
+    con.commit()
+
+
 def save_tip_check(con, tip_id: int, session_id: int, check: dict, status: str | None) -> None:
-    """Store one follow-through check; status (open, moving, done, retired) updates the tip, None leaves it
-    unchanged. A repeated tip is marked as shown in this session."""
+    """Store one follow-through check; status (open, moving, done, retired) updates the tip, None (a not judged
+    check) leaves it unchanged. A repeated or not judged tip is marked as shown in this session, so the next
+    session checks it again."""
     con.execute("""INSERT OR REPLACE INTO tip_checks (tip_id, session_id, outcome, now_value, progress, phase_loss_s,
                    track_temp_c, line, checked_at) VALUES (?,?,?,?,?,?,?,?,?)""",
                 (tip_id, session_id, check.get("outcome"), check.get("now_value"), check.get("progress"),

@@ -49,8 +49,10 @@ LOSS_DROP_S = 0.02            # the phase loss has to drop at least this much to
 TOLERANCE = {"brake_on_m": 5.0, "overlap_m": 5.0, "brake_off_to_min_m": 5.0, "release_m": 5.0, "rise_s": 0.05,
              "abs_share": 0.05, "cliff_share": 0.2, "lockup_share": 0.2, "brake_on_sd_m": 0.0, "coach_share": 0.4}
 PEAK_TOLERANCE_FRAC = 0.05    # peak: 5% of the target peak
-UPPER_BOUND_MEASURES = ("brake_on_sd_m", "cliff_share", "lockup_share", "coach_share")   # done at or under target
+UPPER_BOUND_MEASURES = ("brake_on_sd_m", "cliff_share", "lockup_share", "coach_share", "abs_share")
+                              # done at or under target plus tolerance
 RELEASE_DEFAULT_M = 20.0      # release target when the reference has no release distance
+MIN_FOLLOW_LAPS = 3           # a follow-through verdict needs this many clean laps; fewer: not judged, tip stays open
 
 # Root cause order inside one zone: braking 1 > 3 > 2 > 4 > 7 > 6 > 5 (then scatter), then coach.PRIORITY.
 BRAKING_ORDER = ("brake_point", "underbraking", "overbraking", "rise_time", "abs", "trail", "release", "lockup",
@@ -81,85 +83,85 @@ TEMPLATES = {
         "body": "{corner}: you start braking {d} m before {ref} and lose {s} s a lap.",
         "high": "Next session, start braking {t} m later with the same pressure.",
         "try": "Next session, try braking about {t} m later with the same pressure.",
-        "check": "The next report checks that your brake point moves at least {t} m later.",
+        "check": "The next report checks that your brake point moves {t} m later, give or take {tol} m.",
         "short": "brake {t} m later into {corner}"},
     "brake_point_late_slow": {
         "body": "{corner}: you brake {d} m after {ref} and reach the apex {k} km/h slower.",
         "high": "Next session, brake {t} m earlier and let the car roll into the corner.",
         "try": "Next session, try braking about {t} m earlier and letting the car roll into the corner.",
-        "check": "The next report checks your minimum speed there.",
+        "check": "The next report checks that your brake point moves {t} m earlier, give or take {tol} m.",
         "short": "brake {t} m earlier into {corner}"},
     "brake_point_late": {
         "body": "{corner}: you brake {d} m after {ref} and lose {s} s a lap.",
         "high": "Next session, brake {t} m earlier and carry more speed to the apex.",
         "try": "Next session, try braking about {t} m earlier and carrying more speed to the apex.",
-        "check": "The next report checks that your brake point moves at least {t} m earlier.",
+        "check": "The next report checks that your brake point moves {t} m earlier, give or take {tol} m.",
         "short": "brake {t} m earlier into {corner}"},
     "rise_time": {
         "body": "{corner}: you take {own} s to reach full pressure; {ref} takes {refv} s.",
         "high": "Next session, press firmly in one stroke at your brake point.",
         "try": "Next session, try pressing firmly in one stroke at your brake point.",
-        "check": "The next report checks your rise time.",
+        "check": "The next report checks that your rise time comes down to {tgt} s, give or take {tol} s.",
         "short": "press firmly in one stroke at {corner}"},
     "underbraking": {
         "body": "{corner}: your peak brake is {own} against {ref_pos} {refv}, so the car slows later.",
         "high": "Next session, press harder at the start of the zone.",
         "try": "Next session, try pressing harder at the start of the zone.",
-        "check": "The next report checks your peak and your brake point.",
+        "check": "The next report checks that your peak brake reaches {tgt}, give or take {tol}.",
         "short": "press harder at the start of {corner}"},
     "overbraking": {
         "body": "{corner}: your peak brake is {own} against {ref_pos} {refv} and you reach the apex {k} km/h slower.",
         "high": "Next session, press a little less at the start of the zone and carry more speed to the apex.",
         "try": "Next session, try pressing a little less at the start of the zone to carry more speed to the apex.",
-        "check": "The next report checks your peak and your minimum speed.",
+        "check": "The next report checks that your peak brake comes down to {tgt}, give or take {tol}.",
         "short": "press a little less at the start of {corner}"},
     "abs": {
         "body": "{corner}: ABS is working for about {share}% of your braking time here.",
         "high": "Next session, ease the first hit slightly; you will stop just as fast with more steering left.",
         "try": "Next session, try easing the first hit slightly; you should stop just as fast with more steering left.",
-        "check": "The next report checks how much of the zone ABS is working.",
+        "check": "The next report checks that ABS is working for no more than {lim}% of your braking time here.",
         "short": "ease the first hit of the brake at {corner}"},
     "release_cliff": {
         "body": "{corner}: you drop from {p} to zero in one go at turn-in.",
         "high": "Next session, ease off over about {m} m so the nose stays loaded as you turn.",
         "try": "Next session, try easing off over about {m} m so the nose stays loaded as you turn.",
-        "check": "The next report checks your release distance.",
+        "check": "The next report checks that you drop straight to zero on no more than {lim}% of clean laps.",
         "short": "ease off the brake over about {m} m at {corner}"},
     "release_short": {
         "body": "{corner}: you release the brake over {own} m; {ref} takes {refv} m.",
         "high": "Next session, ease off over about {m} m so the nose stays loaded as you turn.",
         "try": "Next session, try easing off over about {m} m so the nose stays loaded as you turn.",
-        "check": "The next report checks your release distance.",
+        "check": "The next report checks that your release takes {tgt} m, give or take {tol} m.",
         "short": "ease off the brake over about {m} m at {corner}"},
     "trail_early_off": {
         "body": "{corner}: you are off the brake {d} m before {ref} and lose {s} s a lap.",
         "high": "Next session, carry a light brake until the car points at the apex.",
         "try": "Next session, try carrying a light brake until the car points at the apex.",
-        "check": "The next report checks that your brake-off point moves at least {t} m later.",
+        "check": "The next report checks that you come off the brake {t} m later, give or take {tol} m.",
         "short": "carry a light brake about {t} m further into {corner}"},
     "trail_overlap": {
         "body": "{corner}: you brake while turning for {own} m, {ref} for {refv} m, and you lose {s} s a lap.",
         "high": "Next session, carry a light brake until the car points at the apex.",
         "try": "Next session, try carrying a light brake until the car points at the apex.",
-        "check": "The next report checks how far you brake while turning there.",
+        "check": "The next report checks that you brake while turning for {tgt} m, give or take {tol} m.",
         "short": "carry a light brake further into {corner}"},
     "scatter": {
         "body": "{corner}: your brake point moves around by {sd} m from lap to lap.",
         "high": "Next session, pick one marker and use it every lap.",
         "try": "Next session, try picking one marker and using it every lap.",
-        "check": "The next report checks that the spread is under 8 m.",
+        "check": "The next report checks that the spread is {lim} m or less.",
         "short": "use one brake marker every lap at {corner}"},
     "lockup_proxy": {
         "body": "{corner}: the car stops slowing even as you hold the pedal, which usually means the fronts lock.",
         "high": "Next session, ease off a touch near the end of the zone.",
         "try": "Next session, try easing off a touch near the end of the zone.",
-        "check": "The next report checks this again.",
+        "check": "The next report checks that it happens on no more than {lim}% of clean laps.",
         "short": "ease off a touch near the end of the zone at {corner}"},
     "lockup_wheel": {
         "body": "{corner}: a front wheel locks on {n} of {laps} clean laps.",
         "high": "Next session, ease off a touch near the end of the zone.",
         "try": "Next session, try easing off a touch near the end of the zone.",
-        "check": "The next report checks this again.",
+        "check": "The next report checks that it happens on no more than {lim}% of clean laps.",
         "short": "ease off a touch near the end of the zone at {corner}"},
 }
 FOLLOW = {
@@ -168,7 +170,18 @@ FOLLOW = {
               "Keep going.",
     "not_yet": "Last time: {short}. It hasn't moved yet, so it's still the one thing to work on.",
     "retired": "Last time: {short}. You tried it and it didn't gain time here, so that tip is retired.",
+    "not_judged": "Last time: {short}. This session can't judge it ({why}), so the tip stays open.",
 }
+# Why a follow-through check is not judged (the tip stays open and is carried to the next session)
+NOT_JUDGED_LAPS = "only {n} clean lap{s}, and a verdict needs {need}"
+NOT_JUDGED_COACH = "the coach rules did not run on every clean lap: {why}"
+NOT_JUDGED_PEAK = "the reference lap changed, so peak brake values are not comparable"
+NOT_JUDGED_DIRECTION = "the stored target is on the wrong side of where you were"
+# Coach overbraking compares pedal travel (0..1); never against another driver's rig
+COACH_PEDAL_SKIP = ("not compared: coach overbraking reads pedal travel, and the reference is not your own lap "
+                    "(another rig)")
+# Check sentence of a coach rule tip (the coach's own text says what to do)
+COACH_CHECK = "The next report checks that this shows on no more than {lim}% of your clean laps."
 NOT_ENOUGH_LAPS = "Corner tips need at least 3 clean laps; this session has {n}."
 REF_SKIPPED = "No braking tips this session: {why}."
 TEMP_NOTE = "Track was {d} C {warmer} than your reference lap, so treat brake point distances as a guide."
@@ -361,6 +374,8 @@ def _straight_spans(ref_zones: list[dict], length_m: float) -> list[tuple[float,
         if nxt - z["brake_off_m"] > best:
             best, span = nxt - z["brake_off_m"], (z["brake_off_m"], nxt)
     a, b = span
+    if a >= length_m:                         # brake off of a zone over the start/finish line
+        a, b = a - length_m, b - length_m
     return [(a, b)] if b <= length_m else [(a, length_m), (0.0, b - length_m)]
 
 
@@ -493,8 +508,8 @@ def coach_candidates(per_lap: dict) -> list[dict]:
                     "kinds": kinds, "phase": "coach", "phase_s": float(np.median(secs)),
                     "repeat_share": len(laps) / len(keys), "laps": len(keys), "laps_fired": len(laps),
                     "spread_ok": True, "measure": "coach_share", "unit": "share",
-                    "own_value": len(laps) / len(keys), "target_value": 0.0, "flag_text": rep.text,
-                    "flag_evidence": dict(rep.evidence)})
+                    "own_value": len(laps) / len(keys), "target_value": 0.0, "direction": "down",
+                    "flag_text": rep.text, "flag_evidence": dict(rep.evidence), "map_corner": corner})
     return out
 
 
@@ -527,7 +542,10 @@ def _net_losses(summary: dict) -> dict[str, dict[str, float]]:
             end = z["min_speed_m"] + EXIT_AFTER_APEX_M
             if i + 1 < len(zs):
                 end = min(end, zs[i + 1]["brake_on_m"])
-            end = min(end, float(dist[-1]))
+            if max(z["brake_off_m"], z["min_speed_m"]) > float(dist[-1]):    # over the start/finish line
+                end = min(end, zs[0]["brake_on_m"] + float(dist[-1] - dist[0]))
+            else:
+                end = min(end, float(dist[-1]))
             out.setdefault(z["zone_id"], {})[key] = ds.phase_time_loss_s(dist, cown[key], cref, z["brake_on_m"], end)
     return out
 
@@ -554,6 +572,33 @@ def straights(summary: dict, length_m: float | None = None) -> dict[str, float]:
         nxt = zs[(i + 1) % len(zs)]["brake_on_m"] + (L if i + 1 == len(zs) else 0.0)
         out[z["zone_id"]] = max(0.0, nxt - z["min_speed_m"])
     return out
+
+
+def direction_of(measure, own, target) -> str | None:
+    """Which way the tip asks the value to move: 'down' or 'up'. Upper-bound measures (ABS share, lock-up and
+    cliff shares, scatter, coach shares) are always 'down', whatever the reference did. Stored with the tip, so
+    follow-through judges the move the tip asked for."""
+    if measure in UPPER_BOUND_MEASURES:
+        return "down"
+    if _fin(own) and _fin(target) and float(target) != float(own):
+        return "down" if float(target) < float(own) else "up"
+    return None
+
+
+def check_data(measure, unit, target) -> dict:
+    """{tgt, tol, lim} for a tip's check sentence, in the tip's units: the target, the tolerance follow-through
+    uses for this measure, and target plus tolerance (the most an upper-bound measure may be to count as done)."""
+    if not _fin(target):
+        return {"tgt": "", "tol": "", "lim": ""}
+    target, tol = float(target), float(TOLERANCE.get(measure, 0.0))
+    if measure == "peak":
+        tgt = f"{_m(target * 100)}%" if unit == "brake" else f"{_m(target)} bar"
+        return {"tgt": tgt, "tol": f"{_m(PEAK_TOLERANCE_FRAC * 100)}% of that", "lim": tgt}
+    if unit == "share":
+        return {"tgt": _m(target * 100), "tol": _m(tol * 100), "lim": _m((target + tol) * 100)}
+    if unit == "s":
+        return {"tgt": _s2(target), "tol": _s2(tol), "lim": _s2(target + tol)}
+    return {"tgt": _m(target), "tol": _m(tol), "lim": _m(target + tol)}
 
 
 def _spread_ok(delta, sd) -> bool:
@@ -592,7 +637,8 @@ def braking_candidates(summary: dict, *, halfway: bool = False) -> list[dict]:
                  "tip_eligible": bool(m.get("tip_eligible")), "kinds": [kind], "phase": phase,
                  "phase_s": lz.get(phase), "net_s": lz.get("net"), "repeat_share": repeat, "laps": m.get("laps"),
                  "spread_ok": spread_ok, "measure": measure, "unit": None, "own_value": own,
-                 "target_value": target, "variant": variant, "data": dict(data, corner=label)}
+                 "target_value": target, "direction": direction_of(measure, own, target), "variant": variant,
+                 "data": dict(data, corner=label)}
             out.append(c)
             return c
 
@@ -620,7 +666,11 @@ def braking_candidates(summary: dict, *, halfway: bool = False) -> list[dict]:
                  {"own": _s2(e["own_median"]), "refv": _s2(e["ref"])})["unit"] = "s"
         e = m.get("abs") or {}
         if e.get("holds") and _fin(e.get("own_median")):
-            ref = e.get("ref") if _fin(e.get("ref")) else bk.ABS_SHARE_TIP - TOLERANCE["abs_share"]
+            # the tip always says ease the first hit, so the target is always under your own share: the
+            # reference's share when it is lower, else just under the tip threshold (a Garage 61 driver who uses
+            # more ABS than you never turns it into a "use more ABS" check)
+            ref = e.get("ref") if _fin(e.get("ref")) and e["ref"] < e["own_median"] \
+                else bk.ABS_SHARE_TIP - TOLERANCE["abs_share"]
             cand("abs", e.get("repeat_share"), _spread_ok(e.get("delta"), e.get("own_sd")), "abs_share",
                  e["own_median"], target_of(e["own_median"], ref), "abs",
                  {"share": _m(e["own_median"] * 100)})["unit"] = "share"
@@ -663,7 +713,7 @@ def braking_candidates(summary: dict, *, halfway: bool = False) -> list[dict]:
         e = m.get("scatter") or {}
         if e.get("holds"):
             c = cand("scatter", 1.0, True, "brake_on_sd_m", e.get("own_sd"), bk.SCATTER_SD_M, "scatter",
-                     {"sd": _m(e.get("own_sd"))})
+                     {"sd": f"{float(e.get('own_sd')):.1f}"})   # one decimal, so it never reads as the 8 m target
             c["unit"] = "m"
             if _fin(c["phase_s"]):
                 c["phase_s"] = max(0.0, c["phase_s"])
@@ -730,7 +780,8 @@ def word(c: dict, cond: dict) -> tuple[str, str]:
     level = c.get("confidence") or "high"
     if c["source"] == "braking":
         data = dict(c["data"], ref=cond.get("ref_noun") or "the reference",
-                    ref_pos=cond.get("ref_pos") or "the reference's", s=_s2(c.get("seconds") or 0.0))
+                    ref_pos=cond.get("ref_pos") or "the reference's", s=_s2(c.get("seconds") or 0.0),
+                    **check_data(c.get("measure"), c.get("unit"), c.get("target_value")))
         return tip_text(c["variant"], data, level, against)
     text = c.get("flag_text") or ""
     if cond.get("ref_kind") == "own":
@@ -738,6 +789,7 @@ def word(c: dict, cond: dict) -> tuple[str, str]:
     parts = [against, f"{c['corner']}: {text}"]
     if level != "high":
         parts.append(TRY_SUFFIX.format(level=level))
+    parts.append(fill(COACH_CHECK, check_data(c.get("measure"), c.get("unit"), c.get("target_value"))))
     title = coach._FIX_TITLES.get(c["flag"]) or c["flag"].replace("_", " ")
     short = f"{title[0].lower()}{title[1:]} at {c['corner']}"
     return _clean_text(" ".join(parts)), _clean_text(short)
@@ -773,6 +825,8 @@ def rank(cands: list[dict], summary: dict, cond: dict) -> list[dict]:
             c["why"] = "zone has no corner map id, so it is never a tip"
         elif not c["spread_ok"]:
             c["why"] = "delta is smaller than your own lap-to-lap SD"
+        elif c["id"] == "coach:overbraking" and cond.get("ref_kind") == "g61":
+            c["why"] = COACH_PEDAL_SKIP
         elif c["id"] == "coach:overbraking" and _metric_evaluable(m, "peak"):
             c["why"] = "covered by braking metric 3 at this zone"
         elif c["id"] == "coach:lockup" and _metric_evaluable(m, "lockup"):
@@ -829,12 +883,14 @@ def _pick_item(c: dict, cond: dict, role: str) -> dict:
             "metric": c["id"], "seconds": c["seconds"], "phase_s": c.get("phase_s"), "net_s": c.get("net_s"),
             "repeat_share": c.get("repeat_share"), "score": c["score"], "measure": c.get("measure"),
             "unit": c.get("unit"), "own_value": c.get("own_value"), "target_value": c.get("target_value"),
-            "phase": c.get("phase"), "repeat": False, "tip_id": None, "note": temp_note(cond)}
+            "direction": c.get("direction"), "phase": c.get("phase"), "repeat": False, "tip_id": None,
+            "note": temp_note(cond)}
 
 
 def _result(cond: dict | None) -> dict:
     return {"fix": None, "stop": None, "follow_through": [], "lines": [], "candidates": [], "notes": [],
-            "reason": None, "conditions": cond or {}, "ref_id": (cond or {}).get("ref_id")}
+            "reason": None, "conditions": cond or {}, "ref_id": (cond or {}).get("ref_id"), "computed": False,
+            "coach_ran": False}
 
 
 def pick(con, session: dict, ref_row: dict | None, zones_summary: dict | None, coach_candidates: list[dict] | None,
@@ -842,19 +898,22 @@ def pick(con, session: dict, ref_row: dict | None, zones_summary: dict | None, c
     """FIX and STOP for one session, plus follow-through lines for last session's tips. Never raises; writes nothing.
 
     zones_summary: braking.session_zones output for this session against ref_row. coach_candidates: the
-    coach_candidates() list (may be empty). conditions: reference_conditions() output (plus top speeds). When
+    coach_candidates() list (may be empty), or None when the coach rules did not run on every clean lap (then a
+    stored coach tip is not judged; conditions["coach_skip"] says why). conditions: reference_conditions() output (plus top speeds). When
     conditions["skip"] is set (track wetness differs) the reference is not used for tips, but follow-through still
     runs on this session's own values. compute_old(session_id): optional, returns a session_zones summary of an older session (used only
     when a stored tip lacks its own value).
 
     Returns {fix, stop, follow_through (checks, lines first), lines, candidates (all, with kept and why), notes,
-    reason (why there is no pick), conditions, ref_id}. fix and stop carry text, short, confidence, reasons,
+    reason (why there is no pick), conditions, ref_id, computed (True when FIX and STOP were really worked out
+    from this session, braking and coach rules both; only then may a rebuilt report drop a stored tip row),
+    coach_ran}. fix and stop carry text, short, confidence, reasons,
     evidence, zone_id, label, source, metric, seconds, phase_s, net_s, repeat_share, score, repeat, tip_id and note
     (the plain track temp line shown under the tip, or None; context only)."""
     cond = dict(conditions or {})
     out = _result(cond)
     try:
-        return _pick(con, session, ref_row, zones_summary or {}, coach_candidates or [], cond, out, compute_old, log)
+        return _pick(con, session, ref_row, zones_summary or {}, coach_candidates, cond, out, compute_old, log)
     except Exception as e:
         log(f"Tips skipped for session {(session or {}).get('id')}: {type(e).__name__}: {e}")
         out["reason"] = f"tips failed: {type(e).__name__}: {e}"
@@ -879,9 +938,10 @@ def _pick(con, session, ref_row, summary, coach_cands, cond, out, compute_old, l
         out["notes"].append(out["reason"])
         picks_allowed = False
     cands = []
+    out["coach_ran"] = coach_cands is not None
     if picks_allowed:
         labels = summary.get("labels") or {}
-        coach_own = [dict(c) for c in coach_cands]
+        coach_own = [dict(c) for c in coach_cands or []]
         for c in coach_own:                    # mapped corners use the zone's label, never the map's C<n> name
             if c["tip_eligible"]:
                 c["corner"] = labels.get(c["zone_id"]) or bk.zone_label(c["zone_id"])
@@ -895,6 +955,7 @@ def _pick(con, session, ref_row, summary, coach_cands, cond, out, compute_old, l
         out["stop"] = _pick_item(stop, cond, "STOP") if stop else None
         if not fix and not stop:
             out["reason"] = "no candidate qualifies"
+        out["computed"] = coach_cands is not None
     # follow-through: lines first, a repeated tip replaces the new one in its role (brief 6.3 step 8)
     if con is not None and session:
         checks = follow_through(con, session, summary, coach_cands, cond, compute_old=compute_old, log=log)
@@ -904,6 +965,8 @@ def _pick(con, session, ref_row, summary, coach_cands, cond, out, compute_old, l
             if not chk.get("repeat"):
                 continue
             role = "fix" if chk["role"] == "FIX" else "stop"
+            if chk["outcome"] == "not_judged" and out[role] and not out[role].get("repeat"):
+                continue                      # carried to the next session, but never hides a fresh pick
             fresh = next((c for c in cands if c.get("kept") and c["zone_id"] == chk["zone_id"]
                           and c["id"] == chk["metric"]), None) if chk["outcome"] == "moving" else None
             item = _pick_item(fresh, cond, chk["role"]) if fresh else {
@@ -911,8 +974,8 @@ def _pick(con, session, ref_row, summary, coach_cands, cond, out, compute_old, l
                 "reasons": ["repeated from last session"], "evidence": [], "zone_id": chk["zone_id"],
                 "label": chk["label"], "source": chk["source"], "metric": chk["metric"], "seconds": None,
                 "phase_s": None, "net_s": None, "repeat_share": None, "score": None, "measure": chk["measure"],
-                "unit": chk["unit"], "own_value": None, "target_value": None, "phase": chk["phase"],
-                "note": temp_note(cond)}
+                "unit": chk["unit"], "own_value": None, "target_value": None, "direction": chk.get("direction"),
+                "phase": chk["phase"], "note": temp_note(cond)}
             item.update(repeat=True, tip_id=chk["tip_id"])
             other = "stop" if role == "fix" else "fix"
             if out[other] and out[other].get("zone_id") == item["zone_id"] and not out[other].get("repeat"):
@@ -989,23 +1052,62 @@ def _moved_text(tip: dict, delta: float) -> str:
     return f"{_m(abs(delta))} m"
 
 
-def check_tip(tip: dict, summary: dict, coach_cands: list[dict], cond: dict, *, old_value: float | None) -> dict | None:
-    """One follow-through check (pure). None when the line is skipped (old or new value unknown).
+def _not_judged_why(tip: dict, summary: dict, coach_cands: list[dict] | None, cond: dict) -> str | None:
+    """Why this session cannot judge a stored tip, or None. Fewer than MIN_FOLLOW_LAPS clean laps; a coach tip when
+    the coach rules did not run on every clean lap; a peak tip when the reference lap changed (pedal travel and bar
+    are never compared with each other)."""
+    n = (summary or {}).get("clean_count")
+    if n is not None and int(n) < MIN_FOLLOW_LAPS:
+        return fill(NOT_JUDGED_LAPS, {"n": int(n), "s": "" if int(n) == 1 else "s", "need": MIN_FOLLOW_LAPS})
+    if tip.get("measure") == "coach_share" and coach_cands is None:
+        return fill(NOT_JUDGED_COACH, {"why": cond.get("coach_skip") or "not run"})
+    if tip.get("measure") == "peak":
+        unit = ((((summary or {}).get("metrics") or {}).get(tip["zone_id"]) or {}).get("peak") or {}).get("unit")
+        ref_changed = tip.get("ref_id") and cond.get("ref_id") and tip["ref_id"] != cond["ref_id"]
+        if ref_changed or (unit and tip.get("unit") and unit != tip["unit"]):
+            return NOT_JUDGED_PEAK
+    return None
 
-    progress = (old - now) / (old - target) on absolute values. Track temp and other conditions never hold a check
-    back (Ethan, 2026-12-11). Moved (progress >= MOVING_PROGRESS or within tolerance) but the phase loss did not
-    drop by LOSS_DROP_S: retired (Ethan change 3). Else done (progress >= 1 or within tolerance), moving, or not
+
+def check_tip(tip: dict, summary: dict, coach_cands: list[dict] | None, cond: dict, *,
+              old_value: float | None) -> dict | None:
+    """One follow-through check (pure). None when the line is skipped (old or new value unknown, or the stored tip
+    has no target).
+
+    Not judged first (_not_judged_why, or a stored target on the wrong side of the old value for the tip's
+    direction): the status is left as it is and the tip is carried to the next session. Else progress =
+    (old - now) / (old - target) on absolute values, in the direction stored with the tip. Track temp never holds a
+    check back (Ethan, 2026-12-11). Moved (progress >= MOVING_PROGRESS or within tolerance) but the phase loss did
+    not drop by LOSS_DROP_S: retired (Ethan change 3). Else done (progress >= 1 or within tolerance), moving, or not
     yet."""
     short = tip.get("short_text") or "the last tip"
     base = {"tip_id": tip.get("tip_id"), "role": tip.get("role"), "zone_id": tip["zone_id"], "label": tip.get("label"),
             "metric": tip.get("metric"), "source": tip.get("source"), "measure": tip.get("measure"),
             "unit": tip.get("unit"), "phase": tip.get("phase"), "confidence": tip.get("confidence"),
-            "tip_text": tip.get("text"), "short": short, "now_value": None, "progress": None,
-            "phase_loss_s": None, "track_temp_c": cond.get("own_temp_c"), "repeat": False, "status": None}
-    now = _now_value(tip, summary, coach_cands)
+            "direction": tip.get("direction"), "tip_text": tip.get("text"), "short": short, "now_value": None,
+            "progress": None, "phase_loss_s": None, "track_temp_c": cond.get("own_temp_c"), "repeat": False,
+            "status": None}
+    if not _fin(tip.get("target_value")):
+        return None
+    skip = (summary or {}).get("skip_reason")
+    if skip and skip != "no clean laps":
+        return None          # nothing measured this session (the .ibt gone, no reference file, ...): no line
+
+    def not_judged(why):
+        return dict(base, outcome="not_judged", status=None, repeat=True,
+                    line=fill(FOLLOW["not_judged"], {"short": short, "why": why}))
+
+    why = _not_judged_why(tip, summary, coach_cands, cond)
+    if why:
+        return not_judged(why)
+    now = _now_value(tip, summary, coach_cands or [])
     if old_value is None or now is None:
         return None
     target = float(tip["target_value"])
+    direction = tip.get("direction") or direction_of(tip.get("measure"), old_value, target)
+    span = old_value - target
+    if (direction == "down" and span < -1e-9) or (direction == "up" and span > 1e-9):
+        return not_judged(NOT_JUDGED_DIRECTION)
     tol = TOLERANCE.get(tip.get("measure"), 0.0)
     if tip.get("measure") == "peak":
         tol = PEAK_TOLERANCE_FRAC * abs(target)
@@ -1013,9 +1115,8 @@ def check_tip(tip: dict, summary: dict, coach_cands: list[dict], cond: dict, *, 
         within = now <= target + tol
     else:
         within = abs(now - target) <= tol
-    span = old_value - target
     progress = (old_value - now) / span if abs(span) > 1e-9 else (1.0 if within else 0.0)
-    loss_now = _now_loss(tip, summary, coach_cands)
+    loss_now = _now_loss(tip, summary, coach_cands or [])
     old_loss = tip.get("phase_loss_s")
     gained = (old_loss - loss_now) if _fin(old_loss) and _fin(loss_now) else None
     base.update(now_value=now, progress=progress, phase_loss_s=loss_now)
@@ -1030,21 +1131,29 @@ def check_tip(tip: dict, summary: dict, coach_cands: list[dict], cond: dict, *, 
     return dict(base, outcome="not_yet", status="open", repeat=True, line=fill(FOLLOW["not_yet"], data))
 
 
-def follow_through(con, session: dict, summary: dict, coach_cands: list[dict], cond: dict, *, compute_old=None,
-                   log=print) -> list[dict]:
+def follow_through(con, session: dict, summary: dict, coach_cands: list[dict] | None, cond: dict, *,
+                   compute_old=None, log=print) -> list[dict]:
     """Checks of the tips shown in the most recent earlier session on this car and track config (brief 6.5, with
-    Ethan's changes 2 and 3). Reads only. A tip whose old value cannot be found (old .ibt gone) or whose zone has
-    no value this session gets no line."""
+    Ethan's changes 2 and 3). Reads only. coach_cands None: the coach rules did not run, so coach tips are not
+    judged. A tip whose old value cannot be found (old .ibt gone), whose zone has no value this session, or that
+    has no stored target gets no line; a problem with one tip never stops the others."""
     from . import db
     out = []
     try:
         for tip in db.tips_to_check(con, session.get("car") or "", session.get("track") or "", session["id"]):
             try:
-                old = _old_value(con, tip, compute_old)
+                if not _fin(tip.get("target_value")):
+                    log(f"Tips: tip {tip.get('tip_id')} has no stored target, so it is not checked")
+                    continue
+                try:
+                    old = _old_value(con, tip, compute_old)
+                except Exception as e:
+                    log(f"Tips: old value of tip {tip.get('tip_id')} unknown ({type(e).__name__}: {e})")
+                    old = None
+                chk = check_tip(tip, summary, coach_cands, cond, old_value=old)
             except Exception as e:
-                log(f"Tips: old value of tip {tip.get('tip_id')} unknown ({type(e).__name__}: {e})")
-                old = None
-            chk = check_tip(tip, summary, coach_cands, cond, old_value=old)
+                log(f"Tips: tip {tip.get('tip_id')} not checked ({type(e).__name__}: {e})")
+                continue
             if chk:
                 out.append(chk)
     except Exception as e:
@@ -1054,8 +1163,11 @@ def follow_through(con, session: dict, summary: dict, coach_cands: list[dict], c
 
 def store_tips(con, session: dict, result: dict) -> list[int]:
     """Save what a report showed: each new FIX and STOP as a tips row (status open), and every follow-through check
-    (status updated). Task 7 calls this when a report shows the tips. Returns the tip ids of
-    the tips shown."""
+    (status updated; a not judged check leaves the status as it is). A role this report no longer shows a new tip
+    in (none, or a repeated older tip) drops this session's own row for it (db.drop_session_tip), but only when
+    the build really worked tips out (result["computed"]): a rebuild with the .ibt gone, no reference, too few
+    clean laps, a wetness skip or the coach rules not running keeps the stored rows. The report pipeline calls
+    this on every build of the newest session. Returns the tip ids of the tips shown."""
     from . import db
     cond = result.get("conditions") or {}
     ids = []
@@ -1063,16 +1175,18 @@ def store_tips(con, session: dict, result: dict) -> list[int]:
         db.save_tip_check(con, chk["tip_id"], session["id"], chk, chk.get("status"))
     for role in ("fix", "stop"):
         item = result.get(role)
-        if not item:
-            continue
-        if item.get("repeat") and item.get("tip_id"):
-            ids.append(item["tip_id"])
+        if not item or (item.get("repeat") and item.get("tip_id")):
+            if result.get("computed"):          # this report worked tips out and shows no new tip of its own here
+                db.drop_session_tip(con, session["id"], role.upper())
+            if item:
+                ids.append(item["tip_id"])
             continue
         ids.append(db.save_tip(con, {
             "car": session.get("car") or "", "track_config": session.get("track") or "", "combo": session.get("combo"),
             "session_id": session["id"], "role": item["role"], "source": item["source"], "metric": item["metric"],
             "zone_id": item["zone_id"], "label": item["label"], "measure": item["measure"], "unit": item["unit"],
             "own_value": item["own_value"], "target_value": item["target_value"],
+            "direction": item.get("direction"),
             "tolerance": (PEAK_TOLERANCE_FRAC * abs(item["target_value"]) if item["measure"] == "peak"
                           and _fin(item["target_value"]) else TOLERANCE.get(item["measure"])),
             "phase": item["phase"], "phase_loss_s": item["phase_s"],
@@ -1096,12 +1210,21 @@ def build(con, session: dict, ref_row: dict | None, *, tracks_dir, track_length_
         used = ref_row
         summary = bk.session_zones(con, session, used, tracks_dir=tracks_dir, track_length_m=track_length_m,
                                    sector_starts=sector_starts, log=log)
-        cands = []
-        if not cond.get("skip") and not summary.get("skip_reason") and not summary.get("laps_needed"):
+        cands = None                          # None: the coach rules did not run, so coach tips are not judged
+        if cond.get("skip"):
+            cond["coach_skip"] = cond["skip"]
+        elif summary.get("skip_reason"):
+            cond["coach_skip"] = summary["skip_reason"]
+        elif summary.get("laps_needed"):
+            cond["coach_skip"] = "too few clean laps"
+        else:
             laps = coach_lap_flags(con, session, used, summary, tracks_dir=tracks_dir, track_length_m=track_length_m,
                                    grid_points=grid_points, prominence_kph=prominence_kph, spacing=spacing, log=log)
             cond["top_speed_own_kph"], cond["top_speed_ref_kph"] = laps["top_speed_own_kph"], laps["top_speed_ref_kph"]
-            cands = coach_candidates(laps["laps"])
+            if laps.get("skip_reason"):
+                cond["coach_skip"] = laps["skip_reason"]
+            else:
+                cands = coach_candidates(laps["laps"])
         out = pick(con, session, used, summary, cands, conditions=cond, compute_old=compute_old, log=log)
         out["zones_summary"] = summary
         return out

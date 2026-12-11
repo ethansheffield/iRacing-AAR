@@ -268,7 +268,8 @@ def compose(focus: dict) -> dict:
         if how:
             how["targets"] = [f"{top.corner}: {t}" for t in how["targets"]]
         out["stop"] = {"title": _STOP_TITLES[focus["stop"]["flag_id"]], "text": f"{text} ({names})", "how": how,
-                       "evidence": {"corners": names} | ev}
+                       "evidence": {"corners": names} | ev, "flag_id": focus["stop"]["flag_id"],
+                       "corners": [f.corner for f in fs if f.corner]}
     return out
 
 
@@ -423,7 +424,7 @@ def _relabel_all(obj, long: str, word: str):
     if isinstance(obj, list):
         return [_relabel_all(x, long, word) for x in obj]
     if isinstance(obj, dict):
-        return {k: (_relabel_all(v, long, word) if k not in ("evidence", "flag_id", "corner") else v) for k, v in obj.items()}
+        return {k: (_relabel_all(v, long, word) if k not in ("evidence", "flag_id", "corner", "corners") else v) for k, v in obj.items()}
     return obj
 
 

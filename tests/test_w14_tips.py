@@ -255,7 +255,7 @@ def test_fewer_than_three_clean_laps_gives_the_laps_line():
 
 SAMPLE = {"corner": "S2 zone 1 (808 m)", "d": "12", "t": "12", "k": "6", "s": "0.31", "own": "0.40", "refv": "0.25",
           "ref": "your PB", "ref_pos": "your PB's", "share": "60", "p": "80%", "m": "20", "sd": "11", "n": "3",
-          "laps": "8"}
+          "laps": "8", "tgt": "25", "tol": "5", "lim": "30"}
 
 
 def _full_sentences(text):
@@ -276,7 +276,12 @@ def test_every_template_renders_with_no_braces_no_dashes_and_full_sentences():
     _full_sentences(tips.fill(tips.AGAINST_NO_TEMP, {"ref_label": "Soren Broby's lap"}))
     for key, tpl in tips.FOLLOW.items():
         _full_sentences(tips.fill(tpl, {"short": "brake 12 m later into S2 zone 1 (808 m)", "s": "0.12",
-                                        "moved": "6 m"}))
+                                        "moved": "6 m", "why": "only 2 clean laps, and a verdict needs 3"}))
+    _full_sentences(tips.fill(tips.COACH_CHECK, {"lim": "40"}))
+    for why in (tips.fill(tips.NOT_JUDGED_LAPS, {"n": 2, "s": "s", "need": 3}),
+                tips.fill(tips.NOT_JUDGED_COACH, {"why": "the track wetness was different"}),
+                tips.NOT_JUDGED_PEAK, tips.NOT_JUDGED_DIRECTION, tips.COACH_PEDAL_SKIP):
+        assert not re.search(r"[{}\u2013\u2014]", why), why
     _full_sentences(tips.fill(tips.NOT_ENOUGH_LAPS, {"n": 2}))
     _full_sentences(tips.fill(tips.REF_SKIPPED, {"why": "the track wetness was different"}))
     _full_sentences(tips.fill(tips.TEMP_NOTE, {"d": "13", "warmer": "hotter"}))
@@ -364,7 +369,6 @@ def test_follow_through_is_judged_the_same_whatever_the_track_temp():
     hot = _follow(con, s, _now(991.0, 0.15), cond=dict(OWN, own_temp_c=45.0))["follow_through"][0]
     assert hot["outcome"] == same["outcome"] != "not_judged"
     assert hot["line"] == same["line"] and "conditions" not in hot["line"]
-    assert "not_judged" not in tips.FOLLOW
 
 
 def test_follow_through_retires_a_tip_that_moved_but_gained_nothing():
@@ -406,3 +410,209 @@ def test_store_tips_saves_new_tips_and_the_table_has_its_index():
     assert tips.store_tips(con, s, res) == ids                                 # shown again: same row
     idx = {r[1] for r in con.execute("PRAGMA index_list(tips)")}
     assert "idx_tips_car_track_status" in idx
+
+
+def test_scatter_spread_shows_one_decimal():
+    s = _summary(_laps(per_lap=lambda i: [_z(brake_on_m=1000.0 + (-9.4, 9.4, -9.4, 9.4, 0.0)[i])]), [_ref()])
+    c = _cand(_pick(s), "scatter")
+    assert re.fullmatch(r"\d+\.\d", c["data"]["sd"]), c["data"]["sd"]
+    text, _ = tips.tip_text("scatter", dict(c["data"], **tips.check_data(c["measure"], c["unit"], c["target_value"])),
+                            "high", "Against x.")
+    assert f"moves around by {c['data']['sd']} m from lap to lap" in text
+    assert "checks that the spread is 8 m or less" in text
+
+
+def test_a_rebuild_that_drops_a_fix_deletes_that_tip_row():
+    con, s, tid = _db_with_tip()
+    con.execute("UPDATE tips SET session_id=2, last_shown_session_id=2 WHERE tip_id=?", (tid,))
+    s1 = db.session(con, 2)
+    tips.store_tips(con, s1, {"fix": None, "stop": None, "follow_through": [], "conditions": {}, "computed": True})
+    assert db.tip(con, tid) is None
+
+
+def test_a_dropped_tip_that_was_already_checked_is_withdrawn_and_never_checked_again():
+    con, s, tid = _db_with_tip()
+    res = _follow(con, s, _now(991.0, 0.15))
+    tips.store_tips(con, s, res)                                     # session 2 checks session 1's FIX
+    assert db.tip_checks(con, tid)
+    tips.store_tips(con, db.session(con, 1), {"fix": None, "stop": None, "follow_through": [], "conditions": {},
+                                              "computed": True})
+    assert db.tip(con, tid)["status"] == "withdrawn"
+    assert db.tips_to_check(con, "Car", "Track Road", 2) == []
+
+
+# ---------------------------------------------------------------- task 8 review fixes
+
+def _coach_tip_db():
+    return _db_with_tip(source="coach", metric="coach:coasting", measure="coach_share", unit="share", own_value=1.0,
+                        target_value=0.0, tolerance=0.4, phase="coach", phase_loss_s=0.3, net_loss_s=0.3,
+                        short_text="close the gap between brake and throttle at S1 zone 1 (990 m)")
+
+
+def test_coach_tip_is_not_judged_when_the_coach_rules_did_not_run():
+    con, s, tid = _coach_tip_db()
+    cond = dict(OWN, coach_skip="coach rules per lap failed: ValueError: x")
+    res = tips.pick(con, s, {"lap_id": "R", "lap_time_s": 99.5}, _summary(_laps(), [_ref()]), None, conditions=cond)
+    chk = res["follow_through"][0]
+    assert chk["outcome"] == "not_judged" and chk["status"] is None
+    assert "can't judge it (the coach rules did not run on every clean lap" in chk["line"]
+    assert "stays open" in chk["line"] and "hit the target" not in chk["line"]
+    assert not res["computed"]
+    tips.store_tips(con, s, res)
+    t = db.tip(con, tid)
+    assert t["status"] == "open" and t["last_shown_session_id"] == 2          # carried to the next session
+    # the same session with the coach rules run and the flag gone is judged as before
+    res = tips.pick(con, s, {"lap_id": "R", "lap_time_s": 99.5}, _summary(_laps(), [_ref()]), [], conditions=OWN)
+    assert res["follow_through"][0]["outcome"] != "not_judged"
+
+
+def test_a_rebuild_that_could_not_work_tips_out_keeps_the_stored_rows():
+    con, _s, tid = _db_with_tip()
+    con.execute("UPDATE tips SET session_id=2, last_shown_session_id=2 WHERE tip_id=?", (tid,))
+    s2 = db.session(con, 2)
+    ref = {"lap_id": "R", "lap_time_s": 99.5}
+    gone = tips.pick(None, None, ref, {"skip_reason": "the session's .ibt file is no longer on disk"}, None,
+                     conditions=OWN)
+    few = tips.pick(None, None, ref, _summary(_laps(2), [_ref()], laps_needed=1), None, conditions=OWN)
+    wet = tips.pick(None, None, ref, _summary(_laps(), [_ref()]), None,
+                    conditions=dict(OWN, skip="the track wetness was different"))
+    no_coach = tips.pick(None, None, ref, _summary(_laps(), [_ref()]), None, conditions=OWN)
+    for res in (gone, few, wet, no_coach):
+        assert not res["computed"]
+        tips.store_tips(con, s2, res)
+        assert db.tip(con, tid) is not None
+    tips.store_tips(con, s2, {"fix": None, "stop": None, "follow_through": [], "conditions": {}})   # a crash
+    assert db.tip(con, tid) is not None
+    done = tips.pick(None, None, ref, _summary(_laps(), [_ref()]), [], conditions=OWN)
+    assert done["computed"]
+    tips.store_tips(con, s2, done)                                  # worked out, and no FIX any more: dropped
+    assert db.tip(con, tid) is None
+
+
+def _abs_summary(own_share, ref_share, loss=0.1):
+    return _summary(_laps(per_lap=lambda i: [_z(abs_share=own_share, loss_brake_s=loss, loss_entry_s=0.0)]),
+                    [_ref(abs_share=ref_share)], abs_car=True)
+
+
+def test_abs_tip_against_a_garage61_lap_using_more_abs_asks_and_checks_for_less():
+    res = _pick(_abs_summary(0.55, 0.70), cond=G61)
+    fix = res["fix"]
+    assert fix["metric"] == "abs" and fix["direction"] == "down"
+    assert fix["own_value"] == pytest.approx(0.55) and fix["target_value"] == pytest.approx(0.45)
+    assert "ease the first hit" in fix["text"]
+    assert "checks that ABS is working for no more than 50% of your braking time" in fix["text"]
+    # stored with its direction, then judged the same way next session
+    con, s, tid = _db_with_tip()
+    tips.store_tips(con, db.session(con, 1), dict(res, follow_through=[]))
+    t = db.tip(con, tid)
+    assert t["metric"] == "abs" and t["direction"] == "down" and t["target_value"] == pytest.approx(0.45)
+    less = _follow(con, s, _abs_summary(0.40, 0.70, loss=0.05), cond=G61)["follow_through"][0]
+    assert less["outcome"] == "done" and less["progress"] == pytest.approx(1.5)
+    more = _follow(con, s, _abs_summary(0.70, 0.70), cond=G61)["follow_through"][0]
+    assert more["outcome"] == "not_yet" and more["progress"] < 0
+
+
+def test_an_old_abs_tip_with_its_target_above_your_share_is_not_judged():
+    con, s, _ = _db_with_tip(metric="abs", measure="abs_share", unit="share", own_value=0.55, target_value=0.70,
+                             tolerance=0.05, phase="brake")
+    chk = _follow(con, s, _abs_summary(0.70, 0.70), cond=G61)["follow_through"][0]
+    assert chk["outcome"] == "not_judged" and tips.NOT_JUDGED_DIRECTION in chk["line"]
+
+
+def test_coach_overbraking_is_never_compared_against_a_garage61_lap():
+    cands = tips.coach_candidates(_coach_laps("overbraking", "C1", "S1Z1", 0.3, text="Peak brake 90% vs 70%."))
+    c = _cand(_pick(_summary(_laps(), [_ref()]), cands, cond=G61), "coach:overbraking")
+    assert not c["kept"] and c["why"] == tips.COACH_PEDAL_SKIP
+
+
+def test_follow_through_needs_three_clean_laps():
+    con, s, tid = _db_with_tip()
+    few = _summary(_laps(2, per_lap=lambda i: [_z(brake_on_m=1000.0, loss_brake_s=0.05, loss_entry_s=0.0)]),
+                   [_ref()], laps_needed=1)
+    res = _follow(con, s, few)
+    chk = res["follow_through"][0]
+    assert chk["outcome"] == "not_judged" and "only 2 clean laps, and a verdict needs 3" in chk["line"]
+    tips.store_tips(con, s, res)
+    assert db.tip(con, tid)["status"] == "open"
+    assert db.tip_checks(con, tid)[0]["outcome"] == "not_judged"
+    assert _follow(con, s, _now(1000.0, 0.05))["follow_through"][0]["outcome"] == "done"    # 5 laps: judged
+
+
+# every tip's check sentence, the measure follow-through reads and the threshold it uses
+CHECKS = {
+    "brake_point_early": ("brake_on_m", "moves 10 m later, give or take 5 m"),
+    "brake_point_late_slow": ("brake_on_m", "moves 10 m earlier, give or take 5 m"),
+    "brake_point_late": ("brake_on_m", "moves 10 m earlier, give or take 5 m"),
+    "rise_time": ("rise_s", "rise time comes down to 0.30 s, give or take 0.05 s"),
+    "underbraking": ("peak", "peak brake reaches 80%, give or take 5% of that"),
+    "overbraking": ("peak", "peak brake comes down to 80%, give or take 5% of that"),
+    "abs": ("abs_share", "no more than 50% of your braking time"),
+    "release_cliff": ("cliff_share", "drop straight to zero on no more than 20% of clean laps"),
+    "release_short": ("release_m", "release takes 30 m, give or take 5 m"),
+    "trail_early_off": ("brake_off_to_min_m", "come off the brake 10 m later, give or take 5 m"),
+    "trail_overlap": ("overlap_m", "brake while turning for 30 m, give or take 5 m"),
+    "scatter": ("brake_on_sd_m", "spread is 8 m or less"),
+    "lockup_proxy": ("lockup_share", "no more than 20% of clean laps"),
+    "lockup_wheel": ("lockup_share", "no more than 20% of clean laps"),
+}
+TARGETS = {"brake_on_m": (1000.0, "m"), "rise_s": (0.30, "s"), "peak": (0.80, "brake"), "abs_share": (0.45, "share"),
+           "cliff_share": (0.0, "share"), "release_m": (30.0, "m"), "brake_off_to_min_m": (90.0, "m"),
+           "overlap_m": (30.0, "m"), "brake_on_sd_m": (8.0, "m"), "lockup_share": (0.0, "share")}
+
+
+def test_every_check_sentence_names_the_threshold_follow_through_uses():
+    assert set(CHECKS) == set(tips.TEMPLATES)
+    for variant, (measure, phrase) in CHECKS.items():
+        target, unit = TARGETS[measure]
+        data = dict(SAMPLE, t="10", **tips.check_data(measure, unit, target))
+        text, _ = tips.tip_text(variant, data, "high", "Against x.")
+        assert phrase in text, (variant, text)
+    # the thresholds those sentences name are the ones check_tip uses
+    assert tips.TOLERANCE["brake_on_m"] == tips.TOLERANCE["release_m"] == tips.TOLERANCE["overlap_m"] == 5.0
+    assert tips.TOLERANCE["brake_off_to_min_m"] == 5.0 and tips.TOLERANCE["rise_s"] == 0.05
+    assert tips.PEAK_TOLERANCE_FRAC == 0.05 and tips.TOLERANCE["abs_share"] == 0.05
+    assert tips.TOLERANCE["cliff_share"] == tips.TOLERANCE["lockup_share"] == 0.2
+    assert {"abs_share", "cliff_share", "lockup_share", "brake_on_sd_m", "coach_share"} <= set(
+        tips.UPPER_BOUND_MEASURES)
+    # every braking candidate's variant checks the measure it is stored with
+    s = _summary(_laps(per_lap=lambda i: [_early(i, rise_s=0.5)]), [_ref()])
+    for c in _pick(s)["candidates"]:
+        if c["source"] == "braking":
+            assert CHECKS[c["variant"]][0] == c["measure"], c["variant"]
+    # coach rule tips: the check sentence names the 40% share follow-through uses
+    res = _pick(_summary(_laps(), [_ref()]), tips.coach_candidates(_coach_laps("coasting", "C2", "S2Z1", 0.4)))
+    assert "checks that this shows on no more than 40% of your clean laps" in res["fix"]["text"]
+    assert tips.TOLERANCE["coach_share"] == 0.4
+
+
+def test_a_peak_tip_is_not_judged_when_the_reference_changed():
+    con, s, _ = _db_with_tip(metric="underbraking", measure="peak", unit="brake", own_value=0.6, target_value=0.8,
+                             tolerance=0.04, phase="brake", ref_id="OLD")
+    now = _summary(_laps(per_lap=lambda i: [_z(peak=0.75)]), [_ref()])
+    chk = _follow(con, s, now)["follow_through"][0]
+    assert chk["outcome"] == "not_judged" and tips.NOT_JUDGED_PEAK in chk["line"]
+    con.execute("UPDATE tips SET ref_id='R'")
+    assert _follow(con, s, now)["follow_through"][0]["outcome"] != "not_judged"
+
+
+def test_a_stored_tip_with_no_target_skips_only_that_tip():
+    con, s, _ = _db_with_tip(target_value=None)
+    db.save_tip(con, {"car": "Car", "track_config": "Track Road", "combo": "c", "session_id": 1, "role": "STOP",
+                      "source": "braking", "metric": "scatter", "zone_id": "S1Z1", "label": "S1 zone 1",
+                      "measure": "brake_on_sd_m", "unit": "m", "own_value": 11.0, "target_value": 8.0,
+                      "tolerance": 0.0, "direction": "down", "phase": "brake_entry", "phase_loss_s": 0.15,
+                      "text": "Old scatter tip.", "short_text": "use one brake marker every lap at S1 zone 1"})
+    logged = []
+    res = _follow(con, s, _now(1000.0, 0.05), log=logged.append)
+    assert [c["role"] for c in res["follow_through"]] == ["STOP"]
+    assert res["follow_through"][0]["outcome"] == "done"
+    assert any("no stored target" in x for x in logged)
+
+
+def test_a_session_with_its_ibt_gone_gives_no_follow_through_line_and_changes_nothing():
+    con, s, tid = _db_with_tip()
+    gone = {"skip_reason": "the session's .ibt file is no longer on disk", "clean_count": 0, "laps_needed": 3}
+    res = tips.pick(con, s, {"lap_id": "R"}, gone, None, conditions=OWN)
+    assert res["follow_through"] == [] and not res["computed"]
+    tips.store_tips(con, s, res)
+    assert db.tip(con, tid)["status"] == "open" and db.tip_checks(con, tid) == []
