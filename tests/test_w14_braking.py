@@ -127,14 +127,24 @@ def test_anchors_without_split_points_get_no_id(tmp_path):
 
 
 def test_zone_labels():
-    assert bk.zone_label("S3Z2", brake_on_m=1580.4) == "S3 zone 2 (1580 m)"
-    assert bk.zone_label("S3Z2") == "S3 zone 2"
-    assert bk.zone_label("S3Z2", user_name="Bus Stop", brake_on_m=1580) == "Bus Stop"
+    assert bk.zone_label("S5Z1", corner_m=3895.8, brake_on_m=3670.0) == "S5 zone 1 (corner at 3896 m)"
+    assert bk.zone_label("S3Z2", brake_on_m=1580.4) == "S3 zone 2"         # a brake point never goes in the label
+    assert bk.zone_label("S3Z2", user_name="Bus Stop", corner_m=1700) == "Bus Stop"
     assert bk.zone_label("Z3000") == "Braking on a straight at 3000 m"
-    anchors = [{"zone_id": "S1Z1", "user_name": None}, {"zone_id": "S2Z1", "user_name": "Hairpin"}]
-    zones = {"a": [{"zone_id": "S1Z1", "brake_on_m": 100.0}], "b": [{"zone_id": "S1Z1", "brake_on_m": 110.0}]}
+    anchors = [{"zone_id": "S1Z1", "user_name": None, "pos_m": 300.0},
+               {"zone_id": "S2Z1", "user_name": "Hairpin", "pos_m": 600.0}]
+    zones = {"a": [{"zone_id": "S1Z1", "brake_on_m": 100.0}, {"zone_id": "Z2000", "brake_on_m": 2004.0}],
+             "b": [{"zone_id": "S1Z1", "brake_on_m": 110.0}]}
     labels = bk.session_labels(anchors, zones, [{"zone_id": "S2Z1", "brake_on_m": 400.0}])
-    assert labels == {"S1Z1": "S1 zone 1 (105 m)", "S2Z1": "Hairpin"}
+    assert labels == {"S1Z1": "S1 zone 1 (corner at 300 m)", "S2Z1": "Hairpin",
+                      "Z2000": "Braking on a straight at 2004 m"}
+
+
+def test_zone_labels_never_change_with_where_you_brake():
+    anchors = [{"zone_id": "S5Z1", "user_name": None, "pos_m": 0.685 * 5687.3}]
+    early = bk.session_labels(anchors, {"a": [{"zone_id": "S5Z1", "brake_on_m": 3661.0}]})
+    late = bk.session_labels(anchors, {"a": [{"zone_id": "S5Z1", "brake_on_m": 3670.0}]})
+    assert early == late == {"S5Z1": "S5 zone 1 (corner at 3896 m)"}
 
 
 # ---------------------------------------------------------------- loss and reconciliation

@@ -15,7 +15,7 @@ G61_APP_URL = "https://garage61.net/app"
 
 # Bump when the template or the report's content changes. Reports with an older stamp are rebuilt the next
 # time they are opened from the app (never all at once).
-REPORT_VERSION = 8
+REPORT_VERSION = 9
 # A braking tip's mini trace is the corner zoom whose lap position is this close (fraction of a lap) to the tip
 # zone's corner. Same window corners.py uses to match detected corners to the saved corner map.
 TIP_ZOOM_MATCH = 0.02
@@ -239,6 +239,18 @@ def _next_from_fix(fix: dict | None) -> dict | None:
             "targets": [chip(float(tgt))] if chip and _fin(tgt) else []}
 
 
+def straight_zone_shown(zone_id, laps, clean_count) -> bool:
+    """Corner zones always show in the Braking panel. A straight-line zone (id Z<metres>) shows, and counts in the
+    zones total, only when it appears on at least braking.REPEAT_SHARE (60%) of clean laps; a zone seen on one lap
+    in traffic would otherwise count as if it happened every lap."""
+    from . import braking as bk
+    if bk._ZONE_ID.fullmatch(str(zone_id)):
+        return True
+    if not (_fin(laps) and _fin(clean_count) and float(clean_count) > 0):
+        return False
+    return float(laps) / float(clean_count) >= bk.REPEAT_SHARE
+
+
 def tips_view(result: dict | None, compare: dict | None = None) -> dict | None:
     """What the report shows from a tips.build result: follow-through lines, the FIX and STOP items (each with the
     index of its corner zoom for the mini trace, or None), the no-pick line, and the Braking panel rows (one per
@@ -267,7 +279,10 @@ def tips_view(result: dict | None, compare: dict | None = None) -> dict | None:
     m_ = lambda x: f"{float(x):.0f} m"
     s_ = lambda x: f"{float(x):.2f} s"
     rows = []
+    clean = summary.get("clean_count")
     for zid, m in metrics.items():
+        if not straight_zone_shown(zid, m.get("laps"), clean):
+            continue                          # a one-off lift or brake on a straight (traffic): no row, not in the total
         bp = m.get("brake_point") or {}
         d = bp.get("delta")
         bp_cell = _cell(f"{float(d):+.0f} m" if _fin(d) else None, None,

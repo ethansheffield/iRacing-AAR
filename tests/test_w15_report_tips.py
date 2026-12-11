@@ -2,6 +2,8 @@
 Synthetic zone dicts and tips results only; nothing reads an .ibt."""
 import re
 
+import pytest
+
 from markupsafe import escape
 
 from aar_lib import report, tips
@@ -49,8 +51,8 @@ def _panel(html):
     return p[:p.index("</section>")]
 
 
-def test_version_is_8():
-    assert report.REPORT_VERSION == 8
+def test_version_is_9():
+    assert report.REPORT_VERSION == 9
 
 
 def test_report_renders_tips_cards_follow_through_note_and_panel(tmp_path):
@@ -171,3 +173,27 @@ def test_no_pick_hides_old_coach_cards_that_fail_the_60_percent_rule(tmp_path):
     passes = dict(fails, fix={"corner": "C2", "flag_id": "coasting", "title": "Old coach fix", "text": "old"})
     html = _html(tmp_path, tips=res, coach=passes)
     assert "Old coach fix" in html and "Old coach stop" not in html
+
+
+def _with_straight(lap_has_it):
+    from test_w14_tips import _z
+    laps = _laps(per_lap=lambda i: [_early(i)] + ([_z("Z1340", 1344.0, tip_eligible=False, loss_brake_s=0.08,
+                                                       loss_entry_s=0.04)] if lap_has_it(i) else []))
+    s = _summary(laps, [_ref()], labels={"S1Z1": "Turn 1", "Z1340": "Braking on a straight at 1344 m"})
+    res = tips.pick(None, None, {"lap_id": "R", "lap_time_s": 99.5}, s, [], conditions=OWN)
+    res["zones_summary"] = s
+    return res
+
+
+def test_a_one_lap_straight_zone_is_not_shown_or_counted():
+    v = report.tips_view(_with_straight(lambda i: i == 3))            # 1 of 5 clean laps
+    assert [r["zone_id"] for r in v["rows"]] == ["S1Z1"]
+    assert v["zones_s"] == pytest.approx(0.15)                          # the straight's 0.12 s is not added
+    assert report.straight_zone_shown("Z1340", 1, 5) is False
+    assert report.straight_zone_shown("S1Z1", 1, 5) is True             # corner zones always show
+
+
+def test_a_straight_zone_on_most_laps_is_shown_and_counted():
+    v = report.tips_view(_with_straight(lambda i: i != 0))            # 4 of 5 clean laps
+    assert {r["zone_id"] for r in v["rows"]} == {"S1Z1", "Z1340"}
+    assert v["zones_s"] == pytest.approx(0.15 + 0.12)

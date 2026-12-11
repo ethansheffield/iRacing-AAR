@@ -49,6 +49,10 @@ LOSS_DROP_S = 0.02            # the phase loss has to drop at least this much to
 TOLERANCE = {"brake_on_m": 5.0, "overlap_m": 5.0, "brake_off_to_min_m": 5.0, "release_m": 5.0, "rise_s": 0.05,
              "abs_share": 0.05, "cliff_share": 0.2, "lockup_share": 0.2, "brake_on_sd_m": 0.0, "coach_share": 0.4}
 PEAK_TOLERANCE_FRAC = 0.05    # peak: 5% of the target peak
+TOLERANCE_MAX_SHARE_OF_MOVE = 0.5   # the tolerance is never more than this share of the move the tip asks for, so
+                                    # staying put can never pass (Ethan, 2026-12-11)
+TOLERANCE_STEP = {"m": 0.1, "bar": 0.1, "s": 0.01, "share": 0.001, "brake": 0.001}   # rounded down to this, so the
+                                    # check sentence shows exactly the number follow-through uses
 UPPER_BOUND_MEASURES = ("brake_on_sd_m", "cliff_share", "lockup_share", "coach_share", "abs_share")
                               # done at or under target plus tolerance
 RELEASE_DEFAULT_M = 20.0      # release target when the reference has no release distance
@@ -585,20 +589,91 @@ def direction_of(measure, own, target) -> str | None:
     return None
 
 
-def check_data(measure, unit, target) -> dict:
+_MEASURE_UNIT = {"brake_on_m": "m", "overlap_m": "m", "brake_off_to_min_m": "m", "release_m": "m",
+                 "brake_on_sd_m": "m", "rise_s": "s", "abs_share": "share", "cliff_share": "share",
+                 "lockup_share": "share", "coach_share": "share"}
+
+
+def tolerance_for(measure, unit, own, target) -> float:
+    """The tolerance follow-through uses for one tip: the usual one for its measure (TOLERANCE, or 5% of the target
+    for peak), but never more than half the move the tip asks for (own to target), rounded down to TOLERANCE_STEP.
+    Staying at your own value is then always further from the target than the tolerance, so it never passes.
+    Works the same for tips stored before this rule (it needs only the stored own and target values)."""
+    if measure == "peak":
+        base = PEAK_TOLERANCE_FRAC * abs(float(target)) if _fin(target) else 0.0
+    else:
+        base = float(TOLERANCE.get(measure, 0.0))
+    if _fin(own) and _fin(target):
+        base = min(base, TOLERANCE_MAX_SHARE_OF_MOVE * abs(float(own) - float(target)))
+    step = TOLERANCE_STEP.get(unit or _MEASURE_UNIT.get(measure) or "m", 0.1)
+    return round(np.floor(base / step + 1e-9) * step, 6)
+
+
+def _num1(x: float) -> str:
+    """At most one decimal, none when whole: 2.2, 5, 47.5."""
+    return f"{float(x):.1f}".removesuffix(".0")
+
+
+def check_data(measure, unit, target, own=None) -> dict:
     """{tgt, tol, lim} for a tip's check sentence, in the tip's units: the target, the tolerance follow-through
-    uses for this measure, and target plus tolerance (the most an upper-bound measure may be to count as done)."""
+    uses (tolerance_for, so the sentence and the check always agree), and target plus tolerance (the most an
+    upper-bound measure may be to count as done)."""
     if not _fin(target):
         return {"tgt": "", "tol": "", "lim": ""}
-    target, tol = float(target), float(TOLERANCE.get(measure, 0.0))
+    target = float(target)
+    tol = tolerance_for(measure, unit, own, target)
     if measure == "peak":
-        tgt = f"{_m(target * 100)}%" if unit == "brake" else f"{_m(target)} bar"
-        return {"tgt": tgt, "tol": f"{_m(PEAK_TOLERANCE_FRAC * 100)}% of that", "lim": tgt}
+        if unit == "brake":
+            return {"tgt": f"{_m(target * 100)}%", "tol": f"{_num1(tol * 100)} points", "lim": f"{_m(target * 100)}%"}
+        return {"tgt": f"{_m(target)} bar", "tol": f"{_num1(tol)} bar", "lim": f"{_m(target)} bar"}
     if unit == "share":
-        return {"tgt": _m(target * 100), "tol": _m(tol * 100), "lim": _m((target + tol) * 100)}
+        return {"tgt": _num1(target * 100), "tol": _num1(tol * 100), "lim": _num1((target + tol) * 100)}
     if unit == "s":
         return {"tgt": _s2(target), "tol": _s2(tol), "lim": _s2(target + tol)}
-    return {"tgt": _m(target), "tol": _m(tol), "lim": _m(target + tol)}
+    return {"tgt": _m(target), "tol": _num1(tol), "lim": _num1(target + tol)}
+
+
+# which template's check sentence a stored tip gets, by its measure (and direction where two read differently)
+_CHECK_VARIANT = {("brake_on_m", "up"): "brake_point_early", ("brake_on_m", "down"): "brake_point_late",
+                  ("peak", "up"): "underbraking", ("peak", "down"): "overbraking", "rise_s": "rise_time",
+                  "abs_share": "abs", "cliff_share": "release_cliff", "release_m": "release_short",
+                  "brake_off_to_min_m": "trail_early_off", "overlap_m": "trail_overlap", "brake_on_sd_m": "scatter",
+                  "lockup_share": "lockup_wheel"}
+
+
+def check_sentence(measure, unit, own, target, direction=None) -> str | None:
+    """The check sentence for a tip from its measure, unit, own and target values, the same sentence its wording
+    template gives when the tip is made. None when it cannot be built."""
+    if not (_fin(own) and _fin(target)):
+        return None
+    direction = direction or direction_of(measure, own, target)
+    data = check_data(measure, unit, target, own)
+    if measure == "coach_share":
+        return fill(COACH_CHECK, data)
+    variant = _CHECK_VARIANT.get((measure, direction)) or _CHECK_VARIANT.get(measure)
+    if not variant:
+        return None
+    return fill(TEMPLATES[variant]["check"], dict(data, t=_m(abs(float(own) - float(target)))))
+
+
+def restated(tip: dict, summary: dict | None, old_value=None) -> dict:
+    """A stored tip as this session shows it: the zone label of this session (labels name the corner's map
+    position, so an older label with a brake point in it is replaced) and its check sentence rebuilt with today's
+    tolerance rule, so a repeated tip and its follow-through line say exactly what is checked. Pure."""
+    t = dict(tip)
+    new = ((summary or {}).get("labels") or {}).get(t.get("zone_id"))
+    old = t.get("label")
+    if new and old and new != old:
+        t["text"] = str(t.get("text") or "").replace(old, new)
+        t["short_text"] = str(t.get("short_text") or "").replace(old, new)
+        t["label"] = new
+    own = old_value if _fin(old_value) else t.get("own_value")
+    sent = check_sentence(t.get("measure"), t.get("unit"), own, t.get("target_value"), t.get("direction"))
+    text = str(t.get("text") or "")
+    i = text.rfind("The next report checks")
+    if sent and i >= 0:
+        t["text"] = _clean_text(text[:i] + sent)
+    return t
 
 
 def _spread_ok(delta, sd) -> bool:
@@ -781,7 +856,7 @@ def word(c: dict, cond: dict) -> tuple[str, str]:
     if c["source"] == "braking":
         data = dict(c["data"], ref=cond.get("ref_noun") or "the reference",
                     ref_pos=cond.get("ref_pos") or "the reference's", s=_s2(c.get("seconds") or 0.0),
-                    **check_data(c.get("measure"), c.get("unit"), c.get("target_value")))
+                    **check_data(c.get("measure"), c.get("unit"), c.get("target_value"), c.get("own_value")))
         return tip_text(c["variant"], data, level, against)
     text = c.get("flag_text") or ""
     if cond.get("ref_kind") == "own":
@@ -789,7 +864,8 @@ def word(c: dict, cond: dict) -> tuple[str, str]:
     parts = [against, f"{c['corner']}: {text}"]
     if level != "high":
         parts.append(TRY_SUFFIX.format(level=level))
-    parts.append(fill(COACH_CHECK, check_data(c.get("measure"), c.get("unit"), c.get("target_value"))))
+    parts.append(fill(COACH_CHECK, check_data(c.get("measure"), c.get("unit"), c.get("target_value"),
+                                              c.get("own_value"))))
     title = coach._FIX_TITLES.get(c["flag"]) or c["flag"].replace("_", " ")
     short = f"{title[0].lower()}{title[1:]} at {c['corner']}"
     return _clean_text(" ".join(parts)), _clean_text(short)
@@ -1078,8 +1154,10 @@ def check_tip(tip: dict, summary: dict, coach_cands: list[dict] | None, cond: di
     direction): the status is left as it is and the tip is carried to the next session. Else progress =
     (old - now) / (old - target) on absolute values, in the direction stored with the tip. Track temp never holds a
     check back (Ethan, 2026-12-11). Moved (progress >= MOVING_PROGRESS or within tolerance) but the phase loss did
-    not drop by LOSS_DROP_S: retired (Ethan change 3). Else done (progress >= 1 or within tolerance), moving, or not
-    yet."""
+    not drop by LOSS_DROP_S: retired (Ethan change 3). Else done (progress >= 1 or within tolerance_for, never
+    more than half the asked move), moving, or not yet. The stored text is restated first (this session's zone
+    label, the check sentence with the tolerance used here)."""
+    tip = restated(tip, summary, old_value)
     short = tip.get("short_text") or "the last tip"
     base = {"tip_id": tip.get("tip_id"), "role": tip.get("role"), "zone_id": tip["zone_id"], "label": tip.get("label"),
             "metric": tip.get("metric"), "source": tip.get("source"), "measure": tip.get("measure"),
@@ -1108,9 +1186,7 @@ def check_tip(tip: dict, summary: dict, coach_cands: list[dict] | None, cond: di
     span = old_value - target
     if (direction == "down" and span < -1e-9) or (direction == "up" and span > 1e-9):
         return not_judged(NOT_JUDGED_DIRECTION)
-    tol = TOLERANCE.get(tip.get("measure"), 0.0)
-    if tip.get("measure") == "peak":
-        tol = PEAK_TOLERANCE_FRAC * abs(target)
+    tol = tolerance_for(tip.get("measure"), tip.get("unit"), old_value, target)
     if tip.get("measure") in UPPER_BOUND_MEASURES:
         within = now <= target + tol
     else:
@@ -1187,8 +1263,7 @@ def store_tips(con, session: dict, result: dict) -> list[int]:
             "zone_id": item["zone_id"], "label": item["label"], "measure": item["measure"], "unit": item["unit"],
             "own_value": item["own_value"], "target_value": item["target_value"],
             "direction": item.get("direction"),
-            "tolerance": (PEAK_TOLERANCE_FRAC * abs(item["target_value"]) if item["measure"] == "peak"
-                          and _fin(item["target_value"]) else TOLERANCE.get(item["measure"])),
+            "tolerance": tolerance_for(item["measure"], item["unit"], item["own_value"], item["target_value"]),
             "phase": item["phase"], "phase_loss_s": item["phase_s"],
             "net_loss_s": item["net_s"], "track_temp_c": cond.get("own_temp_c"), "wetness": cond.get("own_wetness"),
             "ref_id": result.get("ref_id"), "ref_label": cond.get("ref_label"), "ref_temp_c": cond.get("ref_temp_c"),

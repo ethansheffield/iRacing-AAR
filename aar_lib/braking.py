@@ -292,15 +292,17 @@ def zone_anchors(tracks_dir, track_slug: str, track_length_m: float, sector_star
     return sorted(out, key=lambda a: a["pos_m"])
 
 
-def zone_label(zone_id: str, *, user_name: str | None = None, brake_on_m: float | None = None) -> str:
+def zone_label(zone_id: str, *, user_name: str | None = None, brake_on_m: float | None = None,
+               corner_m: float | None = None) -> str:
     """Display label of a zone. Never used as a key. A driver-entered corner name wins; otherwise
-    'S3 zone 2 (1580 m)' with the brake point (the session's median when given). A zone with no corner (id
-    Z<metres>) reads 'Braking on a straight at 1580 m'."""
+    'S5 zone 1 (corner at 3896 m)' with the corner's position from the track map (the anchor, so it never changes
+    from session to session; brake point distances appear only in tip text and the target chip). A zone with no
+    corner (id Z<metres>) reads 'Braking on a straight at 1580 m' (its brake point, the only position it has)."""
     if user_name:
         return user_name
     m = _ZONE_ID.fullmatch(str(zone_id))
     if m:
-        where = f" ({int(round(brake_on_m))} m)" if brake_on_m is not None and np.isfinite(brake_on_m) else ""
+        where = f" (corner at {int(round(corner_m))} m)" if corner_m is not None and np.isfinite(corner_m) else ""
         return f"S{m[1]} zone {m[2]}{where}"
     at = brake_on_m if brake_on_m is not None else float(str(zone_id).lstrip("Z") or 0)
     return f"Braking on a straight at {int(round(at))} m"
@@ -308,17 +310,18 @@ def zone_label(zone_id: str, *, user_name: str | None = None, brake_on_m: float 
 
 def session_labels(anchors: list[dict], zones_by_lap: dict[str, list[dict]],
                    ref_zones: list[dict] | None = None) -> dict[str, str]:
-    """{zone_id: label} for one session: the median brake point over its clean laps (the reference's when the
-    session has none for that zone)."""
+    """{zone_id: label} for one session: corner zones by their track map position (anchor pos_m), straight-line
+    zones by the median brake point over its clean laps (the reference's when the session has none)."""
     names = {a["zone_id"]: a["user_name"] for a in anchors}
+    corner_at = {a["zone_id"]: a.get("pos_m") for a in anchors}
     ons: dict[str, list[float]] = {}
     for zs in zones_by_lap.values():
         for z in zs:
             ons.setdefault(z["zone_id"], []).append(z["brake_on_m"])
     for z in ref_zones or []:
         ons.setdefault(z["zone_id"], [z["brake_on_m"]])
-    return {zid: zone_label(zid, user_name=names.get(zid), brake_on_m=float(np.median(v)))
-            for zid, v in ons.items()}
+    return {zid: zone_label(zid, user_name=names.get(zid), brake_on_m=float(np.median(v)),
+                            corner_m=corner_at.get(zid)) for zid, v in ons.items()}
 
 
 def corner_points(dist_m: np.ndarray, speed_ms: np.ndarray, corners: list[tuple[str, float]],

@@ -544,8 +544,8 @@ CHECKS = {
     "brake_point_late_slow": ("brake_on_m", "moves 10 m earlier, give or take 5 m"),
     "brake_point_late": ("brake_on_m", "moves 10 m earlier, give or take 5 m"),
     "rise_time": ("rise_s", "rise time comes down to 0.30 s, give or take 0.05 s"),
-    "underbraking": ("peak", "peak brake reaches 80%, give or take 5% of that"),
-    "overbraking": ("peak", "peak brake comes down to 80%, give or take 5% of that"),
+    "underbraking": ("peak", "peak brake reaches 80%, give or take 4 points"),
+    "overbraking": ("peak", "peak brake comes down to 80%, give or take 4 points"),
     "abs": ("abs_share", "no more than 50% of your braking time"),
     "release_cliff": ("cliff_share", "drop straight to zero on no more than 20% of clean laps"),
     "release_short": ("release_m", "release takes 30 m, give or take 5 m"),
@@ -616,3 +616,76 @@ def test_a_session_with_its_ibt_gone_gives_no_follow_through_line_and_changes_no
     assert res["follow_through"] == [] and not res["computed"]
     tips.store_tips(con, s, res)
     assert db.tip(con, tid)["status"] == "open" and db.tip_checks(con, tid) == []
+
+
+# ---------------------------------------------------------------- staying put never passes (Daytona 488 review)
+
+STORED_488 = dict(
+    zone_id="S1Z1", label="S5 zone 1 (3670 m)", own_value=3670.0, target_value=3665.5, tolerance=5.0,
+    direction="down", ref_id="G", ref_label="Soren Broby's lap", ref_temp_c=None,
+    text="Against Soren Broby's lap, track temp unknown. S5 zone 1 (3670 m): you brake 9 m after Soren Broby and "
+         "reach the apex 32 km/h slower. Next session, try braking about 4 m earlier and letting the car roll into "
+         "the corner. The next report checks that your brake point moves 4 m earlier, give or take 5 m.",
+    short_text="brake 4 m earlier into S5 zone 1 (3670 m)")
+
+
+def test_tolerance_is_never_more_than_half_the_asked_move():
+    assert tips.tolerance_for("brake_on_m", "m", 3670.0, 3665.5) == pytest.approx(2.2)       # half 2.25, rounded down
+    assert tips.tolerance_for("brake_on_m", "m", 990.0, 1000.0) == 5.0                       # usual 5 m is smaller
+    assert tips.tolerance_for("abs_share", "share", 0.50, 0.45) == pytest.approx(0.025)
+    assert tips.tolerance_for("lockup_share", "share", 0.2, 0.0) == pytest.approx(0.1)
+    assert tips.tolerance_for("peak", "brake", 0.6, 0.8) == pytest.approx(0.04)
+    for measure in list(tips.TOLERANCE) + ["peak"]:
+        for own, target in ((100.0, 99.0), (0.5, 0.45), (0.2, 0.0), (8.3, 8.0), (3670.0, 3665.5), (0.3, 0.42)):
+            tol = tips.tolerance_for(measure, None, own, target)
+            assert abs(own - target) > tol, (measure, own, target, tol)                    # staying put is outside
+
+
+def test_staying_put_never_passes_a_brake_point_tip_and_the_stored_488_text_is_restated():
+    con, s, tid = _db_with_tip(**STORED_488)
+    now = _summary(_laps(per_lap=lambda i: [_z(brake_on_m=3670.0, loss_brake_s=0.15, loss_entry_s=0.0)]),
+                   [_ref(brake_on_m=3661.0)], labels={"S1Z1": "S5 zone 1 (corner at 3896 m)"})
+    res = _follow(con, s, now, cond=G61)
+    chk = res["follow_through"][0]
+    assert chk["outcome"] == "not_yet" and chk["progress"] == pytest.approx(0.0)
+    assert res["lines"][0] == ("Last time: brake 4 m earlier into S5 zone 1 (corner at 3896 m). It hasn't moved yet, "
+                               "so it's still the one thing to work on.")
+    text = res["fix"]["text"]
+    assert res["fix"]["repeat"] and res["fix"]["label"] == "S5 zone 1 (corner at 3896 m)"
+    assert "S5 zone 1 (corner at 3896 m): you brake 9 m after Soren Broby" in text
+    assert text.endswith("The next report checks that your brake point moves 4 m earlier, give or take 2.2 m.")
+    assert "(3670 m)" not in text and "give or take 5 m" not in text
+    # moving 4 m earlier is within 2.2 m of the target: done
+    moved = _summary(_laps(per_lap=lambda i: [_z(brake_on_m=3666.0, loss_brake_s=0.05, loss_entry_s=0.0)]),
+                     [_ref(brake_on_m=3661.0)])
+    assert _follow(con, s, moved, cond=G61)["follow_through"][0]["outcome"] == "done"
+
+
+def test_staying_put_never_passes_an_abs_tip():
+    res = _pick(_abs_summary(0.50, 0.70), cond=G61)
+    assert res["fix"]["target_value"] == pytest.approx(0.45)
+    assert "no more than 47.5% of your braking time" in res["fix"]["text"]       # 45% plus 2.5 points
+    con, s, _ = _db_with_tip(metric="abs", measure="abs_share", unit="share", own_value=0.50, target_value=0.45,
+                             direction="down", phase="brake", phase_loss_s=0.1)
+    same = _follow(con, s, _abs_summary(0.50, 0.70), cond=G61)["follow_through"][0]
+    assert same["outcome"] == "not_yet"
+    less = _follow(con, s, _abs_summary(0.47, 0.70, loss=0.05), cond=G61)["follow_through"][0]
+    assert less["outcome"] == "done"
+
+
+def _lockups(n_flagged, n=10, loss=0.1):
+    return _summary(_laps(n, per_lap=lambda i: [_z(lockup_flag=int(i < n_flagged), loss_brake_s=loss)]), [_ref()])
+
+
+def test_staying_put_never_passes_a_lockup_tip():
+    res = _pick(_lockups(7))                                   # locks on 7 of 10 clean laps (a tip needs 60%)
+    stop = res["stop"]
+    assert stop["metric"] == "lockup" and stop["own_value"] == pytest.approx(0.7)
+    assert "checks that it happens on no more than 20% of clean laps" in stop["text"]
+    con, s, _ = _db_with_tip(role="STOP", metric="lockup", measure="lockup_share", unit="share", own_value=0.7,
+                             target_value=0.0, direction="down", phase="brake", phase_loss_s=0.1)
+    assert _follow(con, s, _lockups(7))["follow_through"][0]["outcome"] == "not_yet"
+    assert _follow(con, s, _lockups(2, loss=0.05))["follow_through"][0]["outcome"] == "done"
+    # a tip asking for a small move gets a tolerance under half of it
+    assert tips.check_sentence("lockup_share", "share", 0.25, 0.0) == (
+        "The next report checks that it happens on no more than 12.5% of clean laps.")

@@ -25,7 +25,7 @@ trend vs previous sessions on the same car and track, and one fix / one stop / n
 | 13. Braking suite: braking metrics 1 to 9 per zone (task 5) | `tests/test_w14_braking.py` | Done and wired into the report (task 7) |
 | 14. Braking suite: ranking (coach rules compete by seconds), confidence, follow-through (task 6) | `tests/test_w14_tips.py` | Done and wired into the report (task 7) |
 | 15. Braking suite: report wiring, coach row tips, Braking panel, report v7, now v8 (task 7) | `tests/test_w15_report_tips.py` | Done (needs your pytest run and a visual check in the app) |
-| 16. Braking suite: final review (task 8) and its fixes | `tests/test_w14_tips.py`, `tests/test_w14_braking.py`, `tests/test_w15_report_tips.py` | Review findings fixed (not judged follow-through, rows kept on a partial rebuild, ABS direction, no cross-rig coach overbraking, check sentences, start/finish zones, old coach cards by the 60% rule, report v8); needs your pytest run |
+| 16. Braking suite: final review (task 8) and its fixes | `tests/test_w14_tips.py`, `tests/test_w14_braking.py`, `tests/test_w15_report_tips.py` | Review findings fixed (not judged follow-through, rows kept on a partial rebuild, ABS direction, no cross-rig coach overbraking, check sentences, start/finish zones, old coach cards by the 60% rule, report v8). Daytona race review: tolerance never more than half the asked move, one-off straight-line zones hidden, labels by corner map position (report v9); needs your pytest run |
 
 Run order and parallelism: see `workers/README.md`.
 
