@@ -17,9 +17,10 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import json
 import re
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -59,7 +60,8 @@ def file_meta(t: ibt_mod.IBT) -> dict:
     idx = d.get("DriverCarIdx", 0)
     me = next((x for x in drivers if x.get("CarIdx") == idx), drivers[idx] if idx < len(drivers) else {})
     sessions = (si.get("SessionInfo") or {}).get("Sessions") or []
-    snum = int(t.channel("SessionNum")[0]) if t.channel("SessionNum") is not None and t.record_count else 0
+    sn = t.channel("SessionNum", 0, 1) if t.record_count else None
+    snum = int(sn[0]) if sn is not None else 0
     sess = next((s for s in sessions if s.get("SessionNum") == snum), sessions[0] if sessions else {})
     stype = SESSION_TYPES.get(str(sess.get("SessionType", "")).lower(), str(sess.get("SessionType") or "Session").title())
     sectors = [float(s["SectorStartPct"]) for s in (si.get("SplitTimeInfo") or {}).get("Sectors", [])] or [0.0]
@@ -103,22 +105,33 @@ def _cross_time(st, pct, lo, hi, target) -> float | None:
 
 
 def laps_from_file(path: str | Path) -> FileLaps:
+    """Read a file's lap summary. The telemetry itself is memory-mapped and released before returning."""
     t = ibt_mod.read(path)
+    try:
+        return _laps_from_ibt(t, path)
+    finally:
+        t.close()
+
+
+def _laps_from_ibt(t: ibt_mod.IBT, path: str | Path) -> FileLaps:
     meta = file_meta(t)
     key = meta["session_key"] or "file-" + hashlib.sha1(Path(path).name.encode()).hexdigest()[:10]
     out = FileLaps(str(path), key, meta)
     if t.record_count < 120:
         return out
-    lap, pct, st = t.channel("Lap"), t.channel("LapDistPct"), t.channel("SessionTime")
-    surf = t.channel("PlayerTrackSurface")
-    inc = t.channel("PlayerCarMyIncidentCount")
-    pit = t.channel("OnPitRoad")
-    last = t.channel("LapLastLapTime")
-    fuel = t.channel("FuelLevel")
-    ttemp, atemp = t.channel("TrackTempCrew"), t.channel("AirTemp")
+    ch = t.channels(["Lap", "LapDistPct", "SessionTime", "PlayerTrackSurface", "PlayerCarMyIncidentCount",
+                     "OnPitRoad", "LapLastLapTime", "FuelLevel", "TrackTempCrew", "AirTemp"])
+    lap, pct, st = ch.get("Lap"), ch.get("LapDistPct"), ch.get("SessionTime")
+    surf = ch.get("PlayerTrackSurface")
+    inc = ch.get("PlayerCarMyIncidentCount")
+    pit = ch.get("OnPitRoad")
+    last = ch.get("LapLastLapTime")
+    fuel = ch.get("FuelLevel")
+    ttemp, atemp = ch.get("TrackTempCrew"), ch.get("AirTemp")
 
     # lap starts: counter +1 with a 1 -> 0 wrap
-    starts = [i for i in range(1, len(lap)) if lap[i] == lap[i - 1] + 1 and pct[i - 1] > 0.9 and pct[i] < 0.1]
+    wrap = (lap[1:] == lap[:-1] + 1) & (pct[:-1] > 0.9) & (pct[1:] < 0.1)
+    starts = (np.flatnonzero(wrap) + 1).tolist()
     for a, b in zip(starts, starts[1:]):
         if lap[b - 1] != lap[a]:
             continue                                        # reset/tow inside the lap
@@ -153,34 +166,57 @@ def laps_from_file(path: str | Path) -> FileLaps:
             "fuel_level": float(fuel[a]) if fuel is not None else None,
             "fuel_used": float(fuel[a] - fuel[b - 1]) if fuel is not None else None,
         })
-    out._ibt = t
     return out
 
 
 def lap_frame(t: ibt_mod.IBT, a: int, b: int) -> pd.DataFrame:
-    """One lap's telemetry with Garage 61 CSV column names, so the existing analysis reads it unchanged."""
+    """One lap's telemetry with Garage 61 CSV column names, so the existing analysis reads it unchanged.
+    Only rows a..b of the file are read."""
     cols = {}
     for name in LAP_CHANNELS:
-        c = t.channel(name)
+        c = t.channel(name, a, b)
         if c is not None:
-            cols[name] = c[a:b]
-    abs_ = t.channel("BrakeABSactive")
+            cols[name] = c
+    abs_ = t.channel("BrakeABSactive", a, b)
     if abs_ is not None:
-        cols["ABSActive"] = abs_[a:b].astype(int)
-    surf = t.channel("PlayerTrackSurface")
+        cols["ABSActive"] = abs_.astype(int)
+    surf = t.channel("PlayerTrackSurface", a, b)
     if surf is not None:
-        cols["PositionType"] = np.vectorize(lambda v: SURFACE_TO_POSITION.get(int(v), 0))(surf[a:b])
+        pos = np.zeros(len(surf), dtype=int)                  # unknown surfaces -> 0
+        for k, v in SURFACE_TO_POSITION.items():
+            pos[surf == k] = v
+        cols["PositionType"] = pos
     for corner in ("LF", "RF", "LR", "RR"):
         for ch in CORNER_CHANNELS:
-            c = t.channel(f"{corner}{ch}")
+            c = t.channel(f"{corner}{ch}", a, b)
             if c is not None:
-                cols[f"{corner}{ch}"] = c[a:b]
-    df = pd.DataFrame(cols)
-    # one extra sample of the next lap, like the website export (the loader trims it)
-    return df
+                cols[f"{corner}{ch}"] = c
+    return pd.DataFrame(cols)
+
+
+def summary_to_json(fl: FileLaps) -> str:
+    """Compact per-file lap summary, stored in the database so a session group can be rebuilt without
+    reading the (large) .ibt file again."""
+    meta = dict(fl.meta)
+    meta["start"] = meta["start"].isoformat() if meta.get("start") else None
+    return json.dumps({"v": 1, "session_key": fl.session_key, "meta": meta, "laps": fl.laps}, default=str)
+
+
+def summary_from_json(path: str | Path, text: str | None) -> FileLaps | None:
+    try:
+        d = json.loads(text or "")
+        if d.get("v") != 1:
+            return None
+        meta = d["meta"]
+        meta["start"] = datetime.fromisoformat(meta["start"]) if meta.get("start") else None
+        return FileLaps(str(path), d["session_key"], meta, d["laps"])
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def safe(text: str) -> str:
+    """Filename-safe text. Lossy (':' and '?' become '_', ' - ' becomes ' _ '), so real car and track names
+    travel in the session export's Car and Track columns, never back out of a filename."""
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(text or "")).replace(" - ", " _ ").strip() or "unknown"
 
 
@@ -201,7 +237,8 @@ def build_group(files: list[FileLaps], driver_name: str, out_dir: str | Path) ->
     rows = []
     for run, f in enumerate(files, start=1):
         for l in f.laps:
-            r = {"Run": run, "Lap": 0 if l["pit_out"] else l["lap"], "Lap time": l["lap_time_s"],
+            r = {"Car": meta["car"], "Track": meta["track"],
+                 "Run": run, "Lap": 0 if l["pit_out"] else l["lap"], "Lap time": l["lap_time_s"],
                  "Started at": l["started_at"], "Driver": driver_name, "Clean": int(l["clean"]),
                  "Pit in": int(l["pit_in"]), "Pit out": int(l["pit_out"]), "Track temp": l["track_temp"],
                  "Air temperature": l["air_temp"], "Fuel level": l["fuel_level"], "Fuel used": l["fuel_used"]}
@@ -223,8 +260,11 @@ def build_group(files: list[FileLaps], driver_name: str, out_dir: str | Path) ->
     pool = clean or cands
     if pool:
         f, l = min(pool, key=lambda c: c[1]["lap_time_s"])
-        t = getattr(f, "_ibt", None) or ibt_mod.read(f.path)
-        df = lap_frame(t, l["start_idx"], l["end_idx"])
+        t = ibt_mod.read(f.path)                       # only the best lap's rows are read
+        try:
+            df = lap_frame(t, l["start_idx"], l["end_idx"])
+        finally:
+            t.close()
         lap_id = f"ibt-{tag}-R{files.index(f) + 1}L{l['lap']}"
         name = (f"iRacing - {safe(driver_name)} - {safe(meta['car'])} - {safe(meta['track'])} - "
                 f"{lap_label(l['lap_time_s'])} - {lap_id}.csv.gz")

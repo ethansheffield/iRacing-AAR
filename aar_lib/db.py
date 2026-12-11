@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
@@ -19,6 +20,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   track_temp REAL, air_temp REAL,
   created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_sessions_combo_started ON sessions(combo, started_at);
 
 CREATE TABLE IF NOT EXISTS session_files (
   session_id INTEGER PRIMARY KEY REFERENCES sessions(id),
@@ -30,6 +32,7 @@ CREATE TABLE IF NOT EXISTS session_laps (
   run INTEGER, lap_no INTEGER, lap_time_s REAL, started_at TEXT,
   PRIMARY KEY (session_id, run, lap_no)
 );
+CREATE INDEX IF NOT EXISTS idx_session_laps_time ON session_laps(lap_time_s);
 
 CREATE TABLE IF NOT EXISTS laps (
   id INTEGER PRIMARY KEY,
@@ -41,6 +44,8 @@ CREATE TABLE IF NOT EXISTS laps (
   run INTEGER, lap_no INTEGER,
   created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_laps_session_own_time ON laps(session_id, is_own, lap_time_s);
+CREATE INDEX IF NOT EXISTS idx_laps_combo_own ON laps(combo, is_own);
 
 CREATE TABLE IF NOT EXISTS lap_corners (
   lap_id TEXT NOT NULL, ref_lap_id TEXT NOT NULL, corner_name TEXT NOT NULL,
@@ -71,27 +76,108 @@ CREATE TABLE IF NOT EXISTS focus_blocks (
 """
 
 
+def cutoff_date(recent_days: float | None) -> str | None:
+    """YYYY-MM-DD of the oldest day that still counts as recent, or None when there is no limit."""
+    if not recent_days:
+        return None
+    from datetime import timedelta
+    return (datetime.now(timezone.utc) - timedelta(days=recent_days)).strftime("%Y-%m-%d")
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def connect(path: str | Path) -> sqlite3.Connection:
-    if str(path) != ":memory:":
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(path, timeout=30, check_same_thread=False)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA foreign_keys = ON")
-    if str(path) != ":memory:":
-        con.execute("PRAGMA journal_mode=WAL")       # the app reads while background work writes
+_READY: set[str] = set()          # database files whose schema is already set up in this process
+_READY_LOCK = threading.Lock()
+
+
+def _init_schema(con) -> None:
     con.executescript(SCHEMA)
     cols = {r[1] for r in con.execute("PRAGMA table_info(sessions)")}
     if "hidden" not in cols:
         con.execute("ALTER TABLE sessions ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
     if "source" not in cols:
         con.execute("ALTER TABLE sessions ADD COLUMN source TEXT")
-    if con.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 0:
+    row = con.execute("SELECT MAX(version) FROM schema_version").fetchone()
+    if row[0] is None:
         con.execute("INSERT INTO schema_version VALUES (?)", (SCHEMA_VERSION,))
+    elif row[0] < 3:
+        repair_names(con)                              # v3: undo names mangled by the old .ibt import
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ibt_files'").fetchone():
+            # files that failed on the old ASCII session-info fallback ('UserName: ? ?') get read again
+            con.execute("DELETE FROM ibt_files WHERE status='error' AND error LIKE '%Error%'")
+        con.execute("UPDATE schema_version SET version=?", (SCHEMA_VERSION,))
     con.commit()
+
+
+# ---------- name repair (schema v3) ----------
+
+def _combo(car: str | None, track: str | None) -> str | None:
+    from .loaders import slug
+    return f"{slug(car)}__{slug(track)}" if car and track else None
+
+
+def fixed_name(bad: str, known: set[str]) -> str:
+    """The old .ibt import turned non-ASCII letters into spaces ('Autódromo' -> 'Aut dromo') and ' - ' into
+    ' _ '. Return the real name when a correctly spelled one exists in `known`, else the best repair."""
+    cand = bad.replace(" _ ", " - ")
+    for good in known:
+        if good != cand and len(good) == len(cand) and \
+                all(a == b or (a in " _" and ord(b) > 127) for a, b in zip(cand, good)):
+            return good
+    return cand
+
+
+def repair_names(con) -> int:
+    """Merge car/track names split by the old decoding bug. Returns rows changed. Safe to run again."""
+    changed = 0
+    for col in ("car", "track"):
+        names = {r[0] for t in ("sessions", "laps") for r in con.execute(f"SELECT DISTINCT {col} FROM {t}") if r[0]}
+        for bad in names:
+            good = fixed_name(bad, names)
+            if good == bad:
+                continue
+            for t in ("sessions", "laps"):
+                changed += con.execute(f"UPDATE {t} SET {col}=? WHERE {col}=?", (good, bad)).rowcount
+    remap: dict[str, str] = {}
+    for t in ("sessions", "laps"):
+        for r in con.execute(f"SELECT DISTINCT car, track, combo FROM {t} WHERE combo IS NOT NULL").fetchall():
+            new = _combo(r[0], r[1])
+            if new and new != r[2]:
+                remap[r[2]] = new
+    for old, new in remap.items():
+        con.execute("UPDATE sessions SET combo=? WHERE combo=?", (new, old))
+        con.execute("UPDATE laps SET combo=? WHERE combo=?", (new, old))
+        con.execute("UPDATE focus_blocks SET combo=? WHERE combo=?", (new, old))
+        a = con.execute("SELECT * FROM refs WHERE combo=?", (old,)).fetchone()
+        b = con.execute("SELECT * FROM refs WHERE combo=?", (new,)).fetchone()
+        if a and (not b or a["lap_time_s"] < b["lap_time_s"]):
+            con.execute("DELETE FROM refs WHERE combo=?", (new,))
+            con.execute("UPDATE refs SET combo=? WHERE combo=?", (new, old))
+        elif a:
+            con.execute("DELETE FROM refs WHERE combo=?", (old,))
+    con.commit()
+    return changed
+
+
+def connect(path: str | Path) -> sqlite3.Connection:
+    """Open the database. Schema setup and migrations run once per file per process, not on every call
+    (the app opens connections often)."""
+    memory = str(path) == ":memory:"
+    if not memory:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path, timeout=30, check_same_thread=False)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    key = str(Path(path).resolve()) if not memory else ""
+    if memory or key not in _READY or not Path(path).exists():
+        with _READY_LOCK:
+            if not memory:
+                con.execute("PRAGMA journal_mode=WAL")       # the app reads while background work writes
+            _init_schema(con)
+            if not memory:
+                _READY.add(key)
     return con
 
 
@@ -136,8 +222,8 @@ def upsert_lap(con, meta: dict, *, is_own: bool, source_file: str) -> None:
 def link_lap_to_session(con, lap_id: str, lap_time_s: float, tolerance_s: float = 0.005) -> int | None:
     """Match an own telemetry lap to a session export row by lap time."""
     row = con.execute("""SELECT session_id, run, lap_no FROM session_laps
-                         WHERE ABS(lap_time_s - ?) < ? ORDER BY ABS(lap_time_s - ?) LIMIT 1""",
-                      (lap_time_s, tolerance_s, lap_time_s)).fetchone()
+                         WHERE lap_time_s > ? AND lap_time_s < ? ORDER BY ABS(lap_time_s - ?) LIMIT 1""",
+                      (lap_time_s - tolerance_s, lap_time_s + tolerance_s, lap_time_s)).fetchone()
     if not row:
         return None
     con.execute("UPDATE laps SET session_id=?, run=?, lap_no=? WHERE lap_id=?",
@@ -174,6 +260,30 @@ def reference_for(con, combo: str):
     return dict(r) if r else None
 
 
+SAME_DRIVE_S = 0.002          # two own laps this close in time are the same drive seen twice (.ibt and Garage 61)
+
+
+def own_reference(con, combo: str, session_id: int | None = None):
+    """Automatic reference when no Garage 61 lap exists: your fastest own lap on this car and track whose
+    telemetry file still exists. If that lap is this session's own best, the next fastest from another
+    session is used, so a PB session is compared with your previous best. None when there is nothing to use."""
+    rows = con.execute("""SELECT l.*, s.started_at FROM laps l LEFT JOIN sessions s ON s.id = l.session_id
+                          WHERE l.combo=? AND l.is_own=1 AND COALESCE(s.hidden, 0) = 0
+                          ORDER BY l.lap_time_s""", (combo,)).fetchall()
+    this = best_own_lap(con, session_id) if session_id else None
+    for r in rows:
+        r = dict(r)
+        if this and (r["lap_id"] == this["lap_id"] or r["session_id"] == session_id):
+            continue
+        if this and abs(r["lap_time_s"] - this["lap_time_s"]) < SAME_DRIVE_S:
+            continue                  # the Garage 61 copy of this same lap (not linked or not hidden yet)
+        if r["source_file"] and Path(r["source_file"]).exists():
+            r["auto"] = True
+            r["is_previous_best"] = bool(this and this["lap_time_s"] <= r["lap_time_s"])
+            return r
+    return None
+
+
 def best_own_lap(con, session_id: int):
     r = con.execute("""SELECT * FROM laps WHERE session_id=? AND is_own=1 ORDER BY lap_time_s LIMIT 1""",
                     (session_id,)).fetchone()
@@ -190,20 +300,22 @@ def counts(con) -> dict:
             for t in ("sessions", "session_laps", "laps", "lap_corners", "refs", "focus_blocks")}
 
 
-def trend(con, combo: str, upto_session_id: int, n: int = 5) -> dict:
+def trend(con, combo: str, upto_session_id: int, n: int = 5, ref_lap_id: str | None = None) -> dict:
     """Last n sessions on this combo up to and including upto_session_id, oldest first,
     plus per-corner time lost for each session's best own lap against the CURRENT reference."""
     this = session(con, upto_session_id)
     rows = con.execute("""SELECT * FROM sessions WHERE combo=? AND started_at <= ? AND hidden = 0
                           ORDER BY started_at DESC LIMIT ?""", (combo, this["started_at"], n)).fetchall()
     sess = [dict(r) for r in reversed(rows)]
-    ref = reference_for(con, combo)
+    if ref_lap_id is None:
+        ref = reference_for(con, combo)
+        ref_lap_id = ref["lap_id"] if ref else None
     corners: dict[str, list] = {}
     for s in sess:
         lap = best_own_lap(con, s["id"])
-        if not lap or not ref:
+        if not lap or not ref_lap_id:
             continue
         for c in con.execute("SELECT corner_name, lap_pct, time_lost_s FROM lap_corners WHERE lap_id=? AND ref_lap_id=?",
-                             (lap["lap_id"], ref["lap_id"])):
+                             (lap["lap_id"], ref_lap_id)):
             corners.setdefault(c["corner_name"], []).append((s["id"], c["lap_pct"], c["time_lost_s"]))
     return {"sessions": sess, "corners": corners}

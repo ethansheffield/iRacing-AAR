@@ -13,7 +13,8 @@ Edge window). Keep it open while you drive. Closing it stops everything.
   Sessions          every session, newest first. Click one to open its report inside the app.
                     Drop a Garage 61 lap CSV anywhere on the window to make it the reference lap.
   Cars and tracks   best laps, reference laps, livery colors, rename corners.
-  History import    reads your older iRacing telemetry files in the background (pauses while you drive).
+  History import    reads telemetry from the last 7 days in the background (pauses while you drive).
+                   Older sessions load when you ask, from the session library (setting: IBT_RECENT_DAYS).
   Settings          where things live, edit settings, run health checks.
 After you leave a session, the report is ready in about a minute and Windows shows a notification.
 

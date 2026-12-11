@@ -88,7 +88,8 @@ def _cfg() -> pipeline.Cfg:
                         tracks_dir=TRACKS_DIR, reports_dir=REPORTS_DIR, db_path=DB_PATH,
                         grid_points=GRID_POINTS, prominence_kph=CORNER_PROMINENCE_KPH,
                         spacing=CORNER_MIN_SPACING, slow_cutoff_pct=SLOW_LAP_CUTOFF_PCT, coach=coach,
-                        iracing_dir=IRACING_DIR, cars_dir=str(Path(DATA_DIR) / "cars"))
+                        iracing_dir=IRACING_DIR, cars_dir=str(Path(DATA_DIR) / "cars"),
+                        recent_days=IBT_RECENT_DAYS)
 
 
 def cmd_run(a) -> None:
@@ -183,10 +184,15 @@ def cmd_ui(a) -> None:
     from aar_lib import app
     from aar_lib.sync import requests_today
 
+    shared = {}                          # one connection for the 2 second status poll, not one per poll
+
     def api_used():
         try:
-            return requests_today(db.connect(DB_PATH))
+            if "con" not in shared:
+                shared["con"] = db.connect(DB_PATH)
+            return requests_today(shared["con"])
         except Exception:
+            shared.pop("con", None)
             return 0
 
     settings = _settings()

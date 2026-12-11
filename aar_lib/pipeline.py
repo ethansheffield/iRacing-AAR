@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from . import db, report
+from . import db, insights, report
 from .compare import build_compare
 from .loaders import is_own_lap, parse_g61_filename, slug
 from .session import build_session
@@ -27,6 +27,7 @@ class Cfg:
     coach: dict | None = None      # coaching config, used by W4
     iracing_dir: str | None = None # for livery colors
     cars_dir: str | None = None
+    recent_days: float | None = None   # reports for sessions older than this are built when opened, not up front
 
 
 def _move(path: Path, processed_dir: str) -> Path:
@@ -44,12 +45,12 @@ def _compare_kwargs(cfg: Cfg) -> dict:
                 prominence_kph=cfg.prominence_kph, spacing=cfg.spacing)
 
 
-def _compare_lap(con, cfg: Cfg, lap_row: dict, ref: dict) -> dict | None:
+def _compare_lap(con, cfg: Cfg, lap_row: dict, ref: dict, metrics_only: bool = False) -> dict | None:
     """Compare one stored own lap against the stored reference and save corner rows."""
     if not Path(lap_row["source_file"]).exists() or not Path(ref["source_file"]).exists():
         return None
     comp = build_compare(lap_row["source_file"], ref["source_file"], me_lap_time_s=lap_row["lap_time_s"],
-                         ref_lap_time_s=ref["lap_time_s"], **_compare_kwargs(cfg))
+                         ref_lap_time_s=ref["lap_time_s"], metrics_only=metrics_only, **_compare_kwargs(cfg))
     db.save_corners(con, lap_row["lap_id"], ref["lap_id"], comp["corners"])
     return comp
 
@@ -84,6 +85,8 @@ def run(cfg: Cfg, log=print) -> list[Path]:
         sid = db.upsert_session(con, export_file=Path(m["path"]).name, session_type=m["session_type"],
                                 stats=sess["stats"], laps=sess["laps"])
         con.execute("UPDATE sessions SET source=? WHERE id=?", (m.get("source", "garage61"), sid))
+        if sess.get("car") and sess.get("track"):      # .ibt exports carry the real names (filenames are lossy)
+            db.set_session_combo(con, sid, sess["car"], sess["track"], f"{slug(sess['car'])}__{slug(sess['track'])}")
         touched_sessions.add(sid)
         moved = _move(Path(m["path"]), cfg.processed_dir)
         con.execute("INSERT OR REPLACE INTO session_files VALUES (?,?)", (sid, str(moved)))
@@ -100,15 +103,27 @@ def run(cfg: Cfg, log=print) -> list[Path]:
             log(f"Skipped {Path(m['path']).name}: {e}")
 
     # 3. a new reference means every own lap on that combo gets recompared
+    #    Only the corner rows are needed here, so the light path is used. Reports of recent sessions are
+    #    rebuilt below; older ones just lose their stale report and are rebuilt when opened.
+    cutoff = db.cutoff_date(cfg.recent_days)
+    stale: set[int] = set()
     for combo in combos_with_new_ref:
         ref = db.reference_for(con, combo)
         for r in con.execute("SELECT * FROM laps WHERE combo=? AND is_own=1", (combo,)).fetchall():
             try:
-                _compare_lap(con, cfg, dict(r), ref)
+                _compare_lap(con, cfg, dict(r), ref, metrics_only=True)
             except Exception as e:
                 log(f"Compare failed for lap {r['lap_id']}: {e}")
-            if r["session_id"]:
-                touched_sessions.add(r["session_id"])
+            sid = r["session_id"]
+            if not sid:
+                continue
+            if cutoff and _is_old(con, sid, cutoff):
+                stale.add(sid)
+            else:
+                touched_sessions.add(sid)
+    for sid in stale - touched_sessions:
+        for old_report in Path(cfg.reports_dir).glob(f"*_{sid}.html"):
+            old_report.unlink(missing_ok=True)
 
     # 4. reports
     out = []
@@ -123,19 +138,33 @@ def run(cfg: Cfg, log=print) -> list[Path]:
     return out
 
 
+def _is_old(con, sid: int, cutoff: str) -> bool:
+    r = con.execute("SELECT substr(started_at, 1, 10) AS d FROM sessions WHERE id=?", (sid,)).fetchone()
+    return bool(r and r["d"] and r["d"] < cutoff)
+
+
+def _session_for_tag(con, lap_id: str):
+    """ibt-<tag>-R<run>L<lap>: the tag names its session export."""
+    if not lap_id.startswith("ibt-"):
+        return None
+    tag = lap_id.split("-")[1]
+    return con.execute("SELECT id, car, track FROM sessions WHERE export_file LIKE ?", (f"% - {tag}.csv",)).fetchone()
+
+
 def _ingest_lap(con, cfg: Cfg, m: dict, touched_sessions: set, combos_with_new_ref: set, log) -> None:
     own = is_own_lap(m, cfg.my_driver_name)
+    tagged = _session_for_tag(con, m["lap_id"]) if own else None
+    if tagged and tagged["car"] and tagged["track"]:
+        m = m | {"car": tagged["car"], "track": tagged["track"],
+                 "combo": f"{slug(tagged['car'])}__{slug(tagged['track'])}"}
     moved = _move(Path(m["path"]), cfg.processed_dir)
     db.upsert_lap(con, m, is_own=own, source_file=str(moved))
     if own:
         sid = None
-        if m["lap_id"].startswith("ibt-"):          # ibt-<tag>-R<run>L<lap>: tag names its session export
-            tag = m["lap_id"].split("-")[1]
-            row = con.execute("SELECT id FROM sessions WHERE export_file LIKE ?", (f"% - {tag}.csv",)).fetchone()
-            if row:
-                sid = row["id"]
-                con.execute("UPDATE laps SET session_id=? WHERE lap_id=?", (sid, m["lap_id"]))
-                con.commit()
+        if tagged:
+            sid = tagged["id"]
+            con.execute("UPDATE laps SET session_id=? WHERE lap_id=?", (sid, m["lap_id"]))
+            con.commit()
         if sid is None:
             sid = db.link_lap_to_session(con, m["lap_id"], m["lap_time_s"])
         if sid:
@@ -153,6 +182,18 @@ def session_export_path(con, sid: int) -> str | None:
     return r["path"] if r else None
 
 
+def _ref_labels(ref: dict, g61: bool) -> dict:
+    """How the reference is named in the report and in coaching text."""
+    if g61:
+        return {"kind": "g61", "title": f"Reference · {ref['driver']}", "short": ref["driver"],
+                "long": "the reference", "word": "reference"}
+    day = report.local_label(ref.get("started_at"), "%b %d")
+    if ref.get("is_previous_best"):
+        return {"kind": "prev_best", "title": f"Your previous best · {day}", "short": "previous best",
+                "long": "your previous best lap", "word": "previous best"}
+    return {"kind": "pb", "title": f"Your PB · {day}", "short": "your PB", "long": "your best lap", "word": "PB"}
+
+
 def render_session(con, cfg: Cfg, sid: int, log=print) -> Path | None:
     s = db.session(con, sid)
     if not s:
@@ -163,16 +204,30 @@ def render_session(con, cfg: Cfg, sid: int, log=print) -> Path | None:
 
     comp = None
     lap = db.best_own_lap(con, sid)
-    ref = db.reference_for(con, s["combo"]) if s["combo"] else None
+    g61 = db.reference_for(con, s["combo"]) if s["combo"] else None
+    ref = g61 or (db.own_reference(con, s["combo"], sid) if s["combo"] else None)
+    labels = _ref_labels(ref, bool(g61)) if ref else None
     if lap and ref:
-        comp = _compare_lap(con, cfg, lap, ref)
+        try:
+            comp = _compare_lap(con, cfg, lap, ref)
+        except Exception as e:                      # a bad or missing lap file must not stop the report
+            log(f"Lap compare failed for session {sid}: {e}")
+            comp = None
+    if comp:
+        comp["ref"]["driver"] = labels["title"]
+        comp["ref_kind"] = labels["kind"]
 
     if s["combo"] and s.get("source") == "ibt":
         # the same session may also have come in from Garage 61 earlier: keep the richer .ibt one
         con.execute("""UPDATE sessions SET hidden=1 WHERE source IS NOT 'ibt' AND combo=? AND id<>?
                        AND ABS(julianday(started_at) - julianday(?)) * 1440 < 20""", (s["combo"], sid, s["started_at"]))
         con.commit()
-    trend_section = build_trend(con, s) if s["combo"] else None
+    trend_section = None
+    if s["combo"]:
+        try:
+            trend_section = build_trend(con, s, ref_lap_id=ref["lap_id"] if (ref and comp) else None, cfg=cfg)
+        except Exception as e:
+            log(f"Trend failed for session {sid}: {e}")
     accent = None
     if cfg.iracing_dir and cfg.cars_dir:
         car_row = con.execute("SELECT * FROM car_info WHERE car=?", (s["car"],)).fetchone()
@@ -180,30 +235,79 @@ def render_session(con, cfg: Cfg, sid: int, log=print) -> Path | None:
             from . import livery
             accent = livery.colors_for(cfg.cars_dir, cfg.iracing_dir, car_row["car_path"], car_row["user_id"])
 
+    # session-only insights (work with or without any reference)
+    ins = None
+    if sess:
+        sc = {}
+        if comp:
+            best_row = _best_lap_sectors(sess)
+            sc = insights.sector_corners(comp.get("_me_df"), best_row, comp["corners"])
+        ins = insights.build(sess, sc)
+
     coach = None
-    if cfg.coach is not None and comp:
+    if cfg.coach is not None and comp and labels["kind"] != "prev_best":
         from . import coach as coach_mod
-        coach = coach_mod.build_coach(con, s, sess, comp, trend_section, cfg.coach)
+        coach = coach_mod.build_coach(con, s, sess, comp, trend_section, cfg.coach,
+                                      ref_label=None if labels["kind"] == "g61" else labels,
+                                      blocks=labels["kind"] == "g61")
+        if labels["kind"] != "g61" and ins and ins.get("focus") and not (coach.get("focus") or {}).get("targets"):
+            coach["focus"] = ins["focus"] | {"title": "Next session: " + ins["focus"]["title"]}
+
+    typical = None
+    if sess and lap:
+        try:
+            typical = typical_lap_compare(con, cfg, s, sess, lap, log=log)
+        except Exception as e:
+            log(f"Typical lap compare skipped for session {sid}: {e}")
 
     car = s["car"] or "Unknown car"
     track = s["track"] or "Unknown track"
     day = (s["started_at"] or "")[:10]
     name = f"{day}_{slug(car)}_{slug(track)}_{slug(s['session_type'] or 'session')}_{sid}.html"
-    sub = f"{s['session_type'] or 'Session'} on {day}"
-    if not comp:
-        sub += ". No reference lap for this car and track yet: drop one into the inbox." if not ref else ""
+    sub = f"{s['session_type'] or 'Session'} · {report.local_label(s['started_at'], '%a %b %d %H:%M')}"
+    missing_ref = None if g61 else report.missing_ref_block(car, track, str(Path(cfg.inbox_dir).resolve()),
+                                                            has_own_ref=bool(comp))
     path = report.render(Path(cfg.reports_dir) / name, title=f"{car} at {track}", subtitle=sub,
-                         compare=comp, session=sess, trend=trend_section, coach=coach, accent=accent)
+                         compare=comp, session=sess, trend=trend_section, coach=coach, accent=accent,
+                         missing_ref=missing_ref, insights=ins, typical=typical, ref_labels=labels, session_id=sid,
+                         best_lap_s=s.get("best_lap_s"))
     log(f"Report: {path}")
     return path
 
 
-def build_trend(con, s: dict, n: int = 5) -> dict:
-    t = db.trend(con, s["combo"], s["id"], n)
+def _best_lap_sectors(sess: dict) -> list[float]:
+    import pandas as pd
+    from .session import load_session_export, sector_cols
+    d = load_session_export(sess["path"])
+    best = d.loc[(d["Lap time"] - sess["stats"]["best_lap_s"]).abs().idxmin()]
+    return [float(best[c]) for c in sector_cols(d) if pd.notna(best[c])]
+
+
+def build_trend(con, s: dict, n: int = 5, ref_lap_id: str | None = None, cfg: Cfg | None = None) -> dict:
+    """Last n sessions on this car and track. Corner rows are time lost against ref_lap_id (the reference the
+    report uses); missing ones are computed once with the light compare and stored. Sector rows need no
+    reference: best and typical per sector per session, read from each session's export."""
+    t = db.trend(con, s["combo"], s["id"], n, ref_lap_id=ref_lap_id)
     sessions = t["sessions"]
     if len(sessions) < 2:
         return {"first": True}
-    labels = [f"{(x['started_at'] or '')[:10]}" for x in sessions]
+    if ref_lap_id and cfg:
+        ref = con.execute("SELECT * FROM laps WHERE lap_id=?", (ref_lap_id,)).fetchone()
+        filled = False
+        for x in sessions:
+            lap = db.best_own_lap(con, x["id"])
+            if not lap or not ref or lap["lap_id"] == ref_lap_id:
+                continue
+            have = con.execute("SELECT 1 FROM lap_corners WHERE lap_id=? AND ref_lap_id=? LIMIT 1",
+                               (lap["lap_id"], ref_lap_id)).fetchone()
+            if not have:
+                try:
+                    filled = bool(_compare_lap(con, cfg, lap, dict(ref), metrics_only=True)) or filled
+                except Exception:
+                    pass
+        if filled:
+            t = db.trend(con, s["combo"], s["id"], n, ref_lap_id=ref_lap_id)
+    labels = [report.local_label(x["started_at"], "%b %d %H:%M") for x in sessions]
     corners = []
     for name, vals in sorted(t["corners"].items(), key=lambda kv: kv[1][0][1]):
         by_sid = {sid: lost for sid, _, lost in vals}
@@ -217,5 +321,125 @@ def build_trend(con, s: dict, n: int = 5) -> dict:
                         "change": (this - prev) if prev is not None else None})
     return {"first": False, "corners": corners,
             "chart": {"labels": labels, "best": [x["best_lap_s"] for x in sessions],
-                      "avg5": [x["avg5_s"] for x in sessions]},
+                      "avg5": [x["avg5_s"] for x in sessions],
+                      "types": [x["session_type"] or "Session" for x in sessions],
+                      "temps": [round(x["track_temp"]) if x.get("track_temp") else None for x in sessions],
+                      "this": [x["id"] == s["id"] for x in sessions]},
+            "sectors": _sector_trend(con, sessions, s["id"]),
             "sessions": sessions}
+
+
+def _sector_trend(con, sessions: list[dict], this_id: int) -> list[dict]:
+    """Per sector: this session's best and typical vs the previous session's (no reference needed)."""
+    from .session import build_session
+    per = []
+    for x in sessions:
+        p = session_export_path(con, x["id"])
+        try:
+            per.append((x["id"], build_session(p)["sectors"] if p and Path(p).exists() else None))
+        except Exception:
+            per.append((x["id"], None))
+    this = next((sec for sid, sec in per if sid == this_id), None)
+    prev = next((sec for sid, sec in reversed(per) if sid != this_id and sec), None)
+    if not this:
+        return []
+    rows = []
+    for k, sec in enumerate(this):
+        p = prev[k] if prev and len(prev) == len(this) else None
+        rows.append({"name": sec["short"], "best": sec["best"], "typical": sec["median"],
+                     "prev_best": p["best"] if p else None, "prev_typical": p["median"] if p else None,
+                     "change": (sec["median"] - p["median"]) if p else None})
+    return rows
+
+
+# ---------------------------------------------------------------- best lap vs typical lap (from the .ibt)
+
+def _ibt_group_for(con, export_file: str) -> list | None:
+    """The .ibt lap summaries of a session, in run order, found by the tag in its export filename."""
+    import hashlib
+    from . import ibt_import
+    if not export_file or not export_file.startswith("iRacing - "):
+        return None
+    tag = Path(export_file).stem.rsplit(" - ", 1)[-1]
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ibt_files'").fetchone():
+        return None
+    from . import ibt_sync
+    ibt_sync._con(con)                                  # older databases lack the summary column
+    files = []
+    for r in con.execute("SELECT path, session_key, summary FROM ibt_files WHERE laps > 0 AND session_key IS NOT NULL"):
+        if hashlib.sha1(r["session_key"].encode()).hexdigest()[:10] != tag:
+            continue
+        fl = ibt_import.summary_from_json(r["path"], r["summary"])
+        if fl is None and Path(r["path"]).exists():
+            try:                                        # no stored summary yet: read it once and keep it
+                fl = ibt_import.laps_from_file(r["path"])
+                con.execute("UPDATE ibt_files SET summary=? WHERE path=?", (ibt_import.summary_to_json(fl), r["path"]))
+                con.commit()
+            except Exception:
+                fl = None
+        if fl is not None:
+            files.append(fl)
+    return sorted(files, key=lambda f: f.meta["start"] or 0) or None
+
+
+def typical_lap_compare(con, cfg: Cfg, s: dict, sess: dict, best_lap: dict, log=print) -> dict | None:
+    """Your best lap against your typical (median settled clean) lap of the same session, corner by corner.
+    Needs the session's .ibt; only that one lap's rows are read, and the result is cached next to the
+    processed files so opening the report again does not touch the .ibt."""
+    from . import ibt as ibt_mod
+    from . import ibt_import
+    pts = [p for p in sess["chart"]["points"] if p["status"] == "clean" and p["settled"]]
+    pts = [p for p in pts if abs(p["t"] - best_lap["lap_time_s"]) > 0.002]
+    if len(pts) < 3 or not best_lap.get("source_file") or not Path(best_lap["source_file"]).exists():
+        return None
+    typ = sorted(pts, key=lambda p: p["t"])[len(pts) // 2]
+    if typ["t"] - best_lap["lap_time_s"] < 0.1:
+        return None
+    group = _ibt_group_for(con, s["export_file"])
+    if not group:
+        return None
+    # x = offset + lap number; recover run and lap from the label
+    lab = typ["label"]
+    run, lap_no = (int(lab[1:].split(" L")[0]), int(lab.split(" L")[1])) if lab.startswith("R") else (1, int(lab.split()[1]))
+    if run > len(group):
+        return None
+    fl = group[run - 1]
+    l = next((x for x in fl.laps if x["lap"] == lap_no and not x["pit_out"]), None)
+    if not l or not Path(fl.path).exists():
+        return None
+    tag = Path(s["export_file"]).stem.rsplit(" - ", 1)[-1]
+    cache_dir = Path(cfg.processed_dir).parent / "typical"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    out = cache_dir / (f"iRacing - Typical - {ibt_import.safe(s['car'])} - {ibt_import.safe(s['track'])} - "
+                       f"{ibt_import.lap_label(l['lap_time_s'])} - ibt-{tag}-R{run}L{lap_no}.csv.gz")
+    if not out.exists():
+        import gzip
+        t = ibt_mod.read(fl.path)
+        try:
+            df = ibt_import.lap_frame(t, l["start_idx"], l["end_idx"])
+        finally:
+            t.close()
+        with gzip.open(out, "wt", newline="", encoding="utf-8") as fh:
+            df.to_csv(fh, index=False, float_format="%.6g")
+    comp = build_compare(out, best_lap["source_file"], me_lap_time_s=l["lap_time_s"],
+                         ref_lap_time_s=best_lap["lap_time_s"], metrics_only=True, **_compare_kwargs(cfg))
+    from . import coach as coach_mod
+    rows = comp["corners"]
+    flags = sorted(coach_mod.corner_flags(rows), key=lambda f: -f.severity_s)
+    notes, seen = [], set()
+    for f in flags:
+        if f.corner in seen or f.severity_s < 0.05:
+            continue
+        seen.add(f.corner)
+        notes.append({"corner": f.corner, "lost": f.evidence.get("time_lost_s"),
+                      "text": coach_mod.relabel(f.text, "your best lap", "best")})
+        if len(notes) == 3:
+            break
+    gap = l["lap_time_s"] - best_lap["lap_time_s"]
+    bars = sorted([r for r in rows if r["time_lost_s"] > 0.03], key=lambda r: -r["time_lost_s"])[:5]
+    mx = max([b["time_lost_s"] for b in bars] + [0.01])
+    return {"label": typ["label"].replace("Lap ", "lap ").replace("R", "run ").replace(" L", " lap "),
+            "lap_time_s": l["lap_time_s"], "gap_s": gap,
+            "bars": [{"name": b["name"], "lost": b["time_lost_s"], "width": round(b["time_lost_s"] / mx * 100),
+                      "lap_pct": b["lap_pct"]} for b in bars],
+            "notes": notes}

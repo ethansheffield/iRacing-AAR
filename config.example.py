@@ -29,7 +29,8 @@ IRACING_DIR = ""
 
 # Your own laps come from iRacing's telemetry files (.ibt). No Garage 61 calls needed for them.
 IBT_IMPORT = True
-IBT_HISTORY_IMPORT = True           # read older .ibt files in the background while you are not driving
+IBT_HISTORY_IMPORT = True           # read recent .ibt files in the background while you are not driving
+IBT_RECENT_DAYS = 7                 # sessions older than this are not loaded or listed until you ask for them
 IBT_SECONDS_BETWEEN_FILES = 2       # keeps the background import gentle on your PC
 
 # Garage 61 API: off by default now that your laps come from .ibt files. Turn on to also pull sessions

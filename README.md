@@ -16,6 +16,10 @@ trend vs previous sessions on the same car and track, and one fix / one stop / n
 | 4. Coaching layer (rules + Ollama) | `workers/W4-coaching-layer.md` | Done |
 | 6. How-to drills, corner zooms, track map, instability | (done inline, see docs/metrics.md) | Done |
 | 5. Garage 61 API sync | `workers/W5-g61-api-sync.md` | Done (events based, plus background watcher) |
+| 7. Missing reference prompt | `docs/superpowers/plans/2026-12-10-missing-reference-prompt.md` | Done (needs your pytest run and visual check) |
+| 8. UX audit fixes (items 1 to 19) | `docs/ux-audit-2026-12-10.md` | Done (needs your pytest run and visual check of the charts) |
+| 9. Dense telemetry restyle (report and app, branch `ui-update`) | iRacing AAR design direction doc | Done (needs your pytest run and a visual check in the app) |
+| 10. Report fixes: PB no longer compared with its own G61 copy, reference upload inside the report, 13px minimum text, chart line order | `tests/test_w13_hidden_copy.py` | Done (needs your pytest run and a visual check in the app) |
 
 Run order and parallelism: see `workers/README.md`.
 
@@ -43,6 +47,7 @@ aar_lib/
   visuals.py           corner zoom, track map and bar chart payloads
   db.py                SQLite schema + queries (phase 3)
   coach.py             rule flags + LLM wording (phase 4)
+  insights.py          session-only insights and next-session focus (no reference needed)
   g61_api.py           Garage 61 API client (phase 5)
 data/                  gitignored: inbox/, samples/, tracks/, aar.db
 reports/               gitignored: generated HTML
