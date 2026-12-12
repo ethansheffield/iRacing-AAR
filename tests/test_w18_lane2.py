@@ -246,3 +246,19 @@ def test_file_meta_numeric_track_config(tmp_path):
     write_ibt(p, session_rows(), yaml=YAML.replace("TrackConfigName: Full", "TrackConfigName: 2008"))
     f = ibt_import.laps_from_file(p)
     assert f.meta["track"] == "Test Raceway 2008"
+
+
+# ---------------------------------------------------------------- #6 tyre temps for .ibt laps
+
+def test_lap_extras_tyres_from_ibt_names():
+    import numpy as np
+    from aar_lib import visuals
+    n = 200
+    d = {"LatAccel": np.zeros(n), "LongAccel": np.zeros(n)}
+    for pos in visuals.TYRE_POS:                        # .ibt names: carcass temp left, middle, right
+        for suffix, t in zip(("CL", "CM", "CR"), (50.0, 48.0, 44.0)):
+            d[f"{pos}temp{suffix}"] = np.full(n, t)
+    ex = visuals.lap_extras(pd.DataFrame(d), pd.DataFrame(d))
+    assert ex["tyres"] is not None
+    assert ex["tyres"]["RF"] == [50.0, 48.0, 44.0]       # same order as the Garage 61 tireTemp[0..2] names
+    assert ex["tyres"]["LF"] == [44.0, 48.0, 50.0]
