@@ -8,7 +8,8 @@ Lap rules (no Garage 61 flags exist in an .ibt, so they are derived):
   lap boundary   Lap counter goes up by one while LapDistPct wraps from about 1 to about 0
   lap time       SessionTime at the wrap, interpolated between samples
   out lap        on pit road at the start of the lap      -> 'Pit out'
-  in lap         on pit road at the end of the lap, or drove onto pit road during it (drive-through) -> 'Pit in'
+  in lap         on pit road at the end of the lap, or on pit road for 2 s or more during it (drive-through)
+                 -> 'Pit in'
   start lap      Race only: the first timed lap of the session (rolling or standing start) -> 'Start lap',
                  treated like an out lap (kept in the lap list, left out of every stat)
   clean          never off track (PlayerTrackSurface 0), incident count unchanged, and iRacing did not time
@@ -37,6 +38,7 @@ LAP_CHANNELS = ["Speed", "LapDistPct", "Lat", "Lon", "Alt", "Brake", "Throttle",
 CORNER_CHANNELS = ["speed", "pressure", "rideHeight", "shockDefl", "shockVel", "tempCL", "tempCM", "tempCR"]
 # PlayerTrackSurface -> Garage 61 PositionType (0 unknown, 1 pit lane, 2 pit stall, 3 on track, 4 off track)
 SURFACE_TO_POSITION = {-1: 0, 0: 4, 1: 2, 2: 1, 3: 3}
+PIT_ENTRY_MIN_S = 2.0        # a mid-lap stretch on pit road this long or longer is a drive-through (shorter: flicker)
 SUMMARY_VERSION = 2          # stored lap summaries of an older version are read again from the .ibt
 SESSION_TYPES = {"practice": "Practice", "open practice": "Practice", "lone practice": "Practice",
                  "qualify": "Qualifying", "lone qualify": "Qualifying", "open qualify": "Qualifying",
@@ -202,10 +204,18 @@ def _segment_laps(ch: dict, lo: int, hi: int, meta: dict, elapsed) -> list[dict]
             secs.append(None if x is None or y is None else round(y - x, 4))
         off = bool(np.any(surf[a:b] == 0)) if surf is not None else False
         incs = bool(inc is not None and inc[b - 1] > inc[a])
-        # in lap: on pit road at the line, or drove onto pit road during the lap (a drive-through that is over
-        # before the line). Leaving pit road at the start of an out lap is not an entry.
+        # in lap: on pit road at the line, or drove onto pit road during the lap and stayed there at least
+        # PIT_ENTRY_MIN_S (a drive-through that is over before the line; shorter blips are flicker). Leaving pit
+        # road at the start of an out lap is not an entry.
         on = pit[a:b].astype(bool) if pit is not None else None
-        pit_in = on is not None and bool(on[-1] or np.any(~on[:-1] & on[1:]))
+        pit_in = on is not None and bool(on[-1])
+        if on is not None and not pit_in:
+            for e in (np.flatnonzero(~on[:-1] & on[1:]) + 1).tolist():
+                off_after = np.flatnonzero(~on[e:])
+                end = e + int(off_after[0]) if len(off_after) else len(on) - 1
+                if st[a + end] - st[a + e] >= PIT_ENTRY_MIN_S:
+                    pit_in = True
+                    break
         laps.append({
             "lap": int(lap[a]), "lap_time_s": round(lt, 4), "start_idx": a, "end_idx": b,
             "started_at": (meta["start"] + timedelta(seconds=float(elapsed[a]))).isoformat() if meta["start"] else None,

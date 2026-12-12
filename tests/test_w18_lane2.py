@@ -293,7 +293,7 @@ def test_load_lap_uses_session_time_when_present(tmp_path):
 def test_mid_lap_pit_road_marks_pit_lap(tmp_path):
     rows = session_rows((40.0, 38.0, 39.0))
     for r in rows:                                     # drive-through in the middle of lap 2
-        if r["Lap"] == 2 and 0.4 < r["LapDistPct"] < 0.45:
+        if r["Lap"] == 2 and 0.4 < r["LapDistPct"] < 0.6:      # about 7.6 s on pit road
             r["OnPitRoad"] = True
     p = tmp_path / "x.ibt"
     write_ibt(p, rows)
@@ -405,3 +405,14 @@ def test_race_laps_dated_after_practice_when_session_time_resets(tmp_path):
     race_first = datetime.fromisoformat(f.segments[0].laps[0]["started_at"])
     assert race_first > prac_last
     assert f.segments[0].laps[0]["lap_time_s"] > 40.9                # lap times still from SessionTime
+
+
+def test_pit_road_flicker_is_not_a_pit_lap(tmp_path):
+    rows = session_rows((40.0, 38.0, 39.0))
+    lap2 = [r for r in rows if r["Lap"] == 2]
+    for r in lap2[1000:1012]:                          # 0.2 s OnPitRoad blip on a flying lap (60 Hz)
+        r["OnPitRoad"] = True
+    p = tmp_path / "x.ibt"
+    write_ibt(p, rows)
+    by = {l["lap"]: l for l in ibt_import.laps_from_file(p).laps}
+    assert by[2]["pit_in"] is False
