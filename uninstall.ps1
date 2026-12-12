@@ -10,4 +10,6 @@ foreach ($p in (Join-Path $desktop "iRacing AAR.lnk"), (Join-Path $desktop "Stop
                (Join-Path $desktop "iRacing AAR reports.lnk"), (Join-Path $startup "iRacing AAR.lnk")) {
     if (Test-Path $p) { Remove-Item $p; Write-Host "Removed $p" }
 }
+$aumid = "HKCU:\Software\Classes\AppUserModelId\IracingAAR.App"
+if (Test-Path $aumid) { Remove-Item $aumid -Recurse }
 Write-Host "Shortcuts removed and watcher stopped. You can now delete this folder: $App"
