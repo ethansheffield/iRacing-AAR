@@ -30,10 +30,22 @@ LOCK_TIMEOUT_S = 30
 POLL_S = 0.5
 RUN_TIMEOUT_S = 1800
 KEEP_DB_BACKUPS = 3
+RETRY_ATTEMPTS = 5
+RETRY_DELAY_S = 0.25
+ROLLBACK_FAILED = "ROLLBACK FAILED"
 
 
 class SwapAborted(Exception):
-    """Moving the old files aside failed and was undone: the app folder is unchanged."""
+    """Moving the old files aside failed. undo_failed False: undone, app folder unchanged.
+    undo_failed True: some old files are still in the backup folder and must not be touched."""
+
+    def __init__(self, msg: str, undo_failed: bool = False):
+        super().__init__(msg)
+        self.undo_failed = undo_failed
+
+
+class RestoreIncomplete(Exception):
+    """restore() moved back what it could; the listed items are still in the backup folder."""
 
 
 # ---------------------------------------------------------------- file helpers
@@ -60,7 +72,20 @@ def _remove(path: Path) -> None:
 
 
 def _move(src: Path, dst: Path) -> None:
-    shutil.move(str(src), str(dst))
+    """Atomic rename on the same volume: all or nothing, never a copy and delete fallback."""
+    os.replace(str(src), str(dst))
+
+
+def _retry(fn, *args) -> None:
+    """Run fn(*args), retrying about 1 s in total (antivirus or OneDrive briefly holding a file)."""
+    for attempt in range(RETRY_ATTEMPTS):
+        try:
+            fn(*args)
+            return
+        except Exception:
+            if attempt == RETRY_ATTEMPTS - 1:
+                raise
+            time.sleep(RETRY_DELAY_S)
 
 
 def _copy_item(src: Path, dst: Path) -> None:
@@ -123,7 +148,9 @@ def swap(app_dir: Path, staged_dir: Path, backup_dir: Path) -> None:
     """Move every top level app item (except PRESERVE) into backup_dir, then copy staged_dir in.
 
     If moving the old files aside fails, the items already moved are put back and SwapAborted is
-    raised (the app folder is unchanged). A failure while copying raises as is; call restore().
+    raised (the app folder is unchanged). If putting them back fails too, SwapAborted has
+    undo_failed=True and the backup folder holds old files: never call restore() then.
+    A failure while copying raises as is; call restore().
     """
     app_dir, staged_dir, backup_dir = Path(app_dir), Path(staged_dir), Path(backup_dir)
     try:
@@ -138,22 +165,62 @@ def swap(app_dir: Path, staged_dir: Path, backup_dir: Path) -> None:
             _move(item, backup_dir / item.name)
             moved.append(item)
     except Exception as e:
+        stuck = []
         for item in reversed(moved):
-            _move(backup_dir / item.name, item)
-        raise SwapAborted(f"could not move {type(e).__name__}: {e}") from e
+            try:
+                _retry(_move, backup_dir / item.name, item)
+            except Exception:
+                stuck.append(item.name)
+        if stuck:
+            raise SwapAborted(f"could not move the old files aside ({type(e).__name__}: {e}) and could not "
+                              f"put back {', '.join(sorted(stuck))}; the old files are in {backup_dir}",
+                              undo_failed=True) from e
+        raise SwapAborted(f"could not move the old files aside ({type(e).__name__}: {e})") from e
     for item in sorted(staged_dir.iterdir()):
         _copy_item(item, app_dir / item.name)
 
 
 def restore(app_dir: Path, backup_dir: Path) -> None:
-    """Delete the new version's top level items (except PRESERVE) and move the backup back."""
+    """Delete the new version's top level items (except PRESERVE) and move the backup back.
+
+    Best effort: every step is retried for about 1 s, failures are skipped and collected, and every
+    backup item that can go back does. Raises RestoreIncomplete listing what is left in backup_dir.
+    """
     app_dir, backup_dir = Path(app_dir), Path(backup_dir)
     if not backup_dir.is_dir():
         raise FileNotFoundError(f"no app backup at {backup_dir}, nothing restored")
+    errors: list[str] = []
     for item in _app_items(app_dir):
-        _remove(item)
+        try:
+            _retry(_remove, item)
+        except Exception as e:
+            errors.append(f"could not delete new {item.name} ({type(e).__name__}: {e})")
     for item in sorted(backup_dir.iterdir()):
-        _move(item, app_dir / item.name)
+        dst = app_dir / item.name
+        if dst.exists() or dst.is_symlink():
+            errors.append(f"{item.name} not put back (new copy still in the way)")
+            continue
+        try:
+            _retry(_move, item, dst)
+        except Exception as e:
+            errors.append(f"could not put back {item.name} ({type(e).__name__}: {e})")
+    if errors:
+        raise RestoreIncomplete("; ".join(errors))
+
+
+def previous_rollback_failed(data_dir: Path, backup_dir: Path) -> bool:
+    """True when update.json says the last rollback failed and backup_dir still holds files."""
+    try:
+        last = json.loads((Path(data_dir) / "update.json").read_text(encoding="utf-8")).get("last_result")
+        error = last.get("error") if isinstance(last, dict) else None
+    except (OSError, ValueError, AttributeError):
+        return False
+    if not (isinstance(error, str) and ROLLBACK_FAILED in error):
+        return False
+    try:
+        return any(Path(backup_dir).iterdir())
+    except OSError:
+        return False
 
 
 def requirements_changed(app_dir: Path, backup_dir: Path) -> bool:
@@ -275,6 +342,11 @@ def apply_detail(app_dir: Path, data_dir: Path, version_from: str, version_to: s
     except Exception as e:
         return fail(f"waiting for the app failed ({type(e).__name__}: {e}); nothing changed")
 
+    if previous_rollback_failed(data_dir, backup):
+        return fail(f"{ROLLBACK_FAILED} on an earlier update: the old files are still in {backup}. "
+                    f"Put them back in the app folder by hand and delete that folder, then update again; "
+                    f"nothing changed")
+
     if not (staged / "aar.py").is_file():
         return fail(f"no staged update at {staged}; nothing changed")
 
@@ -290,7 +362,9 @@ def apply_detail(app_dir: Path, data_dir: Path, version_from: str, version_to: s
         started = True
         try:
             swap(app_dir, staged, backup)
-        except SwapAborted:
+        except SwapAborted as e:
+            if e.undo_failed:
+                return fail(f"{ROLLBACK_FAILED}: {e}")
             started = False
             raise
         py = venv_python(app_dir)
@@ -315,7 +389,7 @@ def apply_detail(app_dir: Path, data_dir: Path, version_from: str, version_to: s
             restore(app_dir, backup)
             log(f"rolled back to {version_from}")
         except Exception as re_err:
-            return fail(f"{msg}; ROLLBACK FAILED ({type(re_err).__name__}: {re_err}), "
+            return fail(f"{msg}; {ROLLBACK_FAILED} ({type(re_err).__name__}: {re_err}), "
                         f"the old files are in {backup}")
         return fail(f"{msg}; still on {version_from}")
 
@@ -379,7 +453,16 @@ def main(argv: list[str], run=None, wait_exit=None, launch=launch_app) -> int:
     try:
         a = _parse(argv)
     except SystemExit as e:
-        return int(e.code or 2)
+        # Bad arguments: still reopen the app. This file runs as <app>/.update/helper.py.
+        code = e.code if isinstance(e.code, int) else 2
+        app_guess = Path(__file__).resolve().parents[1]
+        print(f"update helper: bad arguments {argv!r} (exit {code}); reopening the app in {app_guess}",
+              file=sys.stderr)
+        try:
+            launch(app_guess)
+        except Exception as le:
+            print(f"update helper: could not start the app ({type(le).__name__}: {le})", file=sys.stderr)
+        return code or 2
     app_dir, data_dir = Path(a.app), Path(a.data)
     log = _make_logger(data_dir)
     if run is None:

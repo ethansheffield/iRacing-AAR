@@ -1,5 +1,6 @@
 """Update helper: DB backup, swap, pip, smoke test, rollback, main. Offline, temp folders only."""
 import json
+import os
 import sqlite3
 from pathlib import Path
 
@@ -324,3 +325,135 @@ def test_main_never_raises(app, data):
     rc = main(["--app", str(app), "--data", str(data), "--pid", "1", "--from", "2.0.0", "--to", "2.1.0"],
               run=Recorder(), wait_exit=bad_wait, launch=bad_launch)
     assert rc == 1 and (app / "old_only.py").exists()
+
+
+# ---------------------------------------------------------------- review fixes: atomic moves, fault tolerance
+
+@pytest.fixture
+def no_retry_delay(monkeypatch):
+    monkeypatch.setattr(uh, "RETRY_DELAY_S", 0)
+
+
+def test_folder_move_failure_keeps_every_old_file(app, staged, data, monkeypatch, no_retry_delay):
+    real = os.replace
+
+    def flaky(src, dst):
+        if Path(src).name == "aar_lib" and Path(dst).parent.name == "backup":
+            raise PermissionError("a file inside is held open")
+        real(src, dst)
+    monkeypatch.setattr(uh.os, "replace", flaky)
+    ok, lines = _apply(app, data)
+    assert ok is False
+    assert (app / "aar_lib" / "x.py").read_text() == "old x"
+    for name, text in (("aar.py", "old aar"), ("old_only.py", "old only"), ("requirements.txt", "requests\n")):
+        assert (app / name).read_text() == text
+    assert not (app / "new_only.py").exists()
+    assert not any(uh.ROLLBACK_FAILED in line for line in lines)
+
+
+def test_swap_moves_are_renames_not_copies(app, staged, tmp_path, monkeypatch):
+    def no_copy(*a, **k):
+        raise AssertionError("swap must not copy the old files")
+    monkeypatch.setattr(uh.shutil, "move", no_copy)
+    swap(app, staged, tmp_path / "b")
+    restore(app, tmp_path / "b")
+    assert (app / "old_only.py").exists()
+
+
+def test_undo_failure_never_calls_restore(app, staged, data, monkeypatch, no_retry_delay):
+    real = os.replace
+
+    def flaky(src, dst):
+        src, dst = Path(src), Path(dst)
+        if src.name == "old_only.py" and dst.parent.name == "backup":
+            raise PermissionError("in use")
+        if src.name == "aar.py" and src.parent.name == "backup":
+            raise PermissionError("undo blocked")
+        real(src, dst)
+    monkeypatch.setattr(uh.os, "replace", flaky)
+    called = []
+    monkeypatch.setattr(uh, "restore", lambda *a: called.append(a))
+    lines = []
+    ok, error = uh.apply_detail(app, data, "2.0.0", "2.1.0", Recorder(), lambda: True, lines.append)
+    assert ok is False and called == []
+    assert uh.ROLLBACK_FAILED in error and "backup" in error
+    assert (app / ".update" / "backup" / "aar.py").read_text() == "old aar"
+    assert (app / "old_only.py").exists()
+    assert not (app / "new_only.py").exists()
+
+
+def test_restore_continues_past_a_locked_item(app, staged, tmp_path, monkeypatch, no_retry_delay):
+    b = tmp_path / "b"
+    swap(app, staged, b)
+    real = uh._remove
+
+    def locked(path):
+        if Path(path) == app / "aar_lib":
+            raise PermissionError("antivirus has it")
+        real(path)
+    monkeypatch.setattr(uh, "_remove", locked)
+    with pytest.raises(uh.RestoreIncomplete) as exc:
+        restore(app, b)
+    assert "aar_lib" in str(exc.value)
+    assert (app / "aar.py").read_text() == "old aar"
+    assert (app / "old_only.py").exists() and (app / "requirements.txt").exists()
+    assert not (app / "new_only.py").exists()
+    assert (b / "aar_lib" / "x.py").read_text() == "old x"
+
+
+def test_restore_retries_a_briefly_locked_item(app, staged, tmp_path, monkeypatch, no_retry_delay):
+    b = tmp_path / "b"
+    swap(app, staged, b)
+    real = uh._remove
+    tries = []
+
+    def briefly(path):
+        if Path(path) == app / "aar_lib" and len(tries) < 2:
+            tries.append(1)
+            raise PermissionError("busy")
+        real(path)
+    monkeypatch.setattr(uh, "_remove", briefly)
+    restore(app, b)
+    assert (app / "aar_lib" / "x.py").read_text() == "old x" and len(tries) == 2
+
+
+def test_failed_restore_reports_rollback_failed(app, staged, data, monkeypatch, no_retry_delay):
+    real = uh._remove
+
+    def locked(path):
+        if Path(path) == app / "aar_lib":
+            raise PermissionError("antivirus has it")
+        real(path)
+    monkeypatch.setattr(uh, "_remove", locked)
+    lines = []
+    ok, error = uh.apply_detail(app, data, "2.0.0", "2.1.0", Recorder(version="9.9.9"), lambda: True,
+                                lines.append)
+    assert ok is False and uh.ROLLBACK_FAILED in error and str(app / ".update" / "backup") in error
+    assert any(uh.ROLLBACK_FAILED in line for line in lines)
+
+
+def test_next_update_refuses_after_failed_rollback(app, staged, data):
+    _write(app / ".update" / "backup" / "aar_lib" / "x.py", "stranded old x")
+    (data / "update.json").write_text(json.dumps(
+        {"last_result": {"ok": False, "error": "smoke test failed; ROLLBACK FAILED (...)"}}), encoding="utf-8")
+    run = Recorder()
+    ok, error = uh.apply_detail(app, data, "2.0.0", "2.1.0", run, lambda: True, lambda m: None)
+    assert ok is False and uh.ROLLBACK_FAILED in error
+    assert (app / ".update" / "backup" / "aar_lib" / "x.py").read_text() == "stranded old x"
+    assert run.calls == [] and (app / "old_only.py").exists() and not (app / "new_only.py").exists()
+
+
+def test_next_update_proceeds_once_backup_was_emptied(app, staged, data):
+    (app / ".update" / "backup").mkdir(parents=True)
+    (data / "update.json").write_text(json.dumps(
+        {"last_result": {"ok": False, "error": "ROLLBACK FAILED (...)"}}), encoding="utf-8")
+    ok, _ = _apply(app, data)
+    assert ok is True and (app / "new_only.py").exists()
+
+
+def test_main_bad_arguments_still_relaunches(capsys):
+    launched = []
+    rc = main(["--app", "only"], run=Recorder(), wait_exit=lambda: True, launch=launched.append)
+    assert rc == 2
+    assert launched == [Path(uh.__file__).resolve().parents[1]]
+    assert "bad arguments" in capsys.readouterr().err
