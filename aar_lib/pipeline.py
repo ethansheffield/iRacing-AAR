@@ -1,6 +1,7 @@
 """`aar.py run`: inbox -> SQLite -> combined session reports."""
 from __future__ import annotations
 
+import glob
 import re
 import shutil
 import sqlite3
@@ -33,14 +34,40 @@ class Cfg:
     min_clean_laps: int = 3            # MIN_CLEAN_LAPS_FOR_STATS: below it the report shows "--" for spread stats
 
 
-def _move(path: Path, processed_dir: str) -> Path:
+def _dest(path: Path, processed_dir: str) -> Path:
+    """Where _move puts `path`. Known before the move so the DB can point there first."""
     dest_dir = Path(processed_dir) / date.today().isoformat()
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / path.name
     if dest.exists():
         dest = dest_dir / f"{path.stem}_{path.stat().st_mtime_ns}{path.suffix}"
+    return dest
+
+
+def _move(path: Path, processed_dir: str, dest: Path | None = None) -> Path:
+    dest = dest or _dest(path, processed_dir)
     shutil.move(str(path), dest)
     return dest
+
+
+def _repair_session_files(con, processed_dir: str) -> int:
+    """Sessions whose export path was never committed (a kill between the move and the commit in older builds)
+    get it back from processed/. Returns rows repaired."""
+    missing = con.execute("""SELECT id, export_file FROM sessions WHERE export_file IS NOT NULL
+                             AND id NOT IN (SELECT session_id FROM session_files)""").fetchall()
+    root = Path(processed_dir)
+    if not missing or not root.exists():
+        return 0
+    fixed = 0
+    for r in missing:
+        name = Path(r["export_file"])
+        stem = glob.escape(name.stem)
+        hits = sorted(root.rglob(stem + name.suffix)) or sorted(root.rglob(f"{stem}_*{name.suffix}"))
+        if hits:
+            con.execute("INSERT OR REPLACE INTO session_files VALUES (?,?)", (r["id"], str(hits[-1])))
+            fixed += 1
+    con.commit()
+    return fixed
 
 
 def _compare_kwargs(cfg: Cfg) -> dict:
@@ -90,6 +117,7 @@ def _compare_lap(con, cfg: Cfg, lap_row: dict, ref: dict, metrics_only: bool = F
 
 def run(cfg: Cfg, log=print) -> list[Path]:
     con = db.connect(cfg.db_path)
+    _repair_session_files(con, cfg.processed_dir)
     inbox = Path(cfg.inbox_dir)
     files = sorted([*inbox.glob("*.csv"), *inbox.glob("*.csv.gz")]) if inbox.exists() else []
     if not files:
@@ -121,9 +149,12 @@ def run(cfg: Cfg, log=print) -> list[Path]:
         if sess.get("car") and sess.get("track"):      # .ibt exports carry the real names (filenames are lossy)
             db.set_session_combo(con, sid, sess["car"], sess["track"], f"{slug(sess['car'])}__{slug(sess['track'])}")
         touched_sessions.add(sid)
-        moved = _move(Path(m["path"]), cfg.processed_dir)
-        con.execute("INSERT OR REPLACE INTO session_files VALUES (?,?)", (sid, str(moved)))
+        # the path is committed before the move: a kill in between leaves the file in the inbox, and the next
+        # run ingests it again and rewrites the path
+        dest = _dest(Path(m["path"]), cfg.processed_dir)
+        con.execute("INSERT OR REPLACE INTO session_files VALUES (?,?)", (sid, str(dest)))
         con.commit()
+        _move(Path(m["path"]), cfg.processed_dir, dest)
         log(f"Session: {Path(m['path']).name} -> id {sid}")
 
     # 2. laps (references first so own laps compare against the newest reference)

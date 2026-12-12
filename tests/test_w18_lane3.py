@@ -45,3 +45,55 @@ def test_ingest_lap_failure_leaves_file_in_inbox(tmp_path, monkeypatch):
     row = con.execute("SELECT source_file FROM laps WHERE lap_id='abc123'").fetchone()
     con.close()
     assert row and Path(row["source_file"]).exists()
+
+
+# ---------- #28 ----------
+
+class Killed(BaseException):
+    """Stands in for the process being killed: nothing after it runs, no except clause catches it."""
+
+
+def _export_path(cfg):
+    con = db.connect(cfg.db_path)
+    try:
+        sid = con.execute("SELECT id FROM sessions").fetchone()["id"]
+        return sid, pipeline.session_export_path(con, sid)
+    finally:
+        con.close()
+
+
+def test_kill_between_move_and_commit_recovers(tmp_path, monkeypatch):
+    cfg = make_cfg(tmp_path)
+    (Path(cfg.inbox_dir) / EXPORT).write_text(EXPORT_HEAD + EXPORT_BODY)
+    real_move = pipeline._move
+
+    def move_then_die(*a, **k):
+        real_move(*a, **k)
+        raise Killed()
+    monkeypatch.setattr(pipeline, "_move", move_then_die)
+    with pytest.raises(Killed):
+        pipeline.run(cfg, log=quiet)
+    monkeypatch.setattr(pipeline, "_move", real_move)
+
+    pipeline.run(cfg, log=quiet)                                # next start, inbox now empty
+    sid, exp = _export_path(cfg)
+    assert exp and Path(exp).exists()
+    con = db.connect(cfg.db_path)
+    try:
+        assert pipeline.render_session(con, cfg, sid, log=quiet)
+    finally:
+        con.close()
+
+
+def test_missing_session_files_row_is_repaired_on_next_run(tmp_path):
+    """A database already damaged by the old order (row lost, file in processed/) heals on the next run."""
+    cfg = make_cfg(tmp_path)
+    (Path(cfg.inbox_dir) / EXPORT).write_text(EXPORT_HEAD + EXPORT_BODY)
+    pipeline.run(cfg, log=quiet)
+    sid, before = _export_path(cfg)
+    con = db.connect(cfg.db_path)
+    con.execute("DELETE FROM session_files")
+    con.commit()
+    con.close()
+    pipeline.run(cfg, log=quiet)
+    assert _export_path(cfg) == (sid, before)
