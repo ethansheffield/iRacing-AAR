@@ -11,15 +11,23 @@ import shutil
 import zipfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
+from aar_lib import signing
+
+# Ethan's release public key (hex, 64 characters), printed by `python tools/sign_release.py newkey`.
+# Empty means every update is refused as not signed.
+RELEASE_PUBLIC_KEY_HEX = ""
+NOT_SIGNED = "This update is not signed, so it was not installed."
+MAX_UNPACKED_BYTES = 200 * 1024 * 1024
+MAX_SIG_BYTES = 4096
 CHECK_INTERVAL_S = 24 * 3600
 TIMEOUT_S = 60
 API = "https://api.github.com/repos/{repo}"
 MARKER = "[required]"
 DEFAULT_RETRY_S = 3600
-GOOD_KEYS = ("latest", "newer", "required", "notes", "zipball_url", "html_url")
+GOOD_KEYS = ("latest", "newer", "required", "notes", "zipball_url", "html_url", "sig_url")
 QUIET_ERRORS = (None, "no public release found")
 _TAG = re.compile(r"^v?(\d+)\.(\d+)(?:\.(\d+))?$")
-STATE_KEYS = ("current", "latest", "newer", "required", "notes", "zipball_url", "html_url",
+STATE_KEYS = ("current", "latest", "newer", "required", "notes", "zipball_url", "html_url", "sig_url",
               "checked_at", "error", "retry_at")
 
 
@@ -52,8 +60,19 @@ def release_info(rel: dict) -> dict | None:
     if v is None:
         return None
     notes, required = _split_notes(rel.get("body"))
-    return {"version": "%d.%d.%d" % v, "tag": tag, "notes": notes, "required": required,
-            "zipball_url": rel.get("zipball_url"), "html_url": rel.get("html_url")}
+    version = "%d.%d.%d" % v
+    return {"version": version, "tag": tag, "notes": notes, "required": required,
+            "zipball_url": rel.get("zipball_url"), "html_url": rel.get("html_url"),
+            "sig_url": _sig_url(rel.get("assets"), version)}
+
+
+def _sig_url(assets, version: str) -> str | None:
+    """Download URL of the release asset aar-<version>.sig, or None."""
+    for a in assets if isinstance(assets, list) else []:
+        if isinstance(a, dict) and a.get("name") == f"aar-{version}.sig":
+            url = a.get("browser_download_url")
+            return url if isinstance(url, str) and url else None
+    return None
 
 
 def _read_cache(path: Path) -> dict:
@@ -107,7 +126,8 @@ def _raise_for(resp, now: float):
 
 def _empty(current: str, now: float) -> dict:
     return {"current": current, "latest": None, "newer": False, "required": False, "notes": "",
-            "zipball_url": None, "html_url": None, "checked_at": now, "error": None, "retry_at": None}
+            "zipball_url": None, "html_url": None, "sig_url": None, "checked_at": now, "error": None,
+            "retry_at": None}
 
 
 def _get(http, url: str, current: str):
@@ -174,6 +194,7 @@ def _fill(state: dict, repo: str, current: str, body, http, now: float) -> None:
     state["notes"] = latest["notes"]
     state["zipball_url"] = latest["zipball_url"]
     state["html_url"] = latest["html_url"]
+    state["sig_url"] = latest["sig_url"]
     lv = parse_version(latest["version"])
     if cur is None or lv <= cur:
         return
@@ -255,14 +276,18 @@ def _safe_parts(name: str) -> tuple[str, ...]:
     return parts
 
 
-def stage(zip_path: Path, staged_dir: Path, expected_version: str) -> Path:
-    """Unpack a release zip into staged_dir (app files at its top level) and verify it."""
+def stage(zip_path: Path, staged_dir: Path, expected_version: str, signature: bytes | None = None,
+          public_key_hex: str | None = None) -> Path:
+    """Unpack a release zip into staged_dir (app files at its top level) and verify it.
+
+    signature: from fetch_signature(). It must verify against the unpacked files with public_key_hex
+    before anything is staged; otherwise UpdateError(NOT_SIGNED) and nothing is staged."""
     staged_dir = Path(staged_dir)
     work = staged_dir.with_name(staged_dir.name + ".extract")
     for d in (staged_dir, work):
         shutil.rmtree(d, ignore_errors=True)
     try:
-        _stage(Path(zip_path), staged_dir, work, expected_version)
+        _stage(Path(zip_path), staged_dir, work, expected_version, signature, public_key_hex)
     except UpdateError:
         shutil.rmtree(staged_dir, ignore_errors=True)
         raise
@@ -274,9 +299,50 @@ def stage(zip_path: Path, staged_dir: Path, expected_version: str) -> Path:
     return staged_dir
 
 
+def fetch_signature(url: str | None, http, public_key_hex: str | None) -> bytes:
+    """Download the release's .sig asset (hex, at most MAX_SIG_BYTES) before any zip download.
+    No key, no asset or a file that is not a signature raise UpdateError(NOT_SIGNED)."""
+    if not _key_bytes(public_key_hex) or not url:
+        raise UpdateError(NOT_SIGNED)
+    resp = None
+    try:
+        resp = http.get(url, timeout=TIMEOUT_S, headers={"User-Agent": "iracing-aar"}, stream=True)
+        if resp.status_code != 200:
+            raise UpdateError(f"signature download failed: GitHub returned HTTP {resp.status_code}")
+        data = b""
+        for chunk in resp.iter_content(chunk_size=CHUNK):
+            data += chunk or b""
+            if len(data) > MAX_SIG_BYTES:
+                raise UpdateError(NOT_SIGNED)
+    except UpdateError:
+        raise
+    except Exception as e:
+        raise UpdateError(f"signature download failed ({type(e).__name__})") from e
+    finally:
+        close = getattr(resp, "close", None)
+        if close:
+            close()
+    try:
+        sig = bytes.fromhex(data.decode("ascii").strip())
+    except (UnicodeDecodeError, ValueError):
+        raise UpdateError(NOT_SIGNED) from None
+    if len(sig) != 64:
+        raise UpdateError(NOT_SIGNED)
+    return sig
+
+
+def _key_bytes(public_key_hex: str | None) -> bytes | None:
+    try:
+        key = bytes.fromhex((public_key_hex or "").strip())
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return key if len(key) == 32 else None
+
+
 def unpack(zip_path: Path, work: Path) -> Path:
-    """Extract a release zip into the new folder work, refusing unsafe paths. Returns the app folder:
-    work itself, or its single top folder (GitHub zipballs). Raises UpdateError."""
+    """Extract a release zip into the new folder work, refusing unsafe paths and more than
+    MAX_UNPACKED_BYTES in total. Returns the app folder: work itself, or its single top folder
+    (GitHub zipballs). Raises UpdateError."""
     work = Path(work)
     try:
         zf = zipfile.ZipFile(zip_path)
@@ -285,6 +351,8 @@ def unpack(zip_path: Path, work: Path) -> Path:
     with zf:
         infos = zf.infolist()
         all_parts = [_safe_parts(i.filename) for i in infos]
+        if sum(max(i.file_size, 0) for i in infos) > MAX_UNPACKED_BYTES:
+            raise UpdateError("update is too large when unpacked")
         work.mkdir(parents=True)
         root = work.resolve()
         for info, parts in zip(infos, all_parts):
@@ -315,8 +383,12 @@ def read_version(top: Path) -> str | None:
     return m.group(1) if m else None
 
 
-def _stage(zip_path: Path, staged_dir: Path, work: Path, expected_version: str) -> None:
+def _stage(zip_path: Path, staged_dir: Path, work: Path, expected_version: str, signature: bytes | None,
+           public_key_hex: str | None) -> None:
     top = unpack(zip_path, work)
+    key = _key_bytes(public_key_hex)
+    if not key or not signature or not signing.verify(key, signing.manifest_digest(top), signature):
+        raise UpdateError(NOT_SIGNED)
     missing = [n for n in REQUIRED_FILES if not (top / n).exists()]
     if missing:
         raise UpdateError("update is missing " + ", ".join(missing))

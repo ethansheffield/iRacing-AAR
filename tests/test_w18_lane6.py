@@ -160,3 +160,138 @@ def test_sign_release_main_commands(tmp_path, capsys, monkeypatch):
     assert "aar-2.2.0.sig" in capsys.readouterr().out and (tmp_path / "aar-2.2.0.sig").is_file()
     monkeypatch.setattr(sr, "ZIP_FILE", "")
     assert sr.main(["sign"]) != 0                         # no zip set: clear message, no crash
+
+
+# ---------------------------------------------------------------- 6.3 updater verifies before staging
+
+from aar_lib import updater
+from aar_lib.updater import UpdateError, stage
+from tests.test_w16_updater_stage import TEST_PUB_HEX, TEST_SEED, make_zip, sign_for_test
+from tests.test_w16_app_update import FakeHttp as AppHttp, make_core, pending_required_install
+
+
+def test_stage_refuses_missing_sig(tmp_path):
+    staged = tmp_path / "staged"
+    with pytest.raises(UpdateError, match="not signed"):
+        stage(make_zip(tmp_path), staged, "2.2.0", signature=None, public_key_hex=TEST_PUB_HEX)
+    assert not staged.exists()
+
+
+def test_stage_refuses_bad_sig(tmp_path):
+    good = make_zip(tmp_path, name="good.zip")
+    sig = sign_for_test(good)
+    tampered = make_zip(tmp_path, extra={"aar_lib/evil.py": "import os\n"}, name="bad.zip")
+    staged = tmp_path / "staged"
+    with pytest.raises(UpdateError, match="not signed"):
+        stage(tampered, staged, "2.2.0", signature=sig, public_key_hex=TEST_PUB_HEX)
+    assert not staged.exists()
+    other_key = signing.public_key(b"\x07" * 32).hex()
+    with pytest.raises(UpdateError, match="not signed"):
+        stage(good, staged, "2.2.0", signature=sig, public_key_hex=other_key)
+    for key in ("", "zz", None):                     # no key pasted in yet: every update refused
+        with pytest.raises(UpdateError, match="not signed"):
+            stage(good, staged, "2.2.0", signature=sig, public_key_hex=key)
+    assert not staged.exists()
+
+
+def test_stage_accepts_good_sig(tmp_path):
+    z = make_zip(tmp_path, top="ethansheffield-iRacing-AAR-abc123")
+    out = stage(z, tmp_path / "staged", "2.2.0", signature=sign_for_test(z), public_key_hex=TEST_PUB_HEX)
+    assert (out / "aar.py").is_file() and (out / "aar_lib" / "version.py").is_file()
+
+
+def test_stage_signature_survives_rezip_with_other_top_folder(tmp_path):
+    sig = sign_for_test(make_zip(tmp_path, top="iRacing-AAR-2.2.0", name="release-page.zip"))
+    z = make_zip(tmp_path, top="ethansheffield-iRacing-AAR-abc123", name="zipball.zip")
+    assert (stage(z, tmp_path / "staged", "2.2.0", signature=sig, public_key_hex=TEST_PUB_HEX)
+            / "aar.py").is_file()
+
+
+def test_unsigned_message_is_the_banner_text():
+    assert updater.NOT_SIGNED == "This update is not signed, so it was not installed."
+    assert updater.RELEASE_PUBLIC_KEY_HEX == "" or len(bytes.fromhex(updater.RELEASE_PUBLIC_KEY_HEX)) == 32
+
+
+def test_release_info_finds_sig_asset():
+    rel = {"tag_name": "v2.2.0", "body": "x", "zipball_url": "z", "html_url": "h",
+           "assets": [{"name": "other.txt", "browser_download_url": "https://a/other"},
+                      {"name": "aar-2.2.0.sig", "browser_download_url": "https://a/sig"}]}
+    assert updater.release_info(rel)["sig_url"] == "https://a/sig"
+    assert updater.release_info(dict(rel, assets=[]))["sig_url"] is None
+    assert updater.release_info(dict(rel, assets=None))["sig_url"] is None
+
+
+def test_fetch_signature_caps_size_and_refuses_missing():
+    from tests.test_w16_updater_stage import FakeHttp as StreamHttp, FakeResp as StreamResp
+    sig = signing.sign(TEST_SEED, b"m")
+    http = StreamHttp(StreamResp(200, {}, [sig.hex().encode() + b"\n"]))
+    assert updater.fetch_signature("https://a/sig", http, TEST_PUB_HEX) == sig
+    with pytest.raises(UpdateError, match="not signed"):
+        updater.fetch_signature(None, http, TEST_PUB_HEX)
+    with pytest.raises(UpdateError, match="not signed"):
+        updater.fetch_signature("https://a/sig", http, "")
+    with pytest.raises(UpdateError, match="not signed"):
+        updater.fetch_signature("https://a/sig", StreamHttp(StreamResp(200, {}, [b"not hex"])), TEST_PUB_HEX)
+    with pytest.raises(UpdateError):
+        updater.fetch_signature("https://a/sig", StreamHttp(StreamResp(200, {}, [b"0" * 100_000])), TEST_PUB_HEX)
+
+
+def test_required_release_unsigned_not_installed(tmp_path):
+    c = make_core(tmp_path, http=AppHttp(required=True, signed=False))
+    c.run_check()
+    st = c.update
+    assert st["required"] is True and st["staged"] is False and st["busy"] is None
+    assert st["error"] == updater.NOT_SIGNED
+    assert "https://z/zip" not in c.http.calls                 # refused before downloading the zip
+    assert not (tmp_path / ".update" / "staged").exists() and c.launched == []
+    assert pending_required_install(tmp_path, tmp_path / "data", "2.0.0", driving=False) is None
+
+
+def test_required_release_bad_sig_not_installed(tmp_path):
+    c = make_core(tmp_path, http=AppHttp(required=True, sig_for="9.9.9"))   # signature of other contents
+    c.run_check()
+    st = c.update
+    assert st["error"] == updater.NOT_SIGNED and st["staged"] is False
+    assert not (tmp_path / ".update" / "staged").exists() and c.launched == []
+
+
+def test_update_now_unsigned_goes_to_apply_error(tmp_path):
+    c = make_core(tmp_path, http=AppHttp(signed=False))
+    c.run_check()
+    assert c.apply_update() is None
+    from tests.test_w16_app_update import wait_for
+    assert wait_for(lambda: c.update["busy"] is None and c.update["apply_error"])
+    assert c.update["apply_error"] == updater.NOT_SIGNED and c.launched == [] and not c.stop.is_set()
+
+
+def test_no_public_key_refuses_every_update(tmp_path):
+    c = make_core(tmp_path, http=AppHttp(required=True))
+    c.release_key = ""
+    c.run_check()
+    assert c.update["error"] == updater.NOT_SIGNED and c.update["staged"] is False
+    assert "https://z/zip" not in c.http.calls
+
+
+def test_stage_rejects_oversize_uncompressed(tmp_path, monkeypatch):
+    assert updater.MAX_UNPACKED_BYTES == 200 * 1024 * 1024
+    monkeypatch.setattr(updater, "MAX_UNPACKED_BYTES", 4096)
+    z = make_zip(tmp_path, extra={"big.bin": "0" * 5000})      # compresses to a few bytes
+    staged = tmp_path / "staged"
+    with pytest.raises(UpdateError, match="too large"):
+        stage(z, staged, "2.2.0", signature=b"\0" * 64, public_key_hex=TEST_PUB_HEX)
+    assert not staged.exists() and not (tmp_path / "staged.extract").exists()
+
+
+def test_stage_rejects_path_traversal(tmp_path):
+    # already refused before this lane (unpack checks every member); kept here with a valid key and sig shape
+    z = make_zip(tmp_path, extra={"../evil.py": "boom", "a/../../evil2.py": "boom"})
+    staged = tmp_path / "staged"
+    with pytest.raises(UpdateError, match="unsafe path"):
+        stage(z, staged, "2.2.0", signature=b"\0" * 64, public_key_hex=TEST_PUB_HEX)
+    assert not staged.exists() and not (tmp_path / "evil.py").exists() and not (tmp_path / "evil2.py").exists()
+
+
+def test_banner_shows_why_a_required_update_was_not_staged():
+    html = (ROOT / "aar_lib" / "templates" / "app.html").read_text(encoding="utf-8")
+    assert "(u.apply_error||(u.required&&!u.staged&&u.error))" in html
+    assert "esc(u.apply_error||u.error)" in html

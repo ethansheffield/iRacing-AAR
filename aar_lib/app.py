@@ -65,6 +65,7 @@ class Core:
         self.version = version
         self.windows = sys.platform.startswith("win")
         self.http = None                           # one requests.Session, made on first use
+        self.release_key = updater.RELEASE_PUBLIC_KEY_HEX   # tests pass their own key
         self.launcher = launch_detached            # replaced in tests so no real process starts
         self.update_busy: str | None = None        # None, "checking", "downloading" or "applying"
         self._update_lock = threading.Lock()       # one check, download or apply at a time
@@ -146,7 +147,8 @@ class Core:
         """Start from the cached check (same version only), so a known update shows before the first check."""
         cache = _read_json(self.update_file)
         state = {"current": self.version, "latest": None, "newer": False, "required": False, "notes": "",
-                 "zipball_url": None, "html_url": None, "checked_at": None, "error": None, "retry_at": None,
+                 "zipball_url": None, "html_url": None, "sig_url": None, "checked_at": None, "error": None,
+                 "retry_at": None,
                  "apply_error": None}
         if cache.get("current") == self.version:
             state.update({k: cache.get(k) for k in updater.STATE_KEYS if k in cache})
@@ -187,8 +189,9 @@ class Core:
             return
         upd = self.app_dir / ".update"
         self.log(f"Downloading update {latest}")
+        sig = updater.fetch_signature(st.get("sig_url"), self.http_session(), self.release_key)
         zip_path = updater.download(url, upd / "download.zip", self.http_session())
-        updater.stage(zip_path, upd / "staged", latest)
+        updater.stage(zip_path, upd / "staged", latest, signature=sig, public_key_hex=self.release_key)
         self.log(f"Update {latest} downloaded and checked")
 
     def run_check(self, force: bool = False) -> None:

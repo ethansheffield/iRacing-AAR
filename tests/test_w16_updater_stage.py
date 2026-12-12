@@ -3,7 +3,30 @@ from pathlib import Path
 
 import pytest
 
-from aar_lib.updater import UpdateError, download, stage
+import tempfile
+
+from aar_lib import signing, updater
+from aar_lib.updater import UpdateError, download
+
+# Test release key (lane 6, #33): stage() refuses anything not signed by the key it is given.
+TEST_SEED = bytes(range(32))
+TEST_PUB_HEX = signing.public_key(TEST_SEED).hex()
+
+
+def sign_for_test(zip_path) -> bytes:
+    """What tools/sign_release.py would produce for this zip; 64 zero bytes when it cannot be unpacked."""
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            top = updater.unpack(zip_path, Path(tmp) / "x")
+        except UpdateError:
+            return b"\0" * 64
+        return signing.sign(TEST_SEED, signing.manifest_digest(top))
+
+
+def stage(zip_path, staged_dir, expected_version):
+    """updater.stage with a valid signature, so these older tests keep checking what they checked."""
+    return updater.stage(zip_path, staged_dir, expected_version, signature=sign_for_test(zip_path),
+                         public_key_hex=TEST_PUB_HEX)
 
 
 def make_zip(tmp_path, top="repo-abc", version="2.2.0", skip=(), extra=None, name="r.zip"):
