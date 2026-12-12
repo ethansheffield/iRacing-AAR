@@ -86,3 +86,16 @@ def test_align_gps_fallback_ignores_nan():
     assert align.track_length_m(bad) == pytest.approx(align.track_length_m(clean), rel=0.05)
     assert np.isfinite(align.lap_length_m(bad, clean))
 
+
+# ---- #22
+
+def test_ibt_channels_after_close_raises(tmp_path):
+    from test_w9_ibt import write_ibt, session_rows
+    from aar_lib import ibt
+    p = tmp_path / "testcargt3_test full 2026-01-01 10-00-00.ibt"
+    write_ibt(p, session_rows())
+    t = ibt.read(p)
+    assert t.channels(["Lap"])["Lap"].max() == 4
+    t.close()
+    with pytest.raises(ValueError, match="closed"):
+        t.channels(["Lap"])
