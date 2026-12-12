@@ -299,8 +299,12 @@ async function loadOlder(){await post('/api/load-older',{});toast('Reading older
 const F={car:store.get('fCar',''),track:store.get('fTrack',''),type:store.get('fType','')};
 function fillSelect(sel,vals,cur,all){sel.innerHTML=`<option value="">${all}</option>`+vals.map(v=>`<option${v===cur?' selected':''}>${esc(v)}</option>`).join('')}
 ['fCar','fTrack','fType'].forEach(id=>$(id).onchange=()=>{const k={fCar:'car',fTrack:'track',fType:'type'}[id];F[k]=$(id).value;store.set(id,F[k]);drawSessions()});
-async function loadSessions(){_combos=null;
-  const rows=await (await fetch('/api/sessions'+(showOlder?'?all=1':''))).json(); sessionsCache=rows;
+// quiet: the 30s background refresh; it skips the redraw when the library has not changed (stops a layout shift every tick)
+let _sessSig='';
+async function loadSessions(quiet=false){
+  const rows=await (await fetch('/api/sessions'+(showOlder?'?all=1':''))).json();
+  const sig=JSON.stringify(rows);if(quiet&&sig===_sessSig)return;
+  _sessSig=sig;_combos=null;sessionsCache=rows;
   $('empty').style.display=rows.length?'none':'block';
   const uniq=k=>[...new Set(rows.map(r=>r[k]).filter(Boolean))].sort();
   fillSelect($('fCar'),uniq('car'),F.car,'All cars');fillSelect($('fTrack'),uniq('track'),F.track,'All tracks');fillSelect($('fType'),uniq('type'),F.type,'All session types');
@@ -322,8 +326,11 @@ function drawSessions(){
   $('sessions').innerHTML=html;
   document.querySelectorAll('#sessions tr.click').forEach(tr=>tr.onclick=()=>openSession(+tr.dataset.id,tr));
 }
+let _heroId=null;
 async function drawHero(last){
-  if(!last){$('hero').innerHTML='';return}
+  if(!last){$('hero').innerHTML='';_heroId=null;return}
+  // same session as before: keep the current headline so the card height holds until the new insight arrives
+  const keepTake=(_heroId===last.id&&$('heroTake'))?$('heroTake').innerHTML:'';_heroId=last.id;
   const c=await combosCache();const combo=c.find(x=>x.combo===last.combo)||{};const col=combo.colors||[];
   const isPb=last.vs_pb!=null&&last.vs_pb<0.0005;
   const refLine=combo.ref?`Sector analysis compares with <b>${esc(combo.ref.driver)} ${fmt(combo.ref.lap_time_s)}</b> from Garage 61.`
@@ -347,7 +354,7 @@ async function drawHero(last){
           <span class="muted">Consistency σ</span><b class="${last.sigma==null?'':(last.sigma<0.2?'good':(last.sigma<0.4?'warn':'bad'))}">${last.sigma!=null?last.sigma.toFixed(3):'--'}</b>
         </div>
       </div>
-      <p class="take" id="heroTake"></p>
+      <p class="take" id="heroTake">${keepTake}</p>
       ${spark}
     </section>
     <section class="p refrow">
@@ -476,7 +483,7 @@ document.addEventListener('drop',ev=>{ev.preventDefault();dragDepth=0;drop.class
 const refPicker=$('refPicker');refPicker.onchange=()=>{uploadFiles(refPicker.files);refPicker.value=''};
 function pickRef(){refPicker.click()}
 
-poll();loadSessions();setInterval(poll,2000);setInterval(()=>{if($('v-sessions').classList.contains('on')&&!$('viewer').classList.contains('on'))loadSessions()},30000);
+poll();loadSessions();setInterval(poll,2000);setInterval(()=>{if($('v-sessions').classList.contains('on')&&!$('viewer').classList.contains('on'))loadSessions(true)},30000);
 </script>
 </body>
 </html>
