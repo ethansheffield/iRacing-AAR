@@ -15,10 +15,7 @@ G61_APP_URL = "https://garage61.net/app"
 
 # Bump when the template or the report's content changes. Reports with an older stamp are rebuilt the next
 # time they are opened from the app (never all at once).
-REPORT_VERSION = 9
-# A braking tip's mini trace is the corner zoom whose lap position is this close (fraction of a lap) to the tip
-# zone's corner. Same window corners.py uses to match detected corners to the saved corner map.
-TIP_ZOOM_MATCH = 0.02
+REPORT_VERSION = 13
 _VERSION_RE = re.compile(rb'<meta name="aar-report-version" content="(\d+)"')
 
 # Plain-language help shown behind the (i) icons in the report and the app. Keep in step with docs/metrics.md.
@@ -30,11 +27,17 @@ GLOSSARY = {
     "sigma": "Consistency: how much your settled lap times spread (standard deviation, in seconds). "
              "Warm-up laps are left out. Lower is steadier; under 0.2s is good.",
     "settled": "Laps after the warm-up. A run is settled from the first lap within 1% of that run's best.",
-    "clean": "Clean: no off track and no incident points. Valid: a full timed lap that is not an out lap, "
-             "in lap or far off the pace. Stats use clean laps.",
-    "typical": "Typical: the median of your settled laps. Half your laps were faster, half slower.",
-    "typical_loss": "Typical minus best: how much a normal lap loses in this sector against your best one. "
-                    "The biggest number is where consistency pays most.",
+    "clean": "Clean: no off track, no incident points and a lap time iRacing counted. Valid: a full timed lap that "
+             "is not an out lap, race start lap, in lap or far off the pace. Stats use clean laps.",
+    "typical": "Typical lap: the median clean lap after warm-up (settled), a real lap you drove. Half of your "
+               "settled clean laps were faster, half slower.",
+    "typical_sector": "Typical sector: the median time in this sector over your settled laps (the same laps "
+                      "the typical lap is picked from). The sectors of different laps do not add up to a lap you drove.",
+    "typical_loss": "Typical sector minus best sector: how much a normal lap loses here against your best time in "
+                    "this sector. The biggest number is where consistency pays most.",
+    "braking_filter": "The braking panel keeps only laps that are valid, have no off-track or pit-road sample and "
+                      "no incident, are settled, are within 107% of the settled median and match the reference's "
+                      "track wetness.",
     "best_lap_delta": "How much your single best lap gave away in this sector against your best time there.",
     "spread": "How much this sector's time moves from lap to lap (standard deviation).",
     "pb": "Personal best: the fastest lap you have on this car and track.",
@@ -152,10 +155,22 @@ def tips_reason(result: dict | None) -> str | None:
     return r
 
 
+def zoom_index_at(pct, zooms: list[dict] | None) -> int | None:
+    """Index into compare.zooms (one per sector, each with start_pct and end_pct) of the sector holding the lap
+    position pct (0..1). None when pct is unknown or no zoom holds it."""
+    if not zooms or not _fin(pct):
+        return None
+    p = float(pct) % 1.0
+    for i, z in enumerate(zooms):
+        if _fin(z.get("start_pct")) and _fin(z.get("end_pct")) and float(z["start_pct"]) <= p < float(z["end_pct"]):
+            return i
+    return None
+
+
 def tip_zoom_index(zone_id, summary: dict | None, zooms: list[dict] | None) -> int | None:
-    """Index into compare.zooms of the corner zoom for a tip's zone: the zoom whose lap_pct is nearest the zone's
-    corner (its corner map anchor, else the reference lap's min-speed point), within TIP_ZOOM_MATCH. None when no
-    zoom is that close (no mini trace then)."""
+    """Index into compare.zooms of the sector zoom holding a tip's zone: the zone's corner (its corner map anchor,
+    else the reference lap's min-speed point) decides the sector. None when the position is unknown (no mini
+    trace then)."""
     if not zooms or not zone_id:
         return None
     summary = summary or {}
@@ -168,17 +183,7 @@ def tip_zoom_index(zone_id, summary: dict | None, zooms: list[dict] | None) -> i
         rz = next((z for z in summary.get("ref_zones") or [] if z.get("zone_id") == zone_id), None)
         if rz and _fin(L) and float(L) > 0 and _fin(rz.get("min_speed_m")):
             pct = (float(rz["min_speed_m"]) / float(L)) % 1.0
-    if pct is None:
-        return None
-    best, idx = None, None
-    for i, z in enumerate(zooms):
-        if not _fin(z.get("lap_pct")):
-            continue
-        d = abs(float(z["lap_pct"]) - pct)
-        d = min(d, 1.0 - d)
-        if d <= TIP_ZOOM_MATCH and (best is None or d < best):
-            best, idx = d, i
-    return idx
+    return zoom_index_at(pct, zooms)
 
 
 def _tip_item(item: dict | None, summary: dict, zooms) -> dict | None:
@@ -212,7 +217,24 @@ def _pair(e: dict, fmt, field: str = "own_median") -> dict:
 
 def _empty_view() -> dict:
     return {"lines": [], "fix": None, "stop": None, "next": None, "reason": None, "rows": [], "zones_s": None,
-            "gap_s": None, "ref_label": None, "clean_count": None, "coach_hidden": False}
+            "gap_s": None, "ref_label": None, "clean_count": None, "coach_hidden": False,
+            "session_clean": None, "left_out": []}
+
+
+# Reasons that already explain why a lap is not one of the session's clean laps; only the braking filter's own
+# reasons are listed under "stricter braking filter".
+_VALIDITY_REASONS = ("out lap", "start lap", "pit out lap", "pit in lap", "incomplete lap", "partial lap")
+
+
+def left_out_reasons(rejected: list[dict] | None) -> list[str]:
+    """'2 warm-up lap', '1 on pit road', ... for the laps the braking filter left out, most common first.
+    Out, in and partial laps are not counted (they are not clean laps of the session either)."""
+    counts: dict[str, int] = {}
+    for r in rejected or []:
+        why = _plain(r.get("reason")).strip()
+        if why and not why.startswith(_VALIDITY_REASONS):
+            counts[why] = counts.get(why, 0) + 1
+    return [f"{n} {why}" for why, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
 
 
 # Target chip on the "Next session" card when it follows a braking FIX, per measure checked next session
@@ -268,6 +290,7 @@ def tips_view(result: dict | None, compare: dict | None = None) -> dict | None:
     v["reason"] = tips_reason(result)
     v["ref_label"] = _plain((result.get("conditions") or {}).get("ref_label")) or None
     v["clean_count"] = summary.get("clean_count")
+    v["left_out"] = left_out_reasons(summary.get("rejected"))
     metrics = summary.get("metrics") or {}
     if not metrics:
         return v
@@ -341,6 +364,15 @@ def coach_cards(coach: dict | None, result: dict | None) -> tuple[dict | None, b
     return out, not (out.get("fix") or out.get("stop"))
 
 
+def coach_zoom_index(coach: dict | None, compare: dict | None) -> int | None:
+    """The sector zoom for the old coach FIX card's mini trace: the sector holding its corner."""
+    fix = (coach or {}).get("fix") or {}
+    if not compare or not fix.get("corner"):
+        return None
+    row = next((r for r in compare.get("corners") or [] if r.get("name") == fix["corner"]), None)
+    return zoom_index_at((row or {}).get("lap_pct"), compare.get("zooms"))
+
+
 def render(out_path: str | Path, *, title: str, subtitle: str = "", compare: dict | None = None,
            session: dict | None = None, trend: dict | None = None, coach: dict | None = None,
            accent: list[str] | None = None, missing_ref: dict | None = None, insights: dict | None = None,
@@ -357,11 +389,13 @@ def render(out_path: str | Path, *, title: str, subtitle: str = "", compare: dic
             brk = _empty_view()
             brk["reason"] = FAILED_LINE.format(why=f"{type(e).__name__}: {e}")
         coach, brk["coach_hidden"] = coach_cards(coach, tips)
+        if session:
+            brk["session_clean"] = (session.get("stats") or {}).get("valid_clean_laps")
     html = _env().get_template("report.html.j2").render(
         title=title, subtitle=subtitle, compare=compare, session=session, trend=trend, coach=coach,
         accent=accent or [], missing_ref=missing_ref, insights=insights, typical=typical,
         ref_labels=ref_labels or {}, glossary=GLOSSARY, version=REPORT_VERSION, session_id=session_id,
-        best_lap_s=best_lap_s, brk=brk,
+        best_lap_s=best_lap_s, brk=brk, coach_zi=coach_zoom_index(coach, compare),
     )
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)

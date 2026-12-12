@@ -11,7 +11,34 @@ Single source of truth. Workers update this file when they add or change a metri
 | coast_m | distance where Throttle < 0.05 AND Brake < 0.05 |
 | top_speed_kph | max Speed * 3.6 |
 
-## Corner level
+## Sector level (what the report shows, W7)
+
+The report shows sectors, not corners. Corner detection is wrong on some tracks (too many corners on Daytona Road
+Course, repeated names on the Nordschleife), so **every corner based view is off until a reliable corner data source
+exists**: corner cards and zoom charts, time lost per corner, the corner timing table, the corner trend, and the
+corner labels on the track map. `corners.py` and the `lap_corners` table stay (the coach rules and the braking tips
+still use corner rows internally); nothing from them is drawn.
+
+Sectors come from the track's own split points (`session_meta.sector_starts_json`, SplitTimeInfo, `aar_lib/sectors.py`).
+Sector k runs from split point k to split point k+1 (the first split starts S1 and anything before it is S1 too, the
+same numbering as `braking.sector_of`). With no stored split points (never probed) the lap is cut into as many equal
+parts as the session export has sectors, and the timing table says so.
+
+| Metric | Definition |
+|---|---|
+| sector time_lost_s | change of the gap trace across the sector. S1 starts at 0 and the last sector ends at the lap time difference (the number shown at the line), so the parts add up to that total exactly; the rounding left over goes to the largest part |
+| pct_of_gap | the sector's time lost as a percent of the gap, 0 when this lap is not slower |
+| min / top speed | lowest and highest speed in the sector, this lap and the comparison lap |
+| peak brake | highest Brake (0..1) in the sector |
+| brake m | distance with Brake above 0.10 |
+| full throttle % | share of the sector with Throttle above 0.98 |
+| coast m | distance with Throttle and Brake both under 0.05 |
+| max steer | highest absolute steering wheel angle in the sector, degrees |
+| sector card / zoom | one per sector, worst first (the first three are drawn). x is metres from the sector start, ticks show track metres; speed, brake and throttle of both laps. The FIX and STOP mini traces use the zoom of the sector that holds the tip zone's corner (its map anchor, else the reference's min-speed point) |
+| map label | one per sector at the sector's midpoint: `S3 +0.45`. Placed outside the track line on the outward normal with a short leader line; slides along the track, moves out or goes inside the bend when the spot is taken, so no two boxes overlap and none touches the line (24 units clear of its centre). The SVG box grows to hold them |
+| text naming a corner | the coach rules and braking tips name the sector and the distance, `S5 (corner at 3896 m)`, or `S5 zone 1 (corner at 3896 m)` for braking zones; a name the driver typed in the corner map wins. Corner rows keep their old name as the key |
+
+## Corner level (not shown, see above)
 
 Corners are found from local minima of the REFERENCE speed trace (scipy `find_peaks` on -speed,
 prominence 6 km/h, distance 40 grid points). Corner window = halfway to previous minimum through
@@ -37,10 +64,14 @@ with editable names.
 
 | Metric | Definition |
 |---|---|
-| valid_laps | not an out lap (Lap 0), not pit in/out, all sectors present, not under 90% of the median (partial lap with all sectors), lap time <= 107% of session best |
+| valid_laps | not an out lap (Lap 0), not a start lap (below), not pit in/out, all sectors present, not under 90% of the median (partial lap with all sectors), lap time <= 107% of session best |
+| iRacing untimed lap | an .ibt lap is not clean when iRacing published `LapLastLapTime` -1 for it (stored as `iracing_invalid`; the summary clean flag is no off-track sample, no incident point, and not this). iRacing gives -1 to laps it invalidates. A lap whose `LapLastLapTime` simply did not change after the line is not treated as untimed (see docs/lap1-investigation.md) |
+| start lap | Race sessions only: the first timed lap of the session (lap counter 1 at the first line crossing of the first .ibt file, not starting on pit road). It is a rolling or standing start lap, timed line to line from 23 to 42 m/s with the field around, so it is not a flying lap. It stays in the lap list (export column `Start lap` 1, lap number kept) with the reason "start lap", and like an out lap it is left out of valid laps, best lap, theoretical best, sector bests, avg5, consistency, clean lap counts, settled laps and the braking clean laps. Qualifying, practice and test lap 1 are not touched. A session whose only clean lap was the start lap has no clean lap and uses the "No clean laps this session" basis |
 | best_lap_s | min lap time of valid clean laps |
-| theoretical_best_s | sum of best individual sectors across valid clean laps |
-| on_the_table_s | best_lap_s - theoretical_best_s |
+| theoretical_best_s | sum of the best individual sectors across valid clean laps, each sector rounded to 3 dp first (the values the Sectors table shows, so the parts on screen add up to the total on screen). Capped at best_lap_s: the export rounds sectors, so the sum can land a fraction above the real best lap, and a theoretical best slower than the best lap is never shown |
+| on_the_table_s | best_lap_s - theoretical_best_s (rounded to 3 dp, so it equals the two numbers shown) |
+| gap at the line (`compare.summary.gap_s`) | this lap's lap time minus the comparison lap's lap time. The one number shown in the header pill, the Summary card and the Full lap heading. The delta trace stops at 0.999 of the lap on its own clock, so its end (`trace_end_s`) is not the lap gap and is never shown as one |
+| typical lap | the median clean lap after warm-up (settled), a real lap that was driven (the best lap itself left out; the lap at index n // 2 of the sorted times). One meaning everywhere: the Avg best 5 card line and the "Best lap vs your typical lap" section show this same lap. Not a median of all laps and not a lap summed from sectors |
 | consistency_sigma_s | std dev of valid clean lap times (all laps, warm-up included; shown as a sub-line) |
 | settled laps | per run, laps from the first one within 1% of that run's best lap onward (earlier laps are warm-up) |
 | settled_sigma_s | std dev of settled lap times. The headline consistency number in the report and the library. Good under 0.2s, amber under 0.4s |
@@ -54,8 +85,8 @@ with editable names.
 | Metric | Definition |
 |---|---|
 | best | fastest time in the sector over the basis laps |
-| typical | median sector time over settled laps (all basis laps if fewer than 2 settled) |
-| typical_loss | typical minus best. The largest one is flagged "biggest gap" and drives the no-reference focus |
+| typical sector | median sector time over settled laps (all basis laps if fewer than 2 settled), shown in the "Typical sector" column. The typical sectors do not make a lap that was driven; the footer says "Your typical sectors add up to X more than your best sectors" |
+| typical_loss | typical sector minus best. The largest one is flagged "biggest gap" and drives the no-reference focus |
 | best_lap_delta | the session's best lap's sector time minus the best sector time |
 | spread | std dev of the sector time over the same laps as typical |
 
@@ -80,11 +111,28 @@ Rules that turn the session export into sentences. Every number comes from the m
 |---|---|
 | Garage 61 reference in `refs` | that lap; coaching and training blocks as before |
 | no Garage 61 reference | your fastest own lap on the car and track from another session ("Your PB"); coaching text says "your best lap"; no training blocks (they need a fixed reference). Laps in hidden sessions, and any own lap within 0.002s of this session's best (the Garage 61 copy of the same drive), are skipped |
-| this session is your PB | your previous best ("NEW PB"); corner bars show time gained; no Fix/Stop coaching, the session insights focus is used |
+| this session is your PB | your previous best ("NEW PB"); sector bars show time gained; no Fix/Stop coaching, the session insights focus is used |
 | best vs typical | the session's best lap against its median settled clean lap, extracted from the session .ibt on first render and cached in `typical/` |
 
-A Garage 61 lap uploaded from the report (or dropped on the app) becomes the reference for its car and track when
-it is another driver's lap and faster than the current reference. Every session on that combo is compared again.
+### Choosing the reference (W9)
+
+Every Garage 61 lap added for a car and track stays in `laps` (`is_own = 0`) and is an option in the dropdown in the
+report header, newest added first, followed by "Your PB" (`own_pb`, what `db.own_reference` returns). The dropdown
+shows when there is more than one option.
+
+- **Default.** `refs` holds the chosen default per car and track: a Garage 61 `lap_id`, or `own_pb`. A lap added from
+  the report upload or the inbox becomes the default, even when it is slower than the current one. A lap that was
+  already known when it comes in again does not change the default.
+- **Switching.** Picking an option in the report makes it the default for that car and track from then on and
+  rebuilds only the report on screen (`POST /api/reference`). Other sessions are not recompared or rebuilt.
+- **Older reports keep theirs.** `session_ref` stores the reference each session's report was built with. A report
+  uses its own stored choice first, then the car and track default, then your own PB, and stores what it used. A
+  `REPORT_VERSION` bump rebuilds a report against the same reference. A session with no stored choice (not built
+  yet) follows the default. If a stored Garage 61 lap's file is gone, the report falls back to your own PB.
+- **Upload.** Another driver's lap uploaded from a report is added to the list and becomes the default and that
+  session's choice. Your own laps uploaded this way are added to your laps, never used as a reference.
+- **Existing databases.** On first start after W9 each session gets the reference its report already used (the
+  fastest Garage 61 lap on its car and track, else `own_pb`), so no current report changes.
 
 Reports carry `REPORT_VERSION` (aar_lib/report.py). The app rebuilds a report when it is opened if the stamp is
 older, or if a corner names file for that track is newer than the report.
@@ -135,11 +183,11 @@ no lockups or wheelspin on the 1:46.168 lap.
 |---|---|
 | brake_before_apex_m | reference apex distance minus brake point (both drivers measured to the reference apex) |
 | track map color | time lost per 100m (slope of the delta trace), smoothed over 60m, clamped at plus or minus 0.25s |
-| corner zoom | -320m to +280m around the reference apex, widened to include both brake points |
+| corner zoom | not shown (corner views are off). The sector zoom replaces it, see Sector level |
 | step targets | halfway from your number toward the reference; minimum speed moves at most 10 km/h per session; peak brake rounded down to 5% |
 | full lap traces | gap, speed, throttle, brake and gear of both laps on the 400 point downsampled grid, x in % of lap |
 | sector grid | every basis lap of the session by sector; each cell is that lap's sector time minus the best time in that sector this session; color full at 0.6s |
-| friction circle | LatAccel and LongAccel of this lap divided by 9.81, 300 points; peak braking = 1st percentile of LongAccel, peak cornering = 99th percentile of absolute LatAccel (spikes ignored) |
+| friction circle | rings at 1 g (dashed) and 2 g, the data scaled 45 units per g so the rings are true; the 2 g label sits outside the outer ring and a legend names the rings, so no label sits on the points. LatAccel and LongAccel of this lap divided by 9.81, 300 points; peak braking = 1st percentile of LongAccel, peak cornering = 99th percentile of absolute LatAccel (spikes ignored) |
 | tyre temps | lap average of each tireTemp channel, shown inside, middle, outside (left tyres reversed so index 0 is the inside); panel hidden when the lap has no tyre channels |
 | brake bias | median dcBrakeBias over the lap, this lap and the comparison lap |
 
@@ -199,7 +247,7 @@ from `distance.py` (official track length). Time thresholds use real sample time
 
 | Item | Definition |
 |---|---|
-| clean lap | all of: valid (session.py rules: not an out, pit in or pit out lap, all sectors present, not a partial lap); no PlayerTrackSurface sample off track (-1 or 0) or on pit road (1 or 2) when the channel exists; summary clean flag set (no off-track sample, no incident); settled (session.py warm-up rule per run, applied to the laps left so far); lap time at most 107% of the median of the settled laps; TrackWetness (most common value over the lap) equal to the reference lap's when both are known. Garage 61 references carry no wetness, so the check is skipped for them. Every other lap gets one reason |
+| clean lap | all of: valid (session.py rules: not an out, start, pit in or pit out lap, all sectors present, not a partial lap); no PlayerTrackSurface sample off track (-1 or 0) or on pit road (1 or 2) when the channel exists; summary clean flag set (no off-track sample, no incident); settled (session.py warm-up rule per run, applied to the laps left so far); lap time at most 107% of the median of the settled laps; TrackWetness (most common value over the lap) equal to the reference lap's when both are known. Garage 61 references carry no wetness, so the check is skipped for them. Every other lap gets one reason |
 | laps needed | fewer than 3 clean laps: no corner tips, and the summary says how many more clean laps are needed |
 | braking zone | starts where Brake (clamped to 0..1) goes above 0.05 and stays there for 0.2 s or 10 m. Dips below 0.05 shorter than 0.1 s stay inside the zone. Brake off = first metre of a release that stays below 0.05 for 0.1 s. Zones closer than 20 m (brake off to next brake on) merge. A zone braking over the start/finish line (the lap's last zone ends and its first zone starts less than 20 m apart across the line) is joined into one zone: brake on at the end of the lap, brake off and min-speed point read on into the start of the same lap (so they sit past the lap length, for example 5040 m on a 5000 m lap). It takes the stable id of the corner just after the line, and its metrics and phase losses read the samples on both sides |
 | zone anchor | each corner position in the saved corner map (`tracks/<slug>.json`). The first time an anchor is used it gets a permanent `zone_id` written into that file: `S<sector>Z<n>`, the sector from the session's SplitTimeInfo split points and n the next free number in that sector (anchors present at first use are numbered in track order). Stored ids are never renumbered, even if the split points change later |
@@ -292,8 +340,19 @@ Tips are saved only when the session is the newest (not hidden) one on its car a
 | coach row order | follow-through lines first (one strip across the row), then the FIX card, then the STOP card, then the Next session card and the summary. When tips give a FIX or a STOP (or both) they replace the old coach FIX and STOP cards, so never more than two changes show. When tips give neither and the coach rules ran on every clean lap, an old coach FIX or STOP card shows only when its flag held on at least 60% of clean laps at that corner (the same rule as the tips, and never a coach overbraking card against a Garage 61 lap). If none passes, the coach card shows only the no-pick line and there is no Next session card. When the coach rules could not run per lap, the old coach cards show unchanged |
 | Next session card | when tips give a FIX, the card follows that FIX's zone: "Next session: <the FIX heading>", "The one change for next session is at <zone>, where you lose X s a lap." and one target chip (brake on at N m from the line, brake off within N m of the apex, trail the brake N m past turn-in, release over about N m, full pressure in N s, or ABS on N% of the zone or less; none for other measures). Without a braking FIX the card shows the old coach or session pick as before |
 | tip card | the zone label, Fix next or Stop doing, the confidence word, the seconds it costs a lap (when known), the short tip as the heading, the mini trace, the full tip text, the track temp line under it when set, and a collapsed "Why this tip" list (confidence reasons and "Also seen here" evidence) |
-| mini trace | the corner zoom whose lap position is within 0.02 of a lap (`report.TIP_ZOOM_MATCH`) of the tip zone's corner map anchor (else the reference lap's min-speed point for that zone); the nearest one wins. No zoom that close: no mini trace |
+| mini trace | the sector zoom holding the tip zone's corner (its corner map anchor, else the reference lap's min-speed point for that zone). Position unknown: no mini trace |
 | Braking panel | one row per corner zone of this session (zone label), plus each straight-line (Z) zone that appears on at least 60% of clean laps (a one-off lift or brake in traffic gets no row and is not in the zones total, since its median would count it as happening every lap); sorted by braking plus entry loss, largest first. Columns: brake point delta (own median minus reference, m), peak own and reference (pedal % or bar), rise time own and reference (s), release own and reference (m), trail overlap own and reference (m), ABS share own and reference (where the car has ABS), braking loss (s), entry loss (s), and the repeat share of the zone's root cause candidate (the issue ranked first at that zone). A value that could not be measured shows a dash with the skip reason behind an (i). Zones with a tip carry a "tip" tag |
-| panel footer | "Zones total X s against the Y s lap gap": X is the sum of the rows' braking plus entry loss, Y the median over clean laps of the lap time minus the reference lap time |
+| panel footer | "Zones total X s against the Y s gap of the median clean lap vs <reference>": X is the sum of the rows' braking plus entry loss, Y the median over clean laps of the lap time minus the reference lap time. The header pill is the best lap vs the reference, and "Best lap vs your typical lap" is the typical lap vs the best lap: three different laps, each labelled |
+| panel clean lap count | "7 of 11 clean laps used (stricter braking filter)": 11 is the session's clean laps (the Avg best 5 card), 7 the laps that also pass the braking filter (no off-track or pit-road sample, settled, within 107% of the settled median, same track wetness as the reference). The (i) tip lists how many laps each reason left out. Shown as plain "N clean laps" when both counts agree |
 | no-pick line | when there is no FIX and no STOP, one line at the top of the panel says why: not enough clean laps ("Corner tips need at least 3 clean laps; this session has 2."), the track wetness differs, "No braking change stood out this session: nothing held on enough clean laps or cost enough time.", or "No braking analysis this session: <reason>." (for example the session's .ibt file is no longer on disk, or no official track length). A report with no reference at all has no panel |
 | compute_old | when a follow-through tip lacks its stored value and the old session's brake_zones rows are gone, `braking.session_zones` runs once for that old session against the reference its tips were made with (tips.ref_id); if its .ibt is gone too, that tip gets no line |
+
+## Layout rules (W7)
+
+| Element | Rule |
+|---|---|
+| section titles | every report `h2` and panel title is bold (700) at 13px |
+| minimum text | 13px everywhere in the report and the app (the glyph inside the round (i) icon is the one exception) |
+| coach card header | first row: "Fix next" or "Stop doing", the confidence badge, the seconds; the row wraps by whole items, none breaks mid-label. The zone label is a pill on its own row below it |
+| lap time chart | y ticks every 0.5 s (every 1 s when the range is over 5 s), the range rounded to those steps; the x axis starts at the first lap shown (the out lap is not drawn) |
+| consistency card | "all laps" is shown only when it differs from the settled value at 3 decimals |

@@ -13,7 +13,7 @@ def test_block_names_combo_and_has_three_steps():
 def test_first_session_banner_without_any_comparison(tmp_path):
     b = report.missing_ref_block("Car & Co", "Autódromo José Carlos Pace", "inbox")
     html = report.render(tmp_path / "r.html", title="t", missing_ref=b).read_text(encoding="utf-8")
-    assert 'id="noref"' in html and "Corner analysis needs a second lap" in html
+    assert 'id="noref"' in html and "Sector analysis needs a second lap" in html
     assert "Car &amp; Co" in html and "Autódromo José Carlos Pace" in html
     assert 'href="https://garage61.net/app"' in html and 'target="_blank"' in html
     assert "\u2014" not in html and "\u2013" not in html
@@ -25,7 +25,7 @@ def test_optional_note_sits_beside_coach_when_compared_with_own_pb(tmp_path):
                          ref_labels={"long": "your best lap", "title": "Your PB · Dec 10"},
                          coach={"fix": {"title": "X", "text": "y"}}).read_text(encoding="utf-8")
     assert 'id="noref"' in html and 'id="coach"' in html
-    assert "Corner analysis needs a second lap" not in html
+    assert "Sector analysis needs a second lap" not in html
     assert "your best lap" in html
 
 

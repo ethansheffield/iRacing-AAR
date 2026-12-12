@@ -3,6 +3,7 @@
 python aar.py compare --me <lap.csv> --ref <lap.csv> [--out report.html]
 python aar.py session --export <export.csv> [--out report.html]
 python aar.py run        process everything in INBOX_DIR into SQLite and write session reports
+python aar.py reimport              one-time update of old .ibt files after a lap rule change (close the app first)
 python aar.py report <session_id>   re-render one session report
 python aar.py sync [--run]          pull new sessions from the Garage 61 API into the inbox
 python aar.py check-api             test the token and save raw API samples to data/api-samples
@@ -97,6 +98,23 @@ def cmd_run(a) -> None:
     paths = pipeline.run(cfg, log=log)
     con = db.connect(cfg.db_path)
     print(f"{len(paths)} report(s) written. DB rows: {db.counts(con)}")
+
+
+def cmd_reimport(a) -> None:
+    """One-time update after a lap rule change: read the old .ibt files again, no pause, rebuild the sessions."""
+    from aar_lib import ibt_sync
+    con = db.connect(DB_PATH)
+    left = ibt_sync.reimport_left(con, IRACING_DIR)
+    if not left:
+        print("Nothing to update: every telemetry file has the current lap summary.")
+        return
+    print(f"{left} telemetry files to read again. Close the app first so only one program writes the database.")
+    hist = str(Path(DATA_DIR) / "inbox-history")
+    cfg = _cfg()
+    cfg.inbox_dir, cfg.coach = hist, None
+    ibt_sync.reimport_all(con, iracing_dir=IRACING_DIR, inbox_dir=hist, driver_name=MY_DRIVER_NAME, log=log,
+                          run_pipeline=lambda: pipeline.run(cfg, log=log))
+    print(f"Done. {ibt_sync.reimport_left(con, IRACING_DIR)} files left.")
 
 
 def cmd_report(a) -> None:
@@ -224,6 +242,9 @@ def main(argv=None) -> int:
 
     r = sub.add_parser("run", help="process the inbox")
     r.set_defaults(fn=cmd_run)
+
+    sub.add_parser("reimport", help="one-time update: read old .ibt files again after a lap rule change"
+                   ).set_defaults(fn=cmd_reimport)
 
     rp = sub.add_parser("report", help="re-render one session report from the DB")
     rp.add_argument("session_id", type=int)

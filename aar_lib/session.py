@@ -14,7 +14,7 @@ def load_session_export(path: str | Path) -> pd.DataFrame:
     d.columns = [c.strip() for c in d.columns]
     for c in ["Lap time", "Track temp", "Air temperature", "Fuel level", "Fuel used"] + sector_cols(d):
         d[c] = pd.to_numeric(d[c], errors="coerce") if c in d else np.nan
-    for c in ["Run", "Lap", "Clean", "Pit in", "Pit out"]:
+    for c in ["Run", "Lap", "Clean", "Pit in", "Pit out", "Start lap"]:
         d[c] = pd.to_numeric(d[c], errors="coerce").fillna(0).astype(int) if c in d else 0
     d["Started at"] = pd.to_datetime(d["Started at"], utc=True, errors="coerce")
     return d
@@ -29,6 +29,8 @@ def _reasons(d: pd.DataFrame, cutoff_pct: float) -> pd.Series:
     sec = sector_cols(d)
     reason = pd.Series("", index=d.index, dtype=object)
     reason[d["Lap"] == 0] = "out lap"
+    if "Start lap" in d:                       # Race rolling or standing start lap: not a flying lap
+        reason[(reason == "") & (d["Start lap"] == 1)] = "start lap"
     reason[(reason == "") & (d["Pit out"] == 1)] = "pit out lap"
     reason[(reason == "") & (d["Pit in"] == 1)] = "pit in lap"
     reason[(reason == "") & d[sec].isna().any(axis=1)] = "incomplete lap (missing sectors)"
@@ -110,17 +112,20 @@ def session_stats(d: pd.DataFrame, cutoff_pct: float = 107) -> dict:
     c, clean_basis = basis_laps(d, cutoff_pct)
     sec = sector_cols(d)
     times = c["Lap time"].sort_values()
-    best_sectors = c[sec].min()
+    best_sectors = c[sec].min().round(3)            # the values the Sectors table shows
     settled = c[settled_flags(c)]
     st_times = settled["Lap time"]
     all_sigma = float(times.std(ddof=1)) if len(times) > 1 else 0.0
+    best = float(times.iloc[0])
+    # Sum of the best sectors as shown (3 dp), never slower than the best lap itself (export rounding).
+    theo = min(round(float(best_sectors.sum()), 3), best)
     return {
         "valid_laps": int(len(v)),
         "valid_clean_laps": int((v["Clean"] == 1).sum()),
         "clean_basis": clean_basis,
         "best_lap_s": float(times.iloc[0]),
-        "theoretical_best_s": float(best_sectors.sum()),
-        "on_the_table_s": float(times.iloc[0] - best_sectors.sum()),
+        "theoretical_best_s": theo,
+        "on_the_table_s": round(best - theo, 3),
         "median_s": float(times.median()),
         "avg5_s": float(times.iloc[:5].mean()),
         "consistency_sigma_s": all_sigma,
@@ -144,8 +149,8 @@ def sector_table(d: pd.DataFrame, cutoff_pct: float = 107) -> list[dict]:
     rows = []
     for k, s in enumerate(sector_cols(d), start=1):
         i = c[s].idxmin()
-        best = float(c[s].min())
-        median = float(typ_src[s].median())
+        best = round(float(c[s].min()), 3)
+        median = round(float(typ_src[s].median()), 3)
         rows.append({"name": s, "short": f"S{k}", "best": best, "best_lap": f"{c.at[i, 'Run']}.{c.at[i, 'Lap']}",
                      "best_lap_no": _lap_label(c, i), "median": median, "typical_loss": median - best,
                      "best_lap_delta": float(best_row[s]) - best,
@@ -199,6 +204,23 @@ def lap_points(d: pd.DataFrame, cutoff_pct: float = 107) -> dict:
                         "label": (f"R{int(run)} L{lap_no}" if multi else f"Lap {lap_no}")})
         offset += int(g["Lap"].max()) + 2
     return {"points": pts, "multi_run": multi}
+
+
+def typical_label(label: str) -> str:
+    """'Lap 5' -> 'lap 5', 'R2 L5' -> 'run 2 lap 5'."""
+    return label.replace("Lap ", "lap ").replace("R", "run ").replace(" L", " lap ")
+
+
+def typical_lap_pick(points: list[dict], best_s: float) -> dict | None:
+    """THE typical lap: the median clean lap after warm-up (settled), a real lap that was driven. The best lap
+    itself is left out. Takes the chart points of lap_points(); None when no such lap exists. Every 'typical lap'
+    in the report (Avg best 5 card, Best lap vs your typical lap) comes from here."""
+    pts = [p for p in points if p["status"] == "clean" and p["settled"] and abs(p["t"] - best_s) > 0.002]
+    if not pts:
+        return None
+    return sorted(pts, key=lambda p: p["t"])[len(pts) // 2]
+
+
 def lap_grid(d: pd.DataFrame, cutoff_pct: float = 107) -> dict:
     """Every basis lap by sector, each cell as the gap to the best time in that sector this session."""
     c, _ = basis_laps(d, cutoff_pct)
@@ -222,7 +244,9 @@ def build_session(path: str | Path, cutoff_pct: float = 107) -> dict:
     c = c.sort_values(["Run", "Lap"])
     stats = session_stats(d, cutoff_pct)
     rej = rejected_laps(d, cutoff_pct)
-    names = {k.lower(): str(d[k].dropna().iloc[0]) for k in ("Car", "Track") if k in d and d[k].notna().any()}
+    chart = lap_points(d, cutoff_pct)
+    typ = typical_lap_pick(chart["points"], stats["best_lap_s"])
+    names ={k.lower(): str(d[k].dropna().iloc[0]) for k in ("Car", "Track") if k in d and d[k].notna().any()}
     return {
         "path": str(path),
         "car": names.get("car"),
@@ -238,6 +262,7 @@ def build_session(path: str | Path, cutoff_pct: float = 107) -> dict:
         "laps": [{"run": int(r.Run), "lap": int(r.Lap), "lap_time_s": float(r["Lap time"]),
                   "started_at": r["Started at"].isoformat() if pd.notna(r["Started at"]) else None}
                  for _, r in c.iterrows()],
-        "chart": lap_points(d, cutoff_pct) | {"theoretical": round(stats["theoretical_best_s"], 3),
+        "typical_lap": ({"lap_time_s": typ["t"], "label": typical_label(typ["label"])} if typ else None),
+        "chart": chart | {"theoretical": round(stats["theoretical_best_s"], 3),
                                               "best": round(stats["best_lap_s"], 3)},
     }

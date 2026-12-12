@@ -123,7 +123,7 @@ def _frame(laps: list[dict]) -> pd.DataFrame:
     for l in laps:
         r = {"Run": int(l["run"]), "Lap": int(l["lap"]), "Lap time": float(l["lap_time_s"]),
              "Clean": int(bool(l.get("clean", True))), "Pit in": int(bool(l.get("pit_in"))),
-             "Pit out": int(bool(l.get("pit_out")))}
+             "Pit out": int(bool(l.get("pit_out"))), "Start lap": int(bool(l.get("start_lap")))}
         secs = l.get("sectors") or []
         for i in range(n_sec):
             v = secs[i] if i < len(secs) else None

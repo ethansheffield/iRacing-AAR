@@ -51,8 +51,8 @@ def _panel(html):
     return p[:p.index("</section>")]
 
 
-def test_version_is_9():
-    assert report.REPORT_VERSION == 9
+def test_version_is_11():
+    assert report.REPORT_VERSION == 13
 
 
 def test_report_renders_tips_cards_follow_through_note_and_panel(tmp_path):
@@ -72,7 +72,7 @@ def test_report_renders_tips_cards_follow_through_note_and_panel(tmp_path):
     assert panel.count("<tr") == 3
     assert panel.index("Turn 1") < panel.index("S2 zone 1 (2990 m)")      # sorted by loss: 0.18 s before 0.15 s
     assert "-10 m" in panel and "100%" in panel
-    assert "Zones total +0.33s against the +0.42s lap gap" in panel
+    assert "Zones total +0.33s against the +0.42s gap of the median clean lap vs" in panel
     assert "brakingReason" not in panel                                     # there is a pick, so no reason line
     for key in ("brake_point", "peak", "rise_time", "release", "trail_overlap", "abs_share", "braking_loss",
                 "entry_loss", "repeat_share", "confidence", "follow_through"):
@@ -118,11 +118,11 @@ def test_no_tips_at_all_renders_without_panel(tmp_path):
     assert 'id="braking"' not in html and "card-ft" not in html.split("</style>")[1]
 
 
-def test_tip_zone_maps_to_the_nearest_corner_zoom():
+def test_tip_zone_maps_to_the_sector_zoom_holding_its_corner():
     s = _summary(_laps(), [_ref()])                           # no anchors: ref min-speed point 1250 m of 5000 m
-    zooms = [{"name": "T3", "lap_pct": 0.60}, {"name": "T1", "lap_pct": 0.255}]
-    assert report.tip_zoom_index("S1Z1", s, zooms) == 1
-    assert report.tip_zoom_index("S1Z1", s, [{"name": "T3", "lap_pct": 0.60}]) is None
+    zooms = [{"name": "S3", "start_pct": 0.5, "end_pct": 1.0}, {"name": "S1", "start_pct": 0.0, "end_pct": 0.3}]
+    assert report.tip_zoom_index("S1Z1", s, zooms) == 1       # 1250 / 5000 = 0.25 is in S1
+    assert report.tip_zoom_index("S1Z1", s, [zooms[0]]) is None
     s["anchors"] = [{"zone_id": "S1Z1", "lap_pct": 0.59}]     # the corner map anchor wins
     assert report.tip_zoom_index("S1Z1", s, zooms) == 0
 

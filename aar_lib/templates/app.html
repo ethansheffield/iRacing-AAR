@@ -23,11 +23,11 @@ nav{display:flex;gap:2px;flex-wrap:wrap}
 nav a{display:flex;align-items:center;gap:6px;padding:0 12px;color:var(--sub);text-decoration:none;font-size:14px;cursor:pointer;box-shadow:inset 0 -2px 0 transparent}
 nav a:hover{color:var(--ink)}
 nav a.on{color:var(--ink);box-shadow:inset 0 -2px 0 var(--me)}
-nav .badge{font:700 11px var(--font);padding:1px 6px;background:rgba(255,107,74,.16);color:var(--bad);display:none}
+nav .badge{font:700 13px var(--font);padding:1px 6px;background:rgba(255,107,74,.16);color:var(--bad);display:none}
 .status{margin-left:auto;display:flex;align-items:center;gap:14px;font-size:13px;flex-wrap:wrap;padding:6px 0}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
 .status .head{font-weight:700;white-space:nowrap}
-.status .sub{color:var(--sub);font-size:12px}
+.status .sub{color:var(--sub);font-size:13px}
 .status .hist{display:flex;flex-direction:column;gap:3px;min-width:140px}
 .bar{height:4px;background:var(--grid)}.bar i{display:block;height:100%;background:var(--ref)}
 main{flex:1;overflow:auto;position:relative;min-height:0}
@@ -39,7 +39,7 @@ main.locked{overflow:hidden}
 .st{background:var(--panel);border:1px solid var(--border);padding:10px 14px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 .st h2{margin:0;font-size:16px;font-weight:700}
 .st .lead{font-size:13px;color:var(--sub)}
-.lab{font-size:12px;color:var(--sub)}
+.lab{font-size:13px;color:var(--sub)}
 .row{display:grid;gap:6px}
 .hero{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
 @media (max-width:900px){.hero{grid-template-columns:minmax(0,1fr)}}
@@ -52,7 +52,7 @@ main.locked{overflow:hidden}
 .refrow{font-size:13px;color:var(--sub);border-top:2px solid var(--ref)}
 .refrow b{color:var(--ref);font-weight:700}
 .refrow ol{margin:8px 0 0;padding-left:18px;line-height:1.55;color:#C7CFD8}
-.pbtag{display:inline-block;background:var(--good);color:#04130C;font:700 12px/1 var(--font);padding:4px 8px}
+.pbtag{display:inline-block;background:var(--good);color:#04130C;font:700 13px/1 var(--font);padding:4px 8px}
 .btn{display:inline-flex;align-items:center;min-height:32px;border:1px solid var(--border);background:var(--panel2);color:var(--ink);padding:0 12px;font:700 13px var(--font);cursor:pointer;white-space:nowrap}
 .btn:hover{border-color:#3A4452}
 .btn.pri{border-color:var(--ink)}
@@ -62,14 +62,14 @@ select,input[type=search]{background:var(--panel2);border:1px solid var(--border
 label.tg{font-size:13px;color:var(--sub);display:inline-flex;gap:6px;align-items:center;cursor:pointer}
 .count{margin-left:auto;font-size:13px;color:var(--sub)}
 table{width:100%;border-collapse:collapse;font-size:14px}
-th{font-weight:500;color:var(--sub);font-size:12px;text-align:left;padding:0 8px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
+th{font-weight:500;color:var(--sub);font-size:13px;text-align:left;padding:0 8px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
 td{padding:8px;border-bottom:1px solid #161B22}
 th.r,td.r{text-align:right}
 th .info{vertical-align:-2px}
 tr.click{cursor:pointer}tr.click:hover td{background:var(--panel2)}
-tr.day td{color:var(--sub);font-size:12px;padding:14px 8px 6px;border-bottom:1px solid var(--border);font-weight:500}
+tr.day td{color:var(--sub);font-size:13px;padding:14px 8px 6px;border-bottom:1px solid var(--border);font-weight:500}
 tr.busy td{opacity:.55}
-.chip{display:inline-block;font:700 12px var(--font);padding:2px 7px;margin-right:4px}
+.chip{display:inline-block;font:700 13px var(--font);padding:2px 7px;margin-right:4px}
 .pb{background:var(--good);color:#04130C}
 .sbar{display:inline-block;height:5px;vertical-align:middle;margin-left:8px;background:var(--me)}
 .drop{position:fixed;inset:0;z-index:30;display:none;align-items:center;justify-content:center;background:rgba(5,6,8,.88);border:3px dashed var(--ref);color:var(--ink);font-size:18px;text-align:center;padding:40px}
@@ -101,7 +101,7 @@ tr.det td{background:#0A0D11;padding:12px 16px}
 .kv div:nth-child(odd){color:var(--sub)}
 .check td:first-child{font-weight:700}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:2px}
-.tile{background:var(--panel2);padding:10px 12px}.tile .v{font-size:22px;font-weight:700}.tile .k{font-size:12px;color:var(--sub)}
+.tile{background:var(--panel2);padding:10px 12px}.tile .v{font-size:22px;font-weight:700}.tile .k{font-size:13px;color:var(--sub)}
 .stack{display:flex;height:12px;gap:2px;margin:10px 0}
 .info{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;margin-left:5px;border:1px solid #4A5563;border-radius:50%;color:var(--sub);font:700 9px/1 var(--font);cursor:help}
 .info:hover{color:var(--ink);border-color:var(--ink)}
@@ -172,6 +172,8 @@ tr.det td{background:#0A0D11;padding:12px 16px}
         <div id="impStack"></div>
         <div class="kv" id="impKv"></div>
         <div style="margin-top:12px"><button class="btn" id="olderLoad" onclick="loadOlder()" style="display:none"></button></div>
+        <div id="reread" style="display:none;margin-top:12px"><button class="btn" id="rereadBtn" onclick="reread()"></button>
+          <p class="muted" style="margin:6px 0 0">One-time update for the new lap rules (race start lap, laps iRacing did not time). It reads the listed files once, as fast as it can, then rebuilds those sessions. It never starts by itself.</p></div>
       </div>
       </div>
       <div class="card" id="impFailCard" style="display:none"><div class="ph">Files that could not be read</div><table id="impFail"></table></div>
@@ -263,6 +265,10 @@ async function poll(){
     $('olderShow').textContent=showOlder?'Hide older sessions':`Show ${oldS} older session${oldS===1?'':'s'}`;
     $('olderLoad').style.display=oldF?'inline-block':'none';
     $('olderLoad').textContent=`Read 10 older telemetry files (${oldF} not read yet)`;
+    const rl=h.reread_left||0;
+    $('reread').style.display=rl?'block':'none';
+    $('rereadBtn').textContent=h.running?`Updating... ${rl} files left`:`Update old sessions (${rl} files)`;
+    $('rereadBtn').disabled=!!h.running;
     renderLog(r.log||[]);
     const s=r.settings||{};
     $('settings').innerHTML=[['Driver',r.driver],['Data folder',s.DATA_DIR],['iRacing folder',s.IRACING_DIR],['Settings file',s.CONFIG_FILE],
@@ -285,6 +291,7 @@ $('logErr').onchange=()=>renderLog(logLines);
 // ---------------------------------------------------------------- sessions
 let showOlder=false;
 function toggleOlder(){showOlder=!showOlder;loadSessions()}
+async function reread(){await post('/api/reread',{});toast('Updating old sessions in the background. Progress is in the log below; reports rebuild as it goes.')}
 async function loadOlder(){await post('/api/load-older',{});toast('Reading older telemetry files in the background. They appear under "Show older sessions" in the library as they finish.')}
 const F={car:store.get('fCar',''),track:store.get('fTrack',''),type:store.get('fType','')};
 function fillSelect(sel,vals,cur,all){sel.innerHTML=`<option value="">${all}</option>`+vals.map(v=>`<option${v===cur?' selected':''}>${esc(v)}</option>`).join('')}
@@ -313,9 +320,9 @@ async function drawHero(last){
   if(!last){$('hero').innerHTML='';return}
   const c=await combosCache();const combo=c.find(x=>x.combo===last.combo)||{};const col=combo.colors||[];
   const isPb=last.vs_pb!=null&&last.vs_pb<0.0005;
-  const refLine=combo.ref?`Corner analysis compares with <b>${esc(combo.ref.driver)} ${fmt(combo.ref.lap_time_s)}</b> from Garage 61.`
-    :(combo.ref_kind==='pb'?`Corner analysis compares with <b>${isPb?'your previous best':'your PB'}</b> on this car and track.`
-    :`Corner analysis starts after your second session on this car and track.`);
+  const refLine=combo.ref?`Sector analysis compares with <b>${esc(combo.ref.driver)} ${fmt(combo.ref.lap_time_s)}</b> from Garage 61.`
+    :(combo.ref_kind==='pb'?`Sector analysis compares with <b>${isPb?'your previous best':'your PB'}</b> on this car and track.`
+    :`Sector analysis starts after your second session on this car and track.`);
   // best lap of every session on this car and track, oldest first (already in the library payload)
   const hist=sessionsCache.filter(r=>r.combo===last.combo&&r.best).sort((x,y)=>(x.started_at||'').localeCompare(y.started_at||''));
   let spark='';

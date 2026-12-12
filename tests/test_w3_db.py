@@ -51,10 +51,11 @@ def test_linking_by_lap_time():
     assert db.link_lap_to_session(con, "nope", 123.4) is None
 
 
-def test_reference_keeps_fastest():
+def test_newest_reference_becomes_the_default():
     con = db.connect(":memory:")
     seed(con)
-    assert not db.update_reference(con, lap_meta("R2", 96.0))
+    assert db.update_reference(con, lap_meta("R2", 96.0))          # slower, still the newest added (W9)
+    assert con.execute("SELECT lap_id FROM refs").fetchone()[0] == "R2"
     assert db.update_reference(con, lap_meta("R3", 94.0))
     assert con.execute("SELECT lap_id FROM refs").fetchone()[0] == "R3"
 
@@ -64,9 +65,6 @@ def test_trend_math():
     s1, s2 = seed(con)
     t = build_trend(con, db.session(con, s2))
     assert not t["first"]
-    c = {r["name"]: r for r in t["corners"]}
-    assert c["C1"]["this"] == 0.4 and c["C1"]["prev"] == 0.5
-    assert abs(c["C1"]["change"] - (-0.1)) < 1e-9
-    assert abs(c["C2"]["avg"] - 1.1) < 1e-9
+    assert t["corners"] == []                      # the corner trend is off until a corner data source exists (W7)
     assert t["chart"]["best"] == [100.0, 99.5]
     assert build_trend(con, db.session(con, s1))["first"]

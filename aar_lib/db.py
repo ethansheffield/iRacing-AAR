@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 SCHEMA_VERSION = 3
+OWN_PB = "own_pb"              # the reference choice that means "your own PB" (db.own_reference)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
@@ -55,9 +56,19 @@ CREATE TABLE IF NOT EXISTS lap_corners (
   PRIMARY KEY (lap_id, ref_lap_id, corner_name)
 );
 
+-- refs: the CHOSEN default reference per car and track (W9; before W9 it held the fastest). lap_id is a Garage 61
+-- lap_id from laps (is_own 0), or the value 'own_pb' (your own PB, found by own_reference; then lap_time_s and
+-- driver are NULL). Every Garage 61 lap for the combo stays in laps and is an option in the report dropdown.
 CREATE TABLE IF NOT EXISTS refs (
   combo TEXT PRIMARY KEY,
   lap_id TEXT NOT NULL, lap_time_s REAL, driver TEXT, set_at TEXT
+);
+
+-- session_ref: the reference a session's report was built with ('own_pb' or a Garage 61 lap_id). Kept across
+-- report version bumps, so an older report does not move when the combo default changes.
+CREATE TABLE IF NOT EXISTS session_ref (
+  session_id INTEGER PRIMARY KEY,
+  choice TEXT NOT NULL, set_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS car_info (
@@ -181,7 +192,10 @@ def _init_schema(con) -> None:
     old = {r[1] for r in con.execute("PRAGMA table_info(brake_zones)")}
     if old and ("corner_name" in old or not set(BRAKE_ZONE_COLS) <= old):
         con.execute("DROP TABLE brake_zones")
+    fresh_session_ref = not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_ref'").fetchone()
     con.executescript(SCHEMA)
+    if fresh_session_ref:
+        _backfill_session_ref(con)
     cols = {r[1] for r in con.execute("PRAGMA table_info(sessions)")}
     if "hidden" not in cols:
         con.execute("ALTER TABLE sessions ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
@@ -199,6 +213,15 @@ def _init_schema(con) -> None:
             con.execute("DELETE FROM ibt_files WHERE status='error' AND error LIKE '%Error%'")
         con.execute("UPDATE schema_version SET version=?", (SCHEMA_VERSION,))
     con.commit()
+
+
+def _backfill_session_ref(con) -> None:
+    """First start after W9: every existing session keeps what its report compared with. refs held the fastest
+    Garage 61 lap per combo, so that lap is the session's choice; a combo with none was compared with your own PB."""
+    con.execute("""INSERT OR IGNORE INTO session_ref (session_id, choice, set_at)
+                   SELECT s.id, COALESCE((SELECT r.lap_id FROM refs r JOIN laps l ON l.lap_id = r.lap_id
+                                          WHERE r.combo = s.combo), ?), ?
+                   FROM sessions s WHERE s.combo IS NOT NULL""", (OWN_PB, now()))
 
 
 # ---------- name repair (schema v3) ----------
@@ -242,7 +265,8 @@ def repair_names(con) -> int:
         con.execute("UPDATE focus_blocks SET combo=? WHERE combo=?", (new, old))
         a = con.execute("SELECT * FROM refs WHERE combo=?", (old,)).fetchone()
         b = con.execute("SELECT * FROM refs WHERE combo=?", (new,)).fetchone()
-        if a and (not b or a["lap_time_s"] < b["lap_time_s"]):
+        inf = float("inf")                              # an own_pb choice has no lap time
+        if a and (not b or (a["lap_time_s"] or inf) < (b["lap_time_s"] or inf)):
             con.execute("DELETE FROM refs WHERE combo=?", (new,))
             con.execute("UPDATE refs SET combo=? WHERE combo=?", (new, old))
         elif a:
@@ -323,14 +347,84 @@ def link_lap_to_session(con, lap_id: str, lap_time_s: float, tolerance_s: float 
 
 
 def update_reference(con, meta: dict) -> bool:
-    """Keep the fastest reference lap per combo. Returns True if this lap became the reference."""
-    cur = con.execute("SELECT lap_time_s FROM refs WHERE combo=?", (meta["combo"],)).fetchone()
-    if cur and cur["lap_time_s"] <= meta["lap_time_s"]:
-        return False
-    con.execute("INSERT OR REPLACE INTO refs VALUES (?,?,?,?,?)",
-                (meta["combo"], meta["lap_id"], meta["lap_time_s"], meta["driver"], now()))
-    con.commit()
+    """A newly added Garage 61 lap becomes the combo default, even when it is slower than the current one
+    (the newest added is the default; the report dropdown switches). Returns True (the default changed)."""
+    set_combo_choice(con, meta["combo"], meta["lap_id"], meta["lap_time_s"], meta["driver"])
     return True
+
+
+def lap_known(con, lap_id: str) -> bool:
+    return con.execute("SELECT 1 FROM laps WHERE lap_id=?", (lap_id,)).fetchone() is not None
+
+
+def set_combo_choice(con, combo: str, choice: str, lap_time_s: float | None = None, driver: str | None = None) -> None:
+    """Make `choice` (a Garage 61 lap_id or OWN_PB) the default reference for the combo."""
+    if choice != OWN_PB and lap_time_s is None:
+        r = con.execute("SELECT lap_time_s, driver FROM laps WHERE lap_id=? AND is_own=0", (choice,)).fetchone()
+        if not r:
+            raise ValueError(f"No reference lap {choice}")
+        lap_time_s, driver = r["lap_time_s"], r["driver"]
+    con.execute("INSERT OR REPLACE INTO refs VALUES (?,?,?,?,?)",
+                (combo, choice, None if choice == OWN_PB else lap_time_s, None if choice == OWN_PB else driver, now()))
+    con.commit()
+
+
+def combo_choice(con, combo: str) -> str | None:
+    r = con.execute("SELECT lap_id FROM refs WHERE combo=?", (combo,)).fetchone()
+    return r["lap_id"] if r else None
+
+
+def session_choice(con, session_id: int) -> str | None:
+    r = con.execute("SELECT choice FROM session_ref WHERE session_id=?", (session_id,)).fetchone()
+    return r["choice"] if r else None
+
+
+def set_session_choice(con, session_id: int, choice: str) -> None:
+    con.execute("INSERT OR REPLACE INTO session_ref VALUES (?,?,?)", (session_id, choice, now()))
+    con.commit()
+
+
+def reference_lap(con, combo: str, lap_id: str):
+    """A Garage 61 lap of this combo with its telemetry file still on disk, else None."""
+    r = con.execute("SELECT * FROM laps WHERE lap_id=? AND combo=? AND is_own=0", (lap_id, combo)).fetchone()
+    if r and r["source_file"] and Path(r["source_file"]).exists():
+        return dict(r)
+    return None
+
+
+def resolve_reference(con, session: dict) -> tuple[dict | None, str | None]:
+    """The reference a session's report uses: (lap row, stored choice string) or (None, None).
+    Order: this session's stored choice, else the combo default, else your own PB. A Garage 61 choice whose lap file
+    is gone falls back to your own PB. The returned choice is what to store for the session ('own_pb' or a lap_id)."""
+    combo, sid = session.get("combo"), session["id"]
+    if not combo:
+        return None, None
+    choice = session_choice(con, sid) or combo_choice(con, combo)
+    if choice and choice != OWN_PB:
+        lap = reference_lap(con, combo, choice)
+        if lap:
+            return lap, choice
+    own = own_reference(con, combo, sid)
+    return (own, OWN_PB) if own else (None, None)
+
+
+def reference_options(con, session: dict) -> dict:
+    """What the report dropdown lists for the session's combo: Garage 61 laps, newest added first, then
+    'Your PB' (when one exists), and which one this report uses."""
+    combo, sid = session.get("combo"), session["id"]
+    if not combo:
+        return {"options": [], "current": None}
+    options = []
+    for r in con.execute("SELECT * FROM laps WHERE combo=? AND is_own=0 ORDER BY created_at DESC, id DESC", (combo,)):
+        if r["source_file"] and Path(r["source_file"]).exists():
+            options.append({"choice": r["lap_id"], "kind": "g61", "driver": r["driver"], "lap_time_s": r["lap_time_s"],
+                            "added_at": r["created_at"]})
+    own = own_reference(con, combo, sid)
+    if own:
+        options.append({"choice": OWN_PB, "kind": "own_pb", "driver": None, "lap_time_s": own["lap_time_s"],
+                        "added_at": None, "started_at": own.get("started_at")})
+    _lap, current = resolve_reference(con, session)
+    return {"options": options, "current": current}
 
 
 def save_corners(con, lap_id: str, ref_lap_id: str, rows: list[dict]) -> None:

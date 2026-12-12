@@ -9,7 +9,10 @@ Lap rules (no Garage 61 flags exist in an .ibt, so they are derived):
   lap time       SessionTime at the wrap, interpolated between samples
   out lap        on pit road at the start of the lap      -> 'Pit out'
   in lap         on pit road at the end of the lap        -> 'Pit in'
-  clean          never off track (PlayerTrackSurface 0) and incident count unchanged
+  start lap      Race only: the first timed lap of the session (rolling or standing start) -> 'Start lap',
+                 treated like an out lap (kept in the lap list, left out of every stat)
+  clean          never off track (PlayerTrackSurface 0), incident count unchanged, and iRacing did not time
+                 the lap as invalid (LapLastLapTime -1 for that lap)
   discontinuity  reset or tow (Lap counter jumps, LapDistPct jumps, SessionTime gap) -> lap dropped
 Sectors come from the track's own split points in the session info (SplitTimeInfo).
 """
@@ -34,6 +37,7 @@ LAP_CHANNELS = ["Speed", "LapDistPct", "Lat", "Lon", "Alt", "Brake", "Throttle",
 CORNER_CHANNELS = ["speed", "pressure", "rideHeight", "shockDefl", "shockVel", "tempCL", "tempCM", "tempCR"]
 # PlayerTrackSurface -> Garage 61 PositionType (0 unknown, 1 pit lane, 2 pit stall, 3 on track, 4 off track)
 SURFACE_TO_POSITION = {-1: 0, 0: 4, 1: 2, 2: 1, 3: 3}
+SUMMARY_VERSION = 2          # stored lap summaries of an older version are read again from the .ibt
 SESSION_TYPES = {"practice": "Practice", "open practice": "Practice", "lone practice": "Practice",
                  "qualify": "Qualifying", "lone qualify": "Qualifying", "open qualify": "Qualifying",
                  "race": "Race", "warmup": "Warmup", "offline testing": "Test", "time trial": "Time Trial"}
@@ -91,6 +95,9 @@ def _wrap_time(st, pct, i) -> float:
     a, b = float(pct[i - 1]), float(pct[i])
     span = (1.0 - a) + b
     frac = (1.0 - a) / span if span > 1e-6 else 0.0
+    # On pit road LapDistPct can land slightly below 0 after the line (for example 0.9993 -> -0.0007), which
+    # makes the span tiny and the fraction about 9: the lap end would be extrapolated 0.15 s past the sample.
+    frac = min(max(frac, 0.0), 1.0)
     return float(st[i - 1] + frac * (st[i] - st[i - 1]))
 
 
@@ -148,12 +155,14 @@ def _laps_from_ibt(t: ibt_mod.IBT, path: str | Path) -> FileLaps:
         lt = t1 - t0
         # iRacing's own lap time arrives in LapLastLapTime a moment after the line: take the first NEW value
         official = -1.0
+        iracing_invalid = False                             # iRacing published -1: it did not time this lap
         if last is not None:
             before = float(last[b - 1])
             win = last[b:min(b + 300, len(last))]
             changed = np.flatnonzero(np.abs(win - before) > 1e-4)
             if len(changed):
                 official = float(win[changed[0]])
+                iracing_invalid = official <= 0
         if official > 0 and abs(official - lt) < 0.05:
             lt = official
         secs, edges = [], meta["sectors"] + [1.0]
@@ -165,13 +174,20 @@ def _laps_from_ibt(t: ibt_mod.IBT, path: str | Path) -> FileLaps:
         out.laps.append({
             "lap": int(lap[a]), "lap_time_s": round(lt, 4), "start_idx": a, "end_idx": b,
             "started_at": (meta["start"] + timedelta(seconds=float(st[a] - st[0]))).isoformat() if meta["start"] else None,
-            "clean": not off and not incs, "pit_out": bool(pit is not None and pit[a]),
+            "clean": not off and not incs and not iracing_invalid, "iracing_invalid": iracing_invalid,
+            "pit_out": bool(pit is not None and pit[a]), "start_lap": False,
             "pit_in": bool(pit is not None and pit[b - 1]), "sectors": secs,
             "track_temp": float(np.mean(ttemp[a:b])) if ttemp is not None else meta["track_temp_c"],
             "air_temp": float(np.mean(atemp[a:b])) if atemp is not None else meta["air_temp_c"],
             "fuel_level": float(fuel[a]) if fuel is not None else None,
             "fuel_used": float(fuel[a] - fuel[b - 1]) if fuel is not None else None,
         })
+    # Race start lap: the first timed lap of the session (lap counter 1 at the first line crossing of the first
+    # file). It is a rolling or standing start lap, not a flying lap. A start from the pits is already an out lap.
+    if out.laps and meta["session_type"] == "Race":
+        first = out.laps[0]
+        if first["lap"] == 1 and not first["pit_out"]:
+            first["start_lap"] = True
     return out
 
 
@@ -205,13 +221,13 @@ def summary_to_json(fl: FileLaps) -> str:
     reading the (large) .ibt file again."""
     meta = dict(fl.meta)
     meta["start"] = meta["start"].isoformat() if meta.get("start") else None
-    return json.dumps({"v": 1, "session_key": fl.session_key, "meta": meta, "laps": fl.laps}, default=str)
+    return json.dumps({"v": SUMMARY_VERSION, "session_key": fl.session_key, "meta": meta, "laps": fl.laps}, default=str)
 
 
 def summary_from_json(path: str | Path, text: str | None) -> FileLaps | None:
     try:
         d = json.loads(text or "")
-        if d.get("v") != 1:
+        if d.get("v") != SUMMARY_VERSION:
             return None
         meta = d["meta"]
         meta["start"] = datetime.fromisoformat(meta["start"]) if meta.get("start") else None
@@ -246,7 +262,8 @@ def build_group(files: list[FileLaps], driver_name: str, out_dir: str | Path) ->
             r = {"Car": meta["car"], "Track": meta["track"],
                  "Run": run, "Lap": 0 if l["pit_out"] else l["lap"], "Lap time": l["lap_time_s"],
                  "Started at": l["started_at"], "Driver": driver_name, "Clean": int(l["clean"]),
-                 "Pit in": int(l["pit_in"]), "Pit out": int(l["pit_out"]), "Track temp": l["track_temp"],
+                 "Pit in": int(l["pit_in"]), "Pit out": int(l["pit_out"]), "Start lap": int(l.get("start_lap", False)),
+                 "Track temp": l["track_temp"],
                  "Air temperature": l["air_temp"], "Fuel level": l["fuel_level"], "Fuel used": l["fuel_used"]}
             for i in range(n_sec):
                 v = l["sectors"][i] if i < len(l["sectors"]) else None
@@ -261,7 +278,8 @@ def build_group(files: list[FileLaps], driver_name: str, out_dir: str | Path) ->
     written.append(exp)
 
     # best lap: clean and not a pit lap first, otherwise best timed lap
-    cands = [(f, l) for f in files for l in f.laps if not l["pit_in"] and not l["pit_out"]]
+    cands = [(f, l) for f in files for l in f.laps
+             if not l["pit_in"] and not l["pit_out"] and not l.get("start_lap")]
     clean = [c for c in cands if c[1]["clean"]]
     pool = clean or cands
     if pool:

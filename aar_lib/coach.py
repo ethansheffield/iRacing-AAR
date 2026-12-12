@@ -39,6 +39,11 @@ class Flag:
     severity_s: float
     evidence: dict = field(default_factory=dict)
     text: str = ""
+    label: str | None = None       # how text names the corner: sector and distance ("S5 (corner at 3896 m)"); corner stays the key
+
+    @property
+    def shown(self) -> str | None:
+        return self.label or self.corner
 
 
 # ---------- rules ----------
@@ -47,6 +52,8 @@ def corner_flags(rows: list[dict]) -> list[Flag]:
     out: list[Flag] = []
     for r in rows:
         name, lost = r["name"], max(float(r["time_lost_s"]), 0.0)
+        lab = r.get("label") or name
+        first = len(out)
         dmin = r["ref_min_kph"] - r["me_min_kph"]
         bd, tl = r.get("brake_diff_m"), r.get("throttle_late_m")
         ev = {"corner": name, "time_lost_s": round(lost, 2), "me_min_kph": round(r["me_min_kph"]),
@@ -79,12 +86,14 @@ def corner_flags(rows: list[dict]) -> list[Flag]:
         if mg and rg and mg < rg:
             e = ev | {"me_gear": mg, "ref_gear": rg, "steer_extra_pct": r.get("steer_extra_pct")}
             out.append(Flag("low_gear", name, lost * 0.4, e,
-                            f"You take {name} in gear {mg}, the reference in gear {rg}. One gear too low drags the "
+                            f"You take {lab} in gear {mg}, the reference in gear {rg}. One gear too low drags the "
                             f"rear on entry and makes you slow the car more than needed."))
         if r.get("ref_off_track") and lost > CURB_LOSS_S:
             out.append(Flag("ref_curb_use", name, lost * 0.5, ev,
                             f"The reference goes over the curbs or past track limits here. Watch the ghost "
-                            f"through {name} before changing your braking."))
+                            f"through {lab} before changing your braking."))
+        for f in out[first:]:
+            f.label = lab
     return out
 
 
@@ -138,15 +147,17 @@ def wheel_flags(own_df, corners: list[dict]) -> list[Flag]:
 
     def corner_at(p):
         best = min(corners, key=lambda c: abs(c["lap_pct"] - p), default=None)
-        return best["name"] if best and abs(best["lap_pct"] - p) < 0.05 else None
+        return best if best and abs(best["lap_pct"] - p) < 0.05 else None
 
     out = []
     for kind, mask, verb in (("lockup", lock, "Front lockup"), ("wheelspin", spin, "Rear wheelspin")):
         for s in _events(mask, MIN_EVENT_SAMPLES):
-            name = corner_at(pct[s])
+            row = corner_at(pct[s])
+            name = row["name"] if row else None
+            lab = (row.get("label") or name) if row else None
             e = {"lap_pct": round(float(pct[s]) * 100), "corner": name}
             out.append(Flag(kind, name, 0.1, e, f"{verb} at {e['lap_pct']}% of the lap"
-                                                 f"{' (' + name + ')' if name else ''}."))
+                                                 f"{' (' + lab + ')' if lab else ''}.", label=lab))
     return out
 
 
@@ -159,9 +170,10 @@ def stability_flags(stab: dict | None) -> list[Flag]:
     for e in stab.get("me", []):
         if e["severity"] == "moment" and e.get("corner") and e["corner"] not in ref_corners:
             ev = {"corner": e["corner"], "lap_pct": round(e["lap_pct"] * 100), "peak_yaw": e["peak_yaw"]}
+            lab = e.get("label") or e["corner"]
             out.append(Flag("instability", e["corner"], 0.2, ev,
-                            f"The car stepped out at {e['corner']} ({ev['lap_pct']}% of the lap) and you caught it. "
-                            f"The reference was calm there."))
+                            f"The car stepped out at {lab} ({ev['lap_pct']}% of the lap) and you caught it. "
+                            f"The reference was calm there.", label=lab))
     return out
 
 
@@ -181,7 +193,10 @@ def _prev_corner_flags(con, s: dict) -> set[tuple[str, str]]:
         return set()
     lap = con.execute("SELECT lap_id FROM laps WHERE session_id=? AND is_own=1 ORDER BY lap_time_s LIMIT 1",
                       (prev["id"],)).fetchone()
-    ref = con.execute("SELECT lap_id FROM refs WHERE combo=?", (s["combo"],)).fetchone()
+    # the reference the previous session's report used (its stored choice), else the combo default
+    from . import db
+    ref_id = db.session_choice(con, prev["id"]) or db.combo_choice(con, s["combo"])
+    ref = {"lap_id": ref_id} if ref_id else None
     if not lap or not ref:
         return set()
     rows = []
@@ -256,17 +271,18 @@ def compose(focus: dict) -> dict:
         if how and gear:
             how["steps"] = [f"Stay in gear {gear.evidence['ref_gear']} (one fewer downshift). The car settles and needs less braking."] + how["steps"]
             how["targets"] = [f"Gear {gear.evidence['ref_gear']} at the apex"] + how["targets"]
-        out["fix"] = {"title": f"{f.corner}: {_FIX_TITLES[f.id]}", "text": text, "how": how,
+        out["fix"] = {"title": f"{f.shown}: {_FIX_TITLES[f.id]}", "text": text, "how": how,
                       "evidence": {k: v for k, v in f.evidence.items()}, "flag_id": f.id, "corner": f.corner,
+                      "label": f.shown,
                       "time_lost_s": f.evidence.get("time_lost_s")}
     if focus["stop"]:
         fs = focus["stop"]["flags"]
-        names = ", ".join(f.corner for f in fs if f.corner)
+        names = ", ".join(f.shown for f in fs if f.corner)
         text, ev = _stop_text(focus["stop"]["flag_id"], fs)
         top = max(fs, key=lambda f: f.severity_s)
         how = techniques.how_to(focus["stop"]["flag_id"], top.evidence)
         if how:
-            how["targets"] = [f"{top.corner}: {t}" for t in how["targets"]]
+            how["targets"] = [f"{top.shown}: {t}" for t in how["targets"]]
         out["stop"] = {"title": _STOP_TITLES[focus["stop"]["flag_id"]], "text": f"{text} ({names})", "how": how,
                        "evidence": {"corners": names} | ev, "flag_id": focus["stop"]["flag_id"],
                        "corners": [f.corner for f in fs if f.corner]}
@@ -342,15 +358,15 @@ def word_it(item: dict, cfg: dict) -> tuple[str, str]:
 def _block_target(fix: dict) -> tuple[str, float, str]:
     ev, fid = fix["evidence"], fix["flag_id"]
     if fid == "overbraking":
-        return "peak_brake_gap", 0.05, f"peak brake within 5 points of the reference at {fix['corner']}"
+        return "peak_brake_gap", 0.05, f"peak brake within 5 points of the reference at {fix.get('label') or fix['corner']}"
     if fid == "coasting":
-        return "coast_gap_m", 15, f"coasting within 15m of the reference at {fix['corner']}"
+        return "coast_gap_m", 15, f"coasting within 15m of the reference at {fix.get('label') or fix['corner']}"
     if fid == "overdriving_entry":
-        return "min_speed_gap_kph", 3, f"minimum speed within 3 km/h of the reference at {fix['corner']}"
+        return "min_speed_gap_kph", 3, f"minimum speed within 3 km/h of the reference at {fix.get('label') or fix['corner']}"
     if fid == "late_throttle":
-        return "throttle_late_m", 10, f"full throttle within 10m of the reference at {fix['corner']}"
+        return "throttle_late_m", 10, f"full throttle within 10m of the reference at {fix.get('label') or fix['corner']}"
     half = round(ev.get("time_lost_s", 0.5) / 2, 2)
-    return "time_lost_s", half, f"lose under {half}s at {fix['corner']}"
+    return "time_lost_s", half, f"lose under {half}s at {fix.get('label') or fix['corner']}"
 
 
 def _metric_value(con, metric: str, corner: str, lap_id: str, ref_lap_id: str):
@@ -435,6 +451,7 @@ def build_coach(con, s: dict, session: dict | None, compare: dict, trend: dict |
     """ref_label: set when the reference is your own lap ({"long": "your best lap", "word": "PB"}).
     blocks: training blocks need a fixed reference, so they only run against a Garage 61 reference."""
     flags = all_flags(compare, session)
+    shown = {r["name"]: r.get("label") or r["name"] for r in compare.get("corners") or []}
     focus = pick_focus(flags, _prev_corner_flags(con, s))
     items = compose(focus)
     if ref_label:
@@ -448,7 +465,7 @@ def build_coach(con, s: dict, session: dict | None, compare: dict, trend: dict |
             sources.add(src)
     focus_item = None
     if block:
-        focus_item = {"title": f"Block {block['session_no']} of {block['sessions_planned']}: {block['label']}",
+        focus_item = {"title": f"Block {block['session_no']} of {block['sessions_planned']}: {shown.get(block['label'], block['label'])}",
                       "text": f"Goal: {block['target_text']}.",
                       "targets": _block_targets(block, flags),
                       "plan": techniques.SESSION_PLAN}

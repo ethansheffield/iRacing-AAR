@@ -48,6 +48,7 @@ class Core:
         self.uploads: dict = {}                     # upload job id -> outcome, polled by the report page
         self.event_id = 0
         self.history = {"done": 0, "total": 0, "running": False, "older_files": 0, "older_sessions": 0}
+        self.reread_requests = threading.Event()   # set by the "Update old sessions" button
         self.older_requests = threading.Event()    # set when the page asks for a batch of older files
         self.wake = threading.Event()              # wakes the history thread early
 
@@ -104,9 +105,10 @@ class Core:
                            lap_time_s=meta.get("lap_time_s"), own=is_own_lap(meta, self.s["MY_DRIVER_NAME"]))
                 con = db.connect(self.s["DB_PATH"])
                 try:
-                    ref = con.execute("SELECT * FROM refs WHERE combo=?", (meta["combo"],)).fetchone()
+                    ref = db.reference_for(con, meta["combo"])
                 finally:
                     con.close()
+                res["lap_id"] = meta["lap_id"]
                 res["is_ref"] = bool(ref and ref["lap_id"] == meta["lap_id"])
                 res["ref_time_s"] = ref["lap_time_s"] if ref else None
             self.uploads[job] = res
@@ -154,6 +156,23 @@ class Core:
                 if not want_older:
                     self.older_requests.clear()
                 work_recent = auto and done < total
+                reread_left = ibt_sync.reimport_left(con, s["IRACING_DIR"])
+                self.history["reread_left"] = reread_left
+                want_reread = self.reread_requests.is_set() and reread_left > 0
+                if not want_reread:
+                    self.reread_requests.clear()
+                if want_reread and not self.driving:
+                    # one-time update, started by the button: no pause between files, never automatic
+                    self.history["running"] = True
+                    ibt_sync.reimport_all(con, iracing_dir=s["IRACING_DIR"], inbox_dir=self.history_inbox,
+                                          driver_name=s["MY_DRIVER_NAME"], log=self.log,
+                                          run_pipeline=lambda: self.run_pipeline(coach=False, inbox=self.history_inbox),
+                                          should_stop=lambda: self.stop.is_set() or self.driving)
+                    self.reread_requests.clear()
+                    self.history["reread_left"] = ibt_sync.reimport_left(con, s["IRACING_DIR"])
+                    self.log("Old telemetry files updated." if not self.history["reread_left"] else
+                             f"Update paused, {self.history['reread_left']} files left. Press the button to continue.")
+                    continue
                 if self.driving or not (work_recent or want_older):
                     self.history["running"] = False
                     self.wake.wait(60)
@@ -229,7 +248,7 @@ def combos_payload(s: dict) -> list[dict]:
     recent = db.cutoff_date(30)
     for r in con.execute("""SELECT combo, car, track, COUNT(*) n, MIN(best_lap_s) best, MAX(started_at) last
                             FROM sessions WHERE combo IS NOT NULL AND hidden = 0 GROUP BY combo ORDER BY last DESC"""):
-        ref = con.execute("SELECT * FROM refs WHERE combo=?", (r["combo"],)).fetchone()
+        ref = db.reference_for(con, r["combo"])        # None when the default is your own PB (or nothing is set)
         own = con.execute("SELECT COUNT(*) n, MIN(lap_time_s) pb FROM laps WHERE combo=? AND is_own=1", (r["combo"],)).fetchone()
         best_sid = con.execute("SELECT id FROM sessions WHERE combo=? AND hidden=0 ORDER BY best_lap_s LIMIT 1",
                                (r["combo"],)).fetchone()
@@ -277,6 +296,47 @@ def insight_payload(s: dict, sid: int) -> dict:
         return {}
     ins = insights.build(build_session(p, s.get("SLOW_LAP_CUTOFF_PCT", 107)))
     return {"headline": ins["headline"], "focus": (ins.get("focus") or {}).get("title")}
+
+
+def references_payload(s: dict, sid: int) -> dict:
+    """The report dropdown: every reference lap for the session's car and track plus Your PB, and which one the
+    report uses."""
+    from .report import fmt_laptime, local_label
+    con = db.connect(s["DB_PATH"])
+    try:
+        sess = db.session(con, sid)
+        if not sess:
+            return {"options": [], "current": None}
+        res = db.reference_options(con, sess)
+    finally:
+        con.close()
+    for o in res["options"]:
+        t = fmt_laptime(o["lap_time_s"])
+        if o["kind"] == "own_pb":
+            o["label"] = f"Your PB {t}"
+        else:
+            added = local_label(o["added_at"], "%b %d")
+            o["label"] = f"{o['driver']} {t}" + (f", added {added}" if added else "")
+    return res
+
+
+def set_reference(core: "Core", sid: int, choice: str) -> str | None:
+    """Make `choice` (a Garage 61 lap_id or 'own_pb') the combo default and this session's reference, and rebuild
+    only this report. Returns the report file name. Older sessions keep the reference they were built with."""
+    with core.work_lock:
+        con = db.connect(core.s["DB_PATH"])
+        try:
+            sess = db.session(con, sid)
+            if not sess or not sess["combo"]:
+                raise ValueError(f"No session {sid}")
+            if choice != db.OWN_PB and not db.reference_lap(con, sess["combo"], choice):
+                raise ValueError("That reference lap is not available for this car and track")
+            db.set_combo_choice(con, sess["combo"], choice)
+            db.set_session_choice(con, sid, choice)
+            out = pipeline.render_session(con, core.cfg(), sid, log=core.log)
+        finally:
+            con.close()
+    return Path(out).name if out else None
 
 
 def import_payload(s: dict) -> dict:
@@ -388,6 +448,8 @@ def make_handler(core: Core, extra: dict):
                     return self._send(200, session_meta(s, int(p.rsplit("/", 1)[-1])))
                 if p.startswith("/api/insight/"):
                     return self._send(200, insight_payload(s, int(p.rsplit("/", 1)[-1])))
+                if p == "/api/references":
+                    return self._send(200, references_payload(s, int(parse_qs(u.query).get("session", ["0"])[0])))
                 if p == "/api/glossary":
                     from .report import GLOSSARY
                     return self._send(200, GLOSSARY)
@@ -438,6 +500,10 @@ def make_handler(core: Core, extra: dict):
                     core.older_requests.set()
                     core.wake.set()
                     return self._send(200, {"ok": True})
+                if p == "/api/reread":
+                    core.reread_requests.set()
+                    core.wake.set()
+                    return self._send(200, {"ok": True})
                 if p == "/api/quit":
                     core.stop.set()
                     return self._send(200, {"ok": True})
@@ -475,6 +541,13 @@ def make_handler(core: Core, extra: dict):
                     if target and sys.platform.startswith("win"):
                         os.startfile(target)  # noqa: S606
                     return self._send(200, {"ok": bool(target)})
+                if p == "/api/reference":
+                    body = json.loads(data or b"{}")
+                    try:
+                        name = set_reference(core, int(body.get("session")), str(body.get("choice")))
+                    except ValueError as e:
+                        return self._send(400, {"error": str(e)})
+                    return self._send(200, {"ok": True, "report": name})
                 if p == "/api/rerender":
                     sid = int(json.loads(data or b"{}").get("id"))
                     with core.work_lock:

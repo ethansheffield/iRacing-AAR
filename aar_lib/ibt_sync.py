@@ -30,6 +30,16 @@ def _con(con):
     return con
 
 
+def _stale(con) -> set[str]:
+    """Files that read fine (status 'ok') but have no stored summary (older databases) or one of an older
+    version. They are read again (start lap flag, pit lane fix, iRacing -1 laps). Files with no laps or with
+    errors have no summary by design and are not retried."""
+    cur = f'{{"v": {ibt_import.SUMMARY_VERSION},'
+    return {r["path"] for r in con.execute(
+        "SELECT path FROM ibt_files WHERE status='ok' AND (summary IS NULL OR substr(summary, 1, ?) != ?)",
+        (len(cur), cur))}
+
+
 def pending(con, iracing_dir: str, max_age_days: float | None = None, now: float | None = None,
             min_age_days: float | None = None) -> list[Path]:
     """Files not read yet (or changed since), oldest first, skipping ones still being written.
@@ -40,6 +50,8 @@ def pending(con, iracing_dir: str, max_age_days: float | None = None, now: float
         return []
     now = now or time.time()
     known = {r["path"]: (r["size"], r["mtime"]) for r in con.execute("SELECT path, size, mtime FROM ibt_files")}
+    # Files read with an older lap summary version are read again (start lap flag, pit lane fix, iRacing -1 laps).
+    stale = _stale(con)
     out = []
     for p in folder.glob("*.ibt"):
         try:
@@ -53,7 +65,7 @@ def pending(con, iracing_dir: str, max_age_days: float | None = None, now: float
         if min_age_days is not None and now - st.st_mtime <= min_age_days * 86400:
             continue
         k = known.get(str(p))
-        if k and k[0] == st.st_size and abs(k[1] - st.st_mtime) < 1:
+        if k and str(p) not in stale and k[0] == st.st_size and abs(k[1] - st.st_mtime) < 1:
             continue
         out.append((st.st_mtime, p))
     return [p for _, p in sorted(out)]
@@ -122,7 +134,8 @@ def import_files(con, files: list[Path], *, inbox_dir: str, driver_name: str, lo
             out = ibt_import.build_group(group, driver_name, inbox_dir)
             written += len(out)
             meta = group[0].meta
-            best = min((l["lap_time_s"] for f in group for l in f.laps if not l["pit_in"] and not l["pit_out"]),
+            best = min((l["lap_time_s"] for f in group for l in f.laps
+                           if not l["pit_in"] and not l["pit_out"] and not l.get("start_lap")),
                        default=None)
             log(f"Read {meta['session_type']} {meta['car']} @ {meta['track']}: "
                 f"{sum(len(f.laps) for f in group)} laps" + (f", best {best:.3f}s" if best else ""))
@@ -145,6 +158,49 @@ def history_step(con, *, iracing_dir: str, inbox_dir: str, driver_name: str, bat
     n = import_files(con, files[:batch], inbox_dir=inbox_dir, driver_name=driver_name, log=log,
                      should_stop=should_stop, pause_s=pause_s)
     return n, max(0, len(files) - batch)
+
+
+def reimport_step(con, *, iracing_dir: str, inbox_dir: str, driver_name: str, batch: int = 5, pause_s: float = 2,
+                  log=print, should_stop=lambda: False) -> tuple[int, int]:
+    """Read up to `batch` files whose stored lap summary is missing or older than SUMMARY_VERSION, whatever
+    their age. Returns (files written to inbox, files still left)."""
+    _con(con)
+    stale = _stale(con)
+    files = [p for p in pending(con, iracing_dir) if str(p) in stale]
+    if not files:
+        return 0, 0
+    n = import_files(con, files[:batch], inbox_dir=inbox_dir, driver_name=driver_name, log=log,
+                     should_stop=should_stop, pause_s=pause_s)
+    return n, max(0, len(files) - batch)
+
+
+def reimport_all(con, *, iracing_dir: str, inbox_dir: str, driver_name: str, run_pipeline, batch: int = 25,
+                 log=print, should_stop=lambda: False) -> int:
+    """One-time update: read every file with a missing or older lap summary, no pause between files, and
+    rebuild the sessions after each batch. Only ever started by the user (button or `aar.py reimport`).
+    Returns the number of files read."""
+    read = 0
+    while not should_stop():
+        left = reimport_left(con, iracing_dir)
+        if not left:
+            break
+        n = min(batch, left)
+        log(f"Updating old telemetry files: {left} left")
+        wrote, _ = reimport_step(con, iracing_dir=iracing_dir, inbox_dir=inbox_dir, driver_name=driver_name,
+                                 batch=n, pause_s=0, log=log, should_stop=should_stop)
+        read += n
+        if wrote:
+            run_pipeline()
+        if reimport_left(con, iracing_dir) >= left:       # nothing moved (files busy or unreadable): stop
+            break
+    return read
+
+
+def reimport_left(con, iracing_dir: str) -> int:
+    """Files still waiting for a re-read (see reimport_step)."""
+    _con(con)
+    stale = _stale(con)
+    return sum(1 for p in pending(con, iracing_dir) if str(p) in stale)
 
 
 def older_count(con, iracing_dir: str, recent_days: float) -> int:
@@ -170,8 +226,8 @@ def progress(con, iracing_dir: str, recent_days: float | None = None) -> tuple[i
         return 0, 0
     if recent_days is None:
         total = len(list(folder.glob("*.ibt")))
-        done = con.execute("SELECT COUNT(*) FROM ibt_files").fetchone()[0]
-        return min(done, total), total
+        done = con.execute("SELECT COUNT(*) FROM ibt_files").fetchone()[0] - len(_stale(con))
+        return max(0, min(done, total)), total
     cutoff = time.time() - recent_days * 86400
     recent = []
     for p in folder.glob("*.ibt"):
@@ -180,5 +236,5 @@ def progress(con, iracing_dir: str, recent_days: float | None = None) -> tuple[i
                 recent.append(str(p))
         except OSError:
             continue
-    known = {r["path"] for r in con.execute("SELECT path FROM ibt_files")}
+    known = {r["path"] for r in con.execute("SELECT path FROM ibt_files")} - _stale(con)
     return sum(1 for x in recent if x in known), len(recent)

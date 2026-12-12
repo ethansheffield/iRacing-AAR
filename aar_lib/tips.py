@@ -466,6 +466,12 @@ def _coach_lap_flags(con, s, ref_row, summary, out, *, tracks_dir, track_length_
                     c["name"] = f"Corner at {_m(c['lap_pct'] * L)} m"
                     compared[c["name"]] = None
             rows = cn.corner_metrics(aligned, corners)
+            for r in rows:                      # text names the zone (sector and distance), the map name stays the key
+                zid = compared.get(r["name"])
+                if zid:
+                    entry = next((e for e in saved if e.get("zone_id") == zid), None)
+                    r["label"] = bk.zone_label(zid, user_name=bk._user_name((entry or {}).get("name")),
+                                               corner_m=float((entry or {}).get("lap_pct", r["lap_pct"])) * L)
             if ref_events is None:
                 ref_events = st.attach_corners(st.countersteer_events(ref), rows)
             stab = {"me": st.attach_corners(st.countersteer_events(me), rows), "ref": ref_events}

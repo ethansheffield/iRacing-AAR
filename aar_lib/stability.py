@@ -45,5 +45,7 @@ def countersteer_events(d: pd.DataFrame) -> list[dict]:
 def attach_corners(events: list[dict], corners: list[dict], max_gap: float = 0.04) -> list[dict]:
     for e in events:
         best = min(corners, key=lambda c: abs(c["lap_pct"] - e["lap_pct"]), default=None)
-        e["corner"] = best["name"] if best and abs(best["lap_pct"] - e["lap_pct"]) <= max_gap else None
+        near = best and abs(best["lap_pct"] - e["lap_pct"]) <= max_gap
+        e["corner"] = best["name"] if near else None
+        e["label"] = (best.get("label") or best["name"]) if near else None     # for text; "corner" stays the key
     return events
