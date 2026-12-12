@@ -77,7 +77,7 @@ def file_meta(t: ibt_mod.IBT, snum: int | None = None) -> dict:
     sub = w.get("SubSessionID") or 0
     key = f"{w.get('SessionID', 0)}-{sub}-{snum}" if sub else None
     return {
-        "track": " ".join(x for x in (w.get("TrackDisplayName"), w.get("TrackConfigName")) if x).strip(),
+        "track": " ".join(str(x) for x in (w.get("TrackDisplayName"), w.get("TrackConfigName")) if x).strip(),
         "track_length_m": (_num(w.get("TrackLength"), 0) or 0) * 1000,
         "car": me.get("CarScreenName", "Unknown car"),
         "car_path": me.get("CarPath", ""),

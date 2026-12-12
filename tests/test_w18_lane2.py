@@ -236,3 +236,13 @@ def test_file_spanning_session_change_splits(tmp_path):
     # a single-session file stores the same summary shape as before (no summary version change)
     row = con.execute("SELECT summary FROM ibt_files").fetchone()
     assert '"segments"' not in row["summary"]
+
+
+# ---------------------------------------------------------------- #20 numeric YAML values
+
+def test_file_meta_numeric_track_config(tmp_path):
+    from tests.test_w9_ibt import YAML
+    p = tmp_path / "x.ibt"
+    write_ibt(p, session_rows(), yaml=YAML.replace("TrackConfigName: Full", "TrackConfigName: 2008"))
+    f = ibt_import.laps_from_file(p)
+    assert f.meta["track"] == "Test Raceway 2008"
