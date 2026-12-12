@@ -131,3 +131,21 @@ def test_corner_at_wraps():
     lap["LapDistPct"] = (np.arange(len(lap)) / len(lap) + 0.86) % 1.0     # the lockup starts at 99.9%
     flags = coach.wheel_flags(lap, [{"name": "T1", "lap_pct": 0.01}])
     assert [(f.id, f.corner) for f in flags] == [("lockup", "T1")]
+
+
+# ---------------------------------------------------------------- #16 single-corner STOP card has no "Also at"
+
+def _stop_card(rows):
+    return coach.compose(coach.pick_focus(coach.corner_flags(rows, same_rig=True), set()))["stop"]
+
+
+def test_stop_card_single_corner_no_also_at():
+    big = row("C5", me_coast_m=94, ref_coast_m=34, time_lost_s=1.9)
+    one = _stop_card([big, row("C3", brake_diff_m=-9, me_min_kph=73, ref_min_kph=82, throttle_late_m=14,
+                                time_lost_s=0.4)])
+    assert one["flag_id"] == "overdriving_entry" and one["corners"] == ["C3"]
+    assert "Also at" not in one["text"] and one["text"].endswith("At: C3.")
+    two = _stop_card([big, row("C3", brake_diff_m=-9, me_min_kph=73, ref_min_kph=82, throttle_late_m=14,
+                                time_lost_s=0.4),
+                      row("C4", brake_diff_m=-7, me_min_kph=86, ref_min_kph=97, throttle_late_m=33, time_lost_s=0.5)])
+    assert two["text"].endswith("Also at: C3, C4.")

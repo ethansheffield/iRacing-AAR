@@ -284,13 +284,20 @@ def compose(focus: dict) -> dict:
                       "time_lost_s": f.evidence.get("time_lost_s")}
     if focus["stop"]:
         fs = focus["stop"]["flags"]
-        names = ", ".join(short_place(f.shown) for f in fs if f.corner)
+        places = [short_place(f.shown) for f in fs if f.corner]
+        names = ", ".join(places)
         text, ev = _stop_text(focus["stop"]["flag_id"], fs)
+        if len(places) > 1:
+            where = f" Also at: {names}."
+        elif places and fs[0].shown not in text:       # one corner (#16): name it once, never "Also at" itself
+            where = f" At: {names}."
+        else:
+            where = ""
         top = max(fs, key=lambda f: f.severity_s)
         how = techniques.how_to(focus["stop"]["flag_id"], top.evidence)
         if how:
             how["targets"] = [f"{top.shown}: {t}" for t in how["targets"]]
-        out["stop"] = {"title": _STOP_TITLES[focus["stop"]["flag_id"]], "text": f"{text} Also at: {names}." if names else text, "how": how,
+        out["stop"] = {"title": _STOP_TITLES[focus["stop"]["flag_id"]], "text": text + where, "how": how,
                        "evidence": {"corners": names} | ev, "flag_id": focus["stop"]["flag_id"],
                        "corners": [f.corner for f in fs if f.corner]}
     return out
