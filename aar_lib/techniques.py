@@ -81,6 +81,12 @@ LIBRARY = {
             "Copy the line first: where the reference turns in and which curbs it uses.",
             "Only then work on braking with the drills above.",
         ],
+        # reference is your own PB: nothing to load in Garage 61
+        "own_steps": [
+            "Watch your PB lap's line through this corner in the replay, or follow your own best line.",
+            "Copy the line first: where the reference turns in and which curbs it uses.",
+            "Only then work on braking with the drills above.",
+        ],
         "targets": lambda e: ["Match the reference line through this corner before changing braking"],
     },
     "lockup": {
@@ -122,7 +128,7 @@ LIBRARY = {
 }
 
 
-def how_to(flag_id: str, evidence: dict) -> dict | None:
+def how_to(flag_id: str, evidence: dict, own_ref: bool = False) -> dict | None:
     item = LIBRARY.get(flag_id)
     if not item:
         return None
@@ -130,4 +136,4 @@ def how_to(flag_id: str, evidence: dict) -> dict | None:
         targets = item["targets"](evidence)
     except (KeyError, TypeError):
         targets = []
-    return {"why": item["why"], "steps": item["steps"], "targets": targets, "plan": SESSION_PLAN}
+    return {"why": item["why"], "steps": item["own_steps"] if own_ref and "own_steps" in item else item["steps"], "targets": targets, "plan": SESSION_PLAN}

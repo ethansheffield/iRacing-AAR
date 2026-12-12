@@ -27,17 +27,34 @@ def _curb_text():
     return " ".join([item["why"], *item["steps"]])
 
 
+def _curb_focus():
+    from aar_lib import coach
+    from test_w4_coach import row
+    rows = [row("C5", me_peak_brake=0.87, ref_peak_brake=0.68, me_min_kph=134, ref_min_kph=167, time_lost_s=1.91,
+                me_coast_m=94, ref_coast_m=34, ref_off_track=True)]
+    focus = coach.pick_focus(coach.corner_flags(rows), set())
+    assert any(x.id == "ref_curb_use" for x in focus["fix"]["extra"])
+    return focus
+
+
 def test_technique_text_own_pb_reference():
-    text = _curb_text()
-    assert not re.search(r"\bhis\b|\bhe\b|\bhim\b", text, re.I)
-    assert "ghost lap (Garage 61" not in text
+    from aar_lib import coach
+    how = techniques.how_to("ref_curb_use", {}, own_ref=True)
+    text = " ".join([how["steps"][0]] + how["steps"][1:])
+    assert "Garage 61" not in text and "ghost" not in text
+    assert "Watch your PB lap's line through this corner in the replay, or follow your own best line." in text
+    assert not re.search(r"\b(his|he|him)\b", text, re.I)
+    fix = coach.compose(_curb_focus(), own_ref=True)["fix"]          # the curb step is prepended to the fix steps
+    assert "Garage 61" not in " ".join(fix["how"]["steps"])
 
 
 def test_technique_text_g61_reference_neutral():
+    from aar_lib import coach
     text = _curb_text()
     assert not re.search(r"\b(his|he|him|she|her)\b", text, re.I)
     assert "Load the reference lap's ghost in Garage 61" in text
-
+    fix = coach.compose(_curb_focus())["fix"]
+    assert "Load the reference lap's ghost in Garage 61" in " ".join(fix["how"]["steps"])
 
 
 # ---- #15
