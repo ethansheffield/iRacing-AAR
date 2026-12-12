@@ -205,3 +205,73 @@ def test_pipeline_time_match_keeps_session_combo(tmp_path):
     con.close()
     assert (s["car"], s["track"]) == (MAZDA, LIME)
     assert lap["session_id"] is None
+
+
+# ---------- #30 ----------
+
+def _old_db(path):
+    """A v2 database from before the hidden and source columns: SCHEMA as it was, one session row."""
+    con = sqlite3.connect(path)
+    con.executescript(db.SCHEMA)
+    con.execute("INSERT INTO schema_version VALUES (2)")
+    con.execute("INSERT INTO sessions (export_file, car, track, combo, created_at) "
+                "VALUES ('old.csv', 'Car', 'Track', 'car__track', '2026-01-01')")
+    con.commit()
+    con.close()
+
+
+def _backups(tmp_path):
+    return sorted((tmp_path / "backups").glob("aar-migration-*.db")) if (tmp_path / "backups").exists() else []
+
+
+def test_migration_backs_up_db_first(tmp_path):
+    path = tmp_path / "aar.db"
+    _old_db(path)
+    con = db.connect(path)
+    cols = {r[1] for r in con.execute("PRAGMA table_info(sessions)")}
+    assert {"hidden", "source"} <= cols                                   # migrated in place
+    assert con.execute("SELECT car FROM sessions WHERE export_file='old.csv'").fetchone()["car"] == "Car"
+    con.close()
+    [bak] = _backups(tmp_path)
+    old = sqlite3.connect(bak)
+    assert old.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 2
+    assert "hidden" not in {r[1] for r in old.execute("PRAGMA table_info(sessions)")}
+    assert old.execute("SELECT car FROM sessions").fetchone()[0] == "Car"
+    old.close()
+
+
+def test_no_backup_when_nothing_migrates(tmp_path):
+    path = tmp_path / "aar.db"
+    db.connect(path).close()                                              # brand new database: nothing to keep
+    db._READY.discard(str(path.resolve()))                                # a later start of the app
+    db.connect(path).close()
+    assert _backups(tmp_path) == []
+
+
+def test_migration_backups_keep_newest(tmp_path):
+    path = tmp_path / "aar.db"
+    (tmp_path / "backups").mkdir()
+    for i in range(5):
+        p = tmp_path / "backups" / f"aar-migration-2026010{i}-000000.db"
+        p.write_bytes(b"")
+    keep_updater = tmp_path / "backups" / "aar-before-2.1.0.db"
+    keep_updater.write_bytes(b"")
+    _old_db(path)
+    db.connect(path).close()
+    left = _backups(tmp_path)
+    assert len(left) == db.MIGRATION_BACKUPS_KEEP
+    assert left[-1].stat().st_size > 0                                    # the new one is among them
+    assert keep_updater.exists()                                          # the updater's own backups are left alone
+
+
+def test_newer_database_is_not_backed_up_every_start(tmp_path):
+    """After a rollback the database can hold columns this build does not know; that is not a migration."""
+    path = tmp_path / "aar.db"
+    db.connect(path).close()
+    con = sqlite3.connect(path)
+    con.execute("ALTER TABLE sessions ADD COLUMN from_newer_build TEXT")
+    con.commit()
+    con.close()
+    db._READY.discard(str(path.resolve()))
+    db.connect(path).close()
+    assert _backups(tmp_path) == []

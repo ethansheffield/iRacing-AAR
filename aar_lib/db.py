@@ -275,6 +275,59 @@ def repair_names(con) -> int:
     return changed
 
 
+MIGRATION_BACKUPS_KEEP = 3       # aar-migration-*.db copies kept in <data>/backups (the updater keeps its own)
+
+
+def _shape(con) -> dict[str, set[str]]:
+    return {t: {c[1] for c in con.execute(f"PRAGMA table_info('{t}')")}
+            for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+
+
+def _needs_migration(con) -> bool:
+    """An existing database missing a table or column _init_schema makes, or at an older schema version."""
+    have = _shape(con)
+    if "sessions" not in have:
+        return False                                   # new or empty file: nothing to keep
+    ref = sqlite3.connect(":memory:")
+    try:
+        ref.row_factory = sqlite3.Row
+        _init_schema(ref)
+        want = _shape(ref)
+    finally:
+        ref.close()
+    if any(not cols <= have.get(t, set()) for t, cols in want.items()):
+        return True                                    # extra columns (a newer build's database) change nothing
+    row = con.execute("SELECT MAX(version) FROM schema_version").fetchone()
+    return row[0] is None or row[0] < SCHEMA_VERSION
+
+
+def backup_before_migration(con, path: str | Path, keep: int = MIGRATION_BACKUPS_KEEP) -> Path | None:
+    """Copy the database to <its folder>/backups/aar-migration-<time>.db when the schema is about to change.
+    Keeps the newest `keep`. Returns the copy, or None when nothing migrates. Raises if the copy fails, so a
+    migration never runs without one."""
+    if not _needs_migration(con):
+        return None
+    path = Path(path)
+    folder = path.parent / "backups"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    dest = folder / f"{path.stem}-migration-{stamp}.db"
+    n = 2
+    while dest.exists():
+        dest = folder / f"{path.stem}-migration-{stamp}-{n}.db"
+        n += 1
+    dst = sqlite3.connect(dest)
+    try:
+        con.backup(dst)
+    finally:
+        dst.close()
+    old = sorted(folder.glob(f"{path.stem}-migration-*.db"), key=lambda p: p.name)
+    for p in old[:-keep] if keep > 0 else old:
+        if p != dest:
+            p.unlink(missing_ok=True)
+    return dest
+
+
 def connect(path: str | Path) -> sqlite3.Connection:
     """Open the database. Schema setup and migrations run once per file per process, not on every call
     (the app opens connections often)."""
@@ -289,6 +342,7 @@ def connect(path: str | Path) -> sqlite3.Connection:
         with _READY_LOCK:
             if not memory:
                 con.execute("PRAGMA journal_mode=WAL")       # the app reads while background work writes
+                backup_before_migration(con, path)          # #30: a copy before any schema change
             _init_schema(con)
             if not memory:
                 _READY.add(key)
