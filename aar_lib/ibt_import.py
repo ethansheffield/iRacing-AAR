@@ -50,6 +50,8 @@ class FileLaps:
     meta: dict
     laps: list[dict] = field(default_factory=list)
     probe: dict | None = None      # channels.probe() of the file; not part of the stored summary JSON
+    segments: list["FileLaps"] = field(default_factory=list)   # later sessions in the same file (SessionNum
+                                                               # changed without leaving the car); stored apart
 
 
 def _num(text, default=None):
@@ -57,7 +59,8 @@ def _num(text, default=None):
     return float(m.group()) if m else default
 
 
-def file_meta(t: ibt_mod.IBT) -> dict:
+def file_meta(t: ibt_mod.IBT, snum: int | None = None) -> dict:
+    """Session details of the file; of session `snum` when given, else of the session at the first sample."""
     si = t.session_info()
     w = si.get("WeekendInfo", {}) or {}
     d = si.get("DriverInfo", {}) or {}
@@ -65,8 +68,9 @@ def file_meta(t: ibt_mod.IBT) -> dict:
     idx = d.get("DriverCarIdx", 0)
     me = next((x for x in drivers if x.get("CarIdx") == idx), drivers[idx] if idx < len(drivers) else {})
     sessions = (si.get("SessionInfo") or {}).get("Sessions") or []
-    sn = t.channel("SessionNum", 0, 1) if t.record_count else None
-    snum = int(sn[0]) if sn is not None else 0
+    if snum is None:
+        sn = t.channel("SessionNum", 0, 1) if t.record_count else None
+        snum = int(sn[0]) if sn is not None else 0
     sess = next((s for s in sessions if s.get("SessionNum") == snum), sessions[0] if sessions else {})
     stype = SESSION_TYPES.get(str(sess.get("SessionType", "")).lower(), str(sess.get("SessionType") or "Session").title())
     sectors = [float(s["SectorStartPct"]) for s in (si.get("SplitTimeInfo") or {}).get("Sectors", [])] or [0.0]
@@ -123,8 +127,8 @@ def laps_from_file(path: str | Path) -> FileLaps:
 
 def _laps_from_ibt(t: ibt_mod.IBT, path: str | Path) -> FileLaps:
     meta = file_meta(t)
-    key = meta["session_key"] or "file-" + hashlib.sha1(Path(path).name.encode()).hexdigest()[:10]
-    out = FileLaps(str(path), key, meta)
+    fallback = "file-" + hashlib.sha1(Path(path).name.encode()).hexdigest()[:10]
+    out = FileLaps(str(path), meta["session_key"] or fallback, meta)
     try:                                       # variable table and YAML only; a failed probe never stops the import
         from . import channels
         out.probe = channels.probe(t)
@@ -133,7 +137,26 @@ def _laps_from_ibt(t: ibt_mod.IBT, path: str | Path) -> FileLaps:
     if t.record_count < 120:
         return out
     ch = t.channels(["Lap", "LapDistPct", "SessionTime", "PlayerTrackSurface", "PlayerCarMyIncidentCount",
-                     "OnPitRoad", "LapLastLapTime", "FuelLevel", "TrackTempCrew", "AirTemp"])
+                     "OnPitRoad", "LapLastLapTime", "FuelLevel", "TrackTempCrew", "AirTemp", "SessionNum"])
+    # A file runs on across a session change (practice into race without leaving the car): each session is
+    # its own segment, filed under its own session key.
+    sn = ch.get("SessionNum")
+    cuts = (np.flatnonzero(sn[1:] != sn[:-1]) + 1).tolist() if sn is not None else []
+    bounds = list(zip([0] + cuts, cuts + [len(ch["Lap"])]))
+    for k, (lo, hi) in enumerate(bounds):
+        if k == 0:
+            seg = out
+        else:
+            m = file_meta(t, int(sn[lo]))
+            seg = FileLaps(str(path), m["session_key"] or f"{fallback}-{int(sn[lo])}", m)
+            out.segments.append(seg)
+        seg.laps = _segment_laps(ch, lo, hi, seg.meta)
+    return out
+
+
+def _segment_laps(ch: dict, lo: int, hi: int, meta: dict) -> list[dict]:
+    """Laps of samples lo..hi (one session) of a file. Sample indexes stay file-wide."""
+    laps: list[dict] = []
     lap, pct, st = ch.get("Lap"), ch.get("LapDistPct"), ch.get("SessionTime")
     surf = ch.get("PlayerTrackSurface")
     inc = ch.get("PlayerCarMyIncidentCount")
@@ -144,7 +167,7 @@ def _laps_from_ibt(t: ibt_mod.IBT, path: str | Path) -> FileLaps:
 
     # lap starts: counter +1 with a 1 -> 0 wrap
     wrap = (lap[1:] == lap[:-1] + 1) & (pct[:-1] > 0.9) & (pct[1:] < 0.1)
-    starts = (np.flatnonzero(wrap) + 1).tolist()
+    starts = [i for i in (np.flatnonzero(wrap) + 1).tolist() if lo <= i <= hi]   # a lap may end on the cut
     for a, b in zip(starts, starts[1:]):
         if lap[b - 1] != lap[a]:
             continue                                        # reset/tow inside the lap
@@ -158,7 +181,7 @@ def _laps_from_ibt(t: ibt_mod.IBT, path: str | Path) -> FileLaps:
         iracing_invalid = False                             # iRacing published -1: it did not time this lap
         if last is not None:
             before = float(last[b - 1])
-            win = last[b:min(b + 300, len(last))]
+            win = last[b:min(b + 300, hi)]
             changed = np.flatnonzero(np.abs(win - before) > 1e-4)
             if len(changed):
                 official = float(win[changed[0]])
@@ -171,7 +194,7 @@ def _laps_from_ibt(t: ibt_mod.IBT, path: str | Path) -> FileLaps:
             secs.append(None if x is None or y is None else round(y - x, 4))
         off = bool(np.any(surf[a:b] == 0)) if surf is not None else False
         incs = bool(inc is not None and inc[b - 1] > inc[a])
-        out.laps.append({
+        laps.append({
             "lap": int(lap[a]), "lap_time_s": round(lt, 4), "start_idx": a, "end_idx": b,
             "started_at": (meta["start"] + timedelta(seconds=float(st[a] - st[0]))).isoformat() if meta["start"] else None,
             "clean": not off and not incs and not iracing_invalid, "iracing_invalid": iracing_invalid,
@@ -184,11 +207,11 @@ def _laps_from_ibt(t: ibt_mod.IBT, path: str | Path) -> FileLaps:
         })
     # Race start lap: the first timed lap of the session (lap counter 1 at the first line crossing of the first
     # file). It is a rolling or standing start lap, not a flying lap. A start from the pits is already an out lap.
-    if out.laps and meta["session_type"] == "Race":
-        first = out.laps[0]
+    if laps and meta["session_type"] == "Race":
+        first = laps[0]
         if first["lap"] == 1 and not first["pit_out"]:
             first["start_lap"] = True
-    return out
+    return laps
 
 
 def lap_frame(t: ibt_mod.IBT, a: int, b: int) -> pd.DataFrame:

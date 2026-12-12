@@ -19,6 +19,10 @@ CREATE TABLE IF NOT EXISTS ibt_files (
   path TEXT PRIMARY KEY, name TEXT, size INTEGER, mtime REAL,
   session_key TEXT, laps INTEGER, status TEXT, error TEXT, imported_at TEXT, summary TEXT, tries INTEGER
 );
+-- later sessions of a file that runs on across a session change (ibt_files holds the first one)
+CREATE TABLE IF NOT EXISTS ibt_segments (
+  path TEXT, seg INTEGER, session_key TEXT, laps INTEGER, summary TEXT, PRIMARY KEY (path, seg)
+);
 """
 SETTLE_S = 20          # a file modified more recently than this may still be written by iRacing
 ERROR_RETRY_S = 15 * 60   # a file that failed to read (locked by antivirus, OneDrive, iRacing) is tried again after this
@@ -103,14 +107,18 @@ def import_files(con, files: list[Path], *, inbox_dir: str, driver_name: str, lo
             break
         st = p.stat()
         summary = None
+        segments: list = []
         prev = con.execute("SELECT status, size, mtime, tries FROM ibt_files WHERE path=?", (str(p),)).fetchone()
         try:
             fl = ibt_import.laps_from_file(p)
-            status, err, key, n = ("ok" if fl.laps else "no laps"), None, fl.session_key, len(fl.laps)
-            if fl.laps:
-                fresh[str(p)] = fl
+            segments = [g for g in fl.segments if g.laps]
+            any_laps = bool(fl.laps or segments)
+            status, err, key, n = ("ok" if any_laps else "no laps"), None, fl.session_key, len(fl.laps)
+            if any_laps:
                 summary = ibt_import.summary_to_json(fl)
-                touched.setdefault(key, [])
+            for g in ([fl] if fl.laps else []) + segments:
+                fresh[(str(p), g.session_key)] = g
+                touched.setdefault(g.session_key, [])
             m = fl.meta
             if m.get("car_path"):
                 con.execute("INSERT OR REPLACE INTO car_info VALUES (?,?,?)", (m["car"], m["car_path"], m.get("user_id")))
@@ -122,6 +130,7 @@ def import_files(con, files: list[Path], *, inbox_dir: str, driver_name: str, lo
                     log(f"Channel probe not stored for {p.name}: {type(e).__name__}: {e}")
         except Exception as e:                                 # a corrupt or half-written file
             status, err, key, n = "error", f"{type(e).__name__}: {e}", None, 0
+            segments = []
             log(f"Could not read {p.name}: {err}")
         tries = None
         if status == "error":                                  # failed reads of the same unchanged file, counted
@@ -133,6 +142,11 @@ def import_files(con, files: list[Path], *, inbox_dir: str, driver_name: str, lo
                        VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                     (str(p), p.name, st.st_size, st.st_mtime, key, n, status, err,
                      datetime.now(timezone.utc).isoformat(timespec="seconds"), summary, tries))
+        con.execute("DELETE FROM ibt_segments WHERE path=?", (str(p),))
+        for i, g in enumerate(segments, start=1):
+            con.execute("INSERT OR REPLACE INTO ibt_segments VALUES (?,?,?,?,?)",
+                        (str(p), i, g.session_key, len(g.laps),
+                         ibt_import.summary_to_json(g)))
         con.commit()
         if pause_s:
             time.sleep(pause_s)
@@ -140,10 +154,13 @@ def import_files(con, files: list[Path], *, inbox_dir: str, driver_name: str, lo
     written = 0
     for key in touched:
         group = []
-        for r in con.execute("SELECT path, summary FROM ibt_files WHERE session_key=? AND laps > 0", (key,)).fetchall():
+        rows = con.execute("SELECT path, summary FROM ibt_files WHERE session_key=? AND laps > 0 UNION ALL "
+                           "SELECT path, summary FROM ibt_segments WHERE session_key=? AND laps > 0",
+                           (key, key)).fetchall()
+        for r in rows:
             path = r["path"]
-            if path in fresh:
-                group.append(fresh[path])
+            if (path, key) in fresh:
+                group.append(fresh[(path, key)])
             else:
                 # earlier files of the same session come from the stored summary, not from the .ibt itself, so a
                 # run stays in the session (and keeps its run number) after its .ibt was deleted

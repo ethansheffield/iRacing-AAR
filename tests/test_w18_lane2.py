@@ -193,3 +193,46 @@ def test_old_ibt_files_table_migrates_and_retries_errors(tmp_path):
     assert ibt_sync.pending(con, str(tmp_path / "ir"), now=time.time()) == [p]
     rows = con.execute("SELECT path, status FROM ibt_files").fetchall()
     assert [(r["path"], r["status"]) for r in rows] == [(str(p), "error")]
+
+
+# ---------------------------------------------------------------- #12 a file that spans a session change
+
+def _practice_then_race(path):
+    from tests.test_w9_ibt import YAML
+    yaml = YAML.replace("   SessionType: Practice\n", "   SessionType: Practice\n - SessionNum: 1\n   SessionType: Race\n")
+    rows = session_rows((40.0, 38.0, 39.0))
+    race = session_rows((41.0, 39.5))
+    for r in race:
+        r["SessionNum"] = 1
+        r["SessionTime"] += 1000.0
+    write_ibt(path, rows + race, yaml=yaml)
+
+
+def test_file_spanning_session_change_splits(tmp_path):
+    tel = _tel(tmp_path)
+    p = tel / "x.ibt"
+    _practice_then_race(p)
+    f = ibt_import.laps_from_file(p)
+    assert f.session_key == "11-22-0" and f.meta["session_type"] == "Practice"
+    assert [l["lap"] for l in f.laps] == [1, 2, 3]
+    assert len(f.segments) == 1
+    race = f.segments[0]
+    assert race.session_key == "11-22-1" and race.meta["session_type"] == "Race" and race.path == str(p)
+    assert [l["lap"] for l in race.laps] == [1, 2] and race.laps[0]["start_lap"] is True
+    assert race.laps[0]["start_idx"] > f.laps[-1]["end_idx"]
+
+    con = db.connect(":memory:")
+    inbox = tmp_path / "in"
+    ibt_sync.import_files(con, [p], inbox_dir=str(inbox), driver_name="Me", log=_quiet)
+    exports = {loaders.parse_g61_filename(x)["session_type"]: x for x in inbox.iterdir() if "Export" in x.name}
+    assert set(exports) == {"iRacing - Practice", "iRacing - Race"} or set(exports) == {"Practice", "Race"}
+    prac = pd.read_csv(next(v for k, v in exports.items() if k.endswith("Practice")))
+    rc = pd.read_csv(next(v for k, v in exports.items() if k.endswith("Race")))
+    assert len(prac) == 3 and len(rc) == 2 and list(rc["Start lap"]) == [1, 0]
+    lap_ids = [x.name.rsplit(" - ", 1)[-1] for x in inbox.iterdir() if x.name.endswith(".csv.gz")]
+    assert len(lap_ids) == 2 and len(set(lap_ids)) == 2
+    group = pipeline._ibt_group_for(con, next(v for k, v in exports.items() if k.endswith("Race")).name)
+    assert group is not None and [len(g.laps) for g in group] == [2] and group[0].meta["session_type"] == "Race"
+    # a single-session file stores the same summary shape as before (no summary version change)
+    row = con.execute("SELECT summary FROM ibt_files").fetchone()
+    assert '"segments"' not in row["summary"]

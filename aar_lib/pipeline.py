@@ -506,7 +506,9 @@ def _ibt_group_for(con, export_file: str) -> list | None:
     from . import ibt_sync
     ibt_sync._con(con)                                  # older databases lack the summary column
     files = []
-    for r in con.execute("SELECT path, session_key, summary FROM ibt_files WHERE laps > 0 AND session_key IS NOT NULL"):
+    # ibt_segments: later sessions of a file that ran on across a session change
+    for r in con.execute("SELECT path, session_key, summary FROM ibt_files WHERE laps > 0 AND session_key IS NOT NULL "
+                         "UNION ALL SELECT path, session_key, summary FROM ibt_segments WHERE laps > 0"):
         if hashlib.sha1(r["session_key"].encode()).hexdigest()[:10] != tag:
             continue
         fl = ibt_import.summary_from_json(r["path"], r["summary"])
@@ -515,7 +517,8 @@ def _ibt_group_for(con, export_file: str) -> list | None:
             # a summary is stored only by ibt_sync.import_files, which also rebuilds the session export. Saving it
             # here made the one-time re-import skip the file while its session kept the old numbers.
             try:
-                fl = ibt_import.laps_from_file(r["path"])
+                whole = ibt_import.laps_from_file(r["path"])
+                fl = next((g for g in [whole] + whole.segments if g.session_key == r["session_key"]), None)
             except Exception:
                 fl = None
         if fl is not None:
