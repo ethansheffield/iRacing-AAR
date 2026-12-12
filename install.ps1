@@ -145,16 +145,19 @@ $venvPyw = Join-Path $App ".venv\Scripts\pythonw.exe"
 $shell = New-Object -ComObject WScript.Shell
 $desktop = [Environment]::GetFolderPath("Desktop")
 
-function New-Shortcut($path, $target, $arguments, $desc) {
+$icon = Join-Path $App "aar_lib\assets\icon\aar.ico"
+
+function New-Shortcut($path, $target, $arguments, $desc, $icon = $null) {
     $s = $shell.CreateShortcut($path)
     $s.TargetPath = $target
     $s.Arguments = $arguments
     $s.WorkingDirectory = $App
     $s.Description = $desc
+    if ($icon) { $s.IconLocation = "$icon,0" }
     $s.Save()
 }
 
-New-Shortcut (Join-Path $desktop "iRacing AAR.lnk") $venvPyw "aar.py ui" "Open iRacing AAR (closing the window stops it)"
+New-Shortcut (Join-Path $desktop "iRacing AAR.lnk") $venvPyw "aar.py ui" "Open iRacing AAR (closing the window stops it)" $icon
 New-Shortcut (Join-Path $desktop "iRacing AAR reports.lnk") (Join-Path $DataDir "reports") "" "Your reports"
 $oldStop = Join-Path $desktop "Stop iRacing AAR.lnk"
 if (Test-Path $oldStop) { Remove-Item $oldStop }
@@ -163,12 +166,19 @@ Say "  Desktop: 'iRacing AAR' (opens the status window) and 'iRacing AAR reports
 $startup = Join-Path ([Environment]::GetFolderPath("Startup")) "iRacing AAR.lnk"
 $ans = Read-Host "  Start automatically when you log in to Windows? (y/N)"
 if ($ans -match "^[Yy]") {
-    New-Shortcut $startup $venvPyw "aar.py ui" "Open iRacing AAR (closing the window stops it)"
+    New-Shortcut $startup $venvPyw "aar.py ui" "Open iRacing AAR (closing the window stops it)" $icon
     Say "  Will start at login." "Green"
 } elseif (Test-Path $startup) {
     Remove-Item $startup
     Say "  Removed from login startup."
 }
+
+# Notifications show "iRacing AAR" with the icon instead of "Windows PowerShell". Safe to re-run.
+$aumid = "HKCU:\Software\Classes\AppUserModelId\IracingAAR.App"
+New-Item -Path $aumid -Force | Out-Null
+New-ItemProperty -Path $aumid -Name "DisplayName" -Value "iRacing AAR" -PropertyType String -Force | Out-Null
+New-ItemProperty -Path $aumid -Name "IconUri" -Value (Join-Path $App "aar_lib\assets\icon\aar-256.png") -PropertyType String -Force | Out-Null
+New-ItemProperty -Path $aumid -Name "IconBackgroundColor" -Value "FF1F2A36" -PropertyType String -Force | Out-Null
 
 # ---------------------------------------------------------------- 6. History
 Step 6 "History"

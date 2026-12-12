@@ -550,18 +550,38 @@ def _slug(t):
 
 # ---------------------------------------------------------------- notifications
 
+AUMID = "IracingAAR.App"   # registered by install.ps1 so toasts say iRacing AAR with the icon
+_PS_APP_ID = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe"
+
+
+def _aumid_registered() -> bool:
+    """True when install.ps1 has registered AUMID for this user. Never raises."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Software\\Classes\\AppUserModelId\\" + AUMID):
+            return True
+    except Exception:
+        return False
+
+
+def _toast_app_id() -> str:
+    """Our own app id once the installer registered it, else PowerShell's so toasts still show."""
+    return AUMID if _aumid_registered() else _PS_APP_ID
+
+
 def notify(title: str, body: str) -> None:
-    """Windows toast through PowerShell's own app id: no extra packages, no console window."""
+    """Windows toast with no extra packages and no console window."""
     if not sys.platform.startswith("win"):
         return
     t = title.replace("'", "''")
     b = body.replace("'", "''")
+    aid = _toast_app_id().replace("'", "''")
     ps = ("[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null;"
           "$x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
           f"$x.GetElementsByTagName('text').Item(0).AppendChild($x.CreateTextNode('{t}')) > $null;"
           f"$x.GetElementsByTagName('text').Item(1).AppendChild($x.CreateTextNode('{b}')) > $null;"
           "$n = [Windows.UI.Notifications.ToastNotification]::new($x);"
-          "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show($n)")
+          f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{aid}').Show($n)")
     try:
         subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
                          creationflags=0x08000000)  # CREATE_NO_WINDOW
