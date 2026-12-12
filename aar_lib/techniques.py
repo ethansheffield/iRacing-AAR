@@ -18,8 +18,9 @@ def _halfway(me: float, ref: float, step: float, cap: float | None = None) -> fl
 
 
 def _peak_target(me_pct: float, ref_pct: float) -> int:
-    t = _halfway(me_pct, ref_pct, 5)
-    return int(math.floor(t / 5) * 5) if t < me_pct else int(t)
+    if ref_pct < me_pct:
+        return int(math.floor((me_pct + ref_pct) / 2 / 5) * 5)       # rounded down to 5%
+    return int(_halfway(me_pct, ref_pct, 5))
 
 
 SESSION_PLAN = "Three blocks of 5 laps on this corner. Drive the rest of the lap at about 90% so your attention stays here."
