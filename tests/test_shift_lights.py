@@ -168,4 +168,4 @@ def test_failed_build_does_not_leave_a_row_sweeping():
     fn = html[html.index("async function rebuild(id)"):]
     fn = fn[:fn.index("\n")]
     assert "else{toast(r.error||'Could not build that report',false);loadSessions()}" in fn
-    assert "catch(e){toast('Could not build that report',false);loadSessions()}" in fn
+    assert "catch(e){toast('Could not build that report',false);loadSessions();return}" in fn
