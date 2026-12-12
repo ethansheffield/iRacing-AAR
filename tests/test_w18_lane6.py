@@ -454,7 +454,7 @@ def test_rollback_pip_failure_is_reported_but_code_stays_restored(app, staged, d
 
 
 def test_release_docs_have_the_signing_steps():
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    text = (ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")
     section = text.split("## Publishing a release", 1)[1].split("\n## ", 1)[0]
     for s in ("tools/sign_release.py newkey", "tools/sign_release.py sign", "RELEASE_PUBLIC_KEY_HEX",
               "aar-X.Y.Z.sig", "archive/refs/tags/vX.Y.Z.zip", "This update is not signed",
@@ -469,7 +469,7 @@ def test_release_docs_have_the_signing_steps():
 from aar_lib import doctor
 from tests.test_w16_doctor_update import cfg  # noqa: F401,F811  reuse the doctor fixture
 
-KEY_WARN = "Updates are switched off until a release key is set (see Publishing a release in README.md)"
+KEY_WARN = "Updates are switched off until a release key is set (see Publishing a release in docs/releasing.md)"
 
 
 def _doctor_rows(cfg, online):

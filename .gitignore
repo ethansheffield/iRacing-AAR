@@ -10,6 +10,7 @@ __pycache__/
 config.py
 
 # Claude working notes (local only)
+/workers/
 /*handoff*.md
 /docs/superpowers/
 

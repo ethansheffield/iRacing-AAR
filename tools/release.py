@@ -430,7 +430,7 @@ def release(version: str, ctx: Ctx, publish_only: bool = False) -> int:
         raise ReleaseError(f"The version must be X.Y.Z, three numbers (for example 2.2.0), got {version!r}.")
     if not ctx.token:
         raise ReleaseError("GITHUB_RELEASE_TOKEN is empty. Put your fine grained GitHub token in config.py "
-                           "(Documents/iRacing AAR/config.py). See Publishing a release in README.md.")
+                           "(Documents/iRacing AAR/config.py). See Publishing a release in docs/releasing.md.")
     if not _REPO.fullmatch(ctx.repo or ""):
         raise ReleaseError(f"UPDATE_REPO must look like owner/name, got {ctx.repo!r}.")
     tag = f"v{version}"

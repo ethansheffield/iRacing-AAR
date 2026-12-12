@@ -16,7 +16,7 @@ from pathlib import Path
 CHANNELS_CHECK_NAME = "Phase 1 channels"
 CHANNELS_DEFAULT_RECENT_DAYS = 7     # used when the settings carry no IBT_RECENT_DAYS
 CHANNELS_MAX_FILE_OPENS = 5          # cars with no stored probe: read at most this many .ibt headers in total
-UPDATES_NO_KEY = "Updates are switched off until a release key is set (see Publishing a release in README.md)"
+UPDATES_NO_KEY = "Updates are switched off until a release key is set (see Publishing a release in docs/releasing.md)"
 
 
 def _check(name, fn):
