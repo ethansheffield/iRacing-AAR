@@ -148,8 +148,10 @@ def run_watch(wcfg: WatchCfg, do_sync, do_run, inbox_dir: str, log=print, sleep=
                 if d:
                     if not was_driving:
                         log("On track.")
+                    if state["name"] != "driving":
                         set_state("driving")
                     was_driving, left_at = True, None
+                    pending_since = next_try = None     # back on track: drop any post-session sync window
                 elif was_driving:
                     left_at = left_at or now
                     if now - left_at >= LEAVE_GRACE_S:
@@ -163,7 +165,7 @@ def run_watch(wcfg: WatchCfg, do_sync, do_run, inbox_dir: str, log=print, sleep=
                 sync_and_process("manual")
                 pending_since = next_try = None
 
-            if pending_since and now >= next_try:
+            if pending_since and not was_driving and now >= next_try:
                 set_state("syncing", reason="session")
                 got = _safe(do_sync, log)
                 if got:
