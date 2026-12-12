@@ -1160,7 +1160,8 @@ def check_tip(tip: dict, summary: dict, coach_cands: list[dict] | None, cond: di
     direction): the status is left as it is and the tip is carried to the next session. Else progress =
     (old - now) / (old - target) on absolute values, in the direction stored with the tip. Track temp never holds a
     check back (Ethan, 2026-12-11). Moved (progress >= MOVING_PROGRESS or within tolerance) but the phase loss did
-    not drop by LOSS_DROP_S: retired (Ethan change 3). Else done (progress >= 1 or within tolerance_for, never
+    not drop by LOSS_DROP_S: retired (Ethan change 3), unless the reference lap changed (the stored loss was against
+    the old one), in which case only progress counts (#3). Else done (progress >= 1 or within tolerance_for, never
     more than half the asked move), moving, or not yet. The stored text is restated first (this session's zone
     label, the check sentence with the tolerance used here)."""
     tip = restated(tip, summary, old_value)
@@ -1204,7 +1205,9 @@ def check_tip(tip: dict, summary: dict, coach_cands: list[dict] | None, cond: di
     base.update(now_value=now, progress=progress, phase_loss_s=loss_now)
     moved = progress >= MOVING_PROGRESS or within
     data = {"short": short, "s": _s2(max(gained or 0.0, 0.0)), "moved": _moved_text(tip, old_value - now)}
-    if moved and gained is not None and gained < LOSS_DROP_S:
+    # the stored loss was measured against the old reference: when the reference changed, judge on progress only
+    ref_changed = bool(tip.get("ref_id") and cond.get("ref_id") and tip["ref_id"] != cond["ref_id"])
+    if moved and not ref_changed and gained is not None and gained < LOSS_DROP_S:
         return dict(base, outcome="retired", status="retired", line=fill(FOLLOW["retired"], data))
     if within or progress >= DONE_PROGRESS:
         return dict(base, outcome="done", status="done", line=fill(FOLLOW["done"], data))
