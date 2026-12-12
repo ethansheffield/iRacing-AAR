@@ -446,3 +446,21 @@ def test_small_order_release_key_refused(tmp_path, bad_key):
 def test_real_release_key_is_valid():
     assert signing.valid_public_key(bytes.fromhex(TEST_PUB_HEX)) is True
     assert updater.release_key_set(TEST_PUB_HEX) is True
+
+
+def test_stage_rejects_too_many_entries(tmp_path, monkeypatch):
+    assert updater.MAX_ZIP_ENTRIES == 20000
+    monkeypatch.setattr(updater, "MAX_ZIP_ENTRIES", 6)
+    z = make_zip(tmp_path, extra={f"pad/{i}.txt": "" for i in range(5)})
+    staged = tmp_path / "staged"
+    with pytest.raises(UpdateError, match="too many files"):
+        stage(z, staged, "2.2.0", signature=b"\0" * 64, public_key_hex=TEST_PUB_HEX)
+    assert not staged.exists() and not (tmp_path / "staged.extract").exists()
+
+
+@pytest.mark.parametrize("member", ["aar_lib/x.py:stream", "aar_lib:evil/x.py", "repo-abc/a:b.txt"])
+def test_stage_rejects_colon_in_path(tmp_path, member):
+    z = make_zip(tmp_path, extra={member: "boom"})
+    with pytest.raises(UpdateError, match="unsafe path"):
+        stage(z, tmp_path / "staged", "2.2.0", signature=b"\0" * 64, public_key_hex=TEST_PUB_HEX)
+    assert not (tmp_path / "staged").exists()

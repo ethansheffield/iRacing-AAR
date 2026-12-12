@@ -19,6 +19,7 @@ RELEASE_PUBLIC_KEY_HEX = ""
 NOT_SIGNED = "This update is not signed, so it was not installed."
 MAX_UNPACKED_BYTES = 200 * 1024 * 1024
 MAX_SIG_BYTES = 4096
+MAX_ZIP_ENTRIES = 20000
 CHECK_INTERVAL_S = 24 * 3600
 TIMEOUT_S = 60
 API = "https://api.github.com/repos/{repo}"
@@ -271,7 +272,7 @@ def _safe_parts(name: str) -> tuple[str, ...]:
             or PureWindowsPath(norm).drive):
         raise UpdateError(f"unsafe path in update: {name}")
     parts = tuple(p for p in norm.split("/") if p not in ("", "."))
-    if ".." in parts:
+    if ".." in parts or any(":" in p for p in parts):     # ':' would be a Windows alternate data stream
         raise UpdateError(f"unsafe path in update: {name}")
     return parts
 
@@ -355,6 +356,8 @@ def unpack(zip_path: Path, work: Path) -> Path:
         raise UpdateError("the downloaded update is not a valid zip file") from e
     with zf:
         infos = zf.infolist()
+        if len(infos) > MAX_ZIP_ENTRIES:
+            raise UpdateError("update has too many files")
         all_parts = [_safe_parts(i.filename) for i in infos]
         if sum(max(i.file_size, 0) for i in infos) > MAX_UNPACKED_BYTES:
             raise UpdateError("update is too large when unpacked")
