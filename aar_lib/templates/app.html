@@ -27,7 +27,6 @@ nav a:hover{color:var(--ink)}
 nav a.on{color:var(--ink);box-shadow:inset 0 -2px 0 var(--me)}
 nav .badge{font:700 13px var(--font);padding:1px 6px;background:rgba(255,107,74,.16);color:var(--bad);display:none}
 .status{margin-left:auto;display:flex;align-items:center;gap:14px;font-size:13px;flex-wrap:wrap;padding:6px 0}
-.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
 .status .head{font-weight:700;white-space:nowrap}
 .status .sub{color:var(--sub);font-size:13px}
 .status .hist{display:flex;flex-direction:column;gap:3px;min-width:140px}
@@ -121,13 +120,31 @@ tr.det td{background:#0A0D11;padding:12px 16px}
 .info:hover{color:var(--ink);border-color:var(--ink)}
 #tip{position:fixed;z-index:50;max-width:280px;background:var(--bg);border:1px solid #3A4452;padding:9px 11px;font:13px/1.45 var(--font);color:var(--ink);display:none;pointer-events:none;font-weight:400}
 .good{color:var(--good)}.warn{color:var(--me)}.bad{color:var(--bad)}
+/* shift lights: logo, status light and busy signal (board "Shift lights in the app") */
+.mk{display:inline-flex;align-items:center;gap:3px;padding:3px 5px;border-radius:9px;background:#030405;border:1px solid #262E38;vertical-align:middle;flex:none}
+.mk i{width:8px;height:8px;border-radius:50%;display:block;background:#1A2029}
+.mk.on i:nth-child(1),.mk.on i:nth-child(2){background:#3DF5A0}.mk.on i:nth-child(3){background:#FFAE00}.mk.on i:nth-child(4){background:#FF4A1C}
+.mk.one i:nth-child(1){background:#3DF5A0}
+.mk.bad i:nth-child(4){background:#FF4A1C}
+.mk.pulse i:nth-child(1){background:#3DF5A0;animation:pulse 2s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:.5}50%{opacity:1}}
+.mk.sm{gap:2px;padding:2px 4px}.mk.sm i{width:6px;height:6px}
+.mk.sweep i{animation:sw 1.6s infinite}
+.mk.sweep i:nth-child(2){animation-delay:.2s}.mk.sweep i:nth-child(3){animation-delay:.4s}.mk.sweep i:nth-child(4){animation-delay:.6s}
+@keyframes sw{0%,10%{background:#1A2029}25%,60%{background:var(--c)}80%,100%{background:#1A2029}}
+.mk.sweep i:nth-child(1),.mk.sweep i:nth-child(2){--c:#3DF5A0}.mk.sweep i:nth-child(3){--c:#FFAE00}.mk.sweep i:nth-child(4){--c:#FF4A1C}
+@media (prefers-reduced-motion:reduce){.mk i{animation:none!important}.mk.sweep i{background:var(--c)}.mk.pulse i:nth-child(1){opacity:1}}
+.brand{gap:10px}.brand .bsub{color:var(--sub);font-weight:500}
+.status .head{display:flex;align-items:center;gap:8px}
+.toast{align-items:center;gap:12px}.toast img{display:block;flex:none}
+.mk.sm.sweep{margin-right:8px}
 </style>
 </head>
 <body>
 <div id="tip" role="tooltip"></div>
 <div class="app">
   <header class="top">
-    <div class="brand">iRacing AAR</div>
+    <div class="brand"><span class="mk on" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span><span class="bsub">iRacing</span> <b>AAR</b></span></div>
     <nav>
       <a data-v="sessions" class="on">Sessions</a>
       <a data-v="cars">Cars and tracks</a>
@@ -136,9 +153,9 @@ tr.det td{background:#0A0D11;padding:12px 16px}
       <a data-v="log">Log</a>
     </nav>
     <div class="status">
-      <div><div class="head"><span class="dot" id="dot"></span><span id="state">Starting</span></div><div class="sub" id="stateSub"></div></div>
+      <div><div class="head"><span class="mk" id="lights" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span id="state">Starting</span></div><div class="sub" id="stateSub"></div></div>
       <div class="hist"><span class="sub" id="histLine"></span><div class="bar"><i id="histBar" style="width:0"></i></div></div>
-      <button class="btn" onclick="post('/api/sync').then(()=>toast('Checking for new sessions'))">Sync now</button><button class="btn" onclick="quit()">Quit</button>
+      <button class="btn" id="syncBtn" onclick="syncNow()">Sync now</button><button class="btn" onclick="quit()">Quit</button>
     </div>
   </header>
   <div id="updateBanner" role="status"></div>
@@ -226,7 +243,7 @@ tr.det td{background:#0A0D11;padding:12px 16px}
 </div>
 <input type="file" id="refPicker" accept=".csv,.gz" multiple hidden>
 <div class="drop" id="drop">Drop a Garage 61 lap CSV to use it as the reference lap for that car and track</div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast"><img src="/assets/aar-32.png" width="32" height="32" alt=""><span id="toastMsg"></span></div>
 
 <script>
 const $=id=>document.getElementById(id);
@@ -258,17 +275,22 @@ function show(v){document.querySelectorAll('nav a').forEach(x=>x.classList.toggl
   document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));closeReport();
   if(v==='cars')loadCombos(); if(v==='sessions')loadSessions(); if(v==='import')loadImport();}
 
-function toast(msg,ok=true){const t=$('toast');t.innerHTML=msg;t.style.borderLeftColor=ok?'var(--good)':'var(--bad)';t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',6000)}
+function toast(msg,ok=true){const t=$('toast');$('toastMsg').innerHTML=msg;t.style.borderLeftColor=ok?'var(--good)':'var(--bad)';t.style.display='flex';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',6000)}
 
-const STATES={starting:['Starting','#9AA6B2'],idle:['Watching','#3DF5A0'],driving:['On track','#FFD23F'],waiting:['Session over','#5AC8FA'],syncing:['Reading your session','#5AC8FA'],ready:['Report ready','#3DF5A0'],error:['Needs attention','#FF6B4A'],stopped:['Stopped','#9AA6B2']};
+// status lights: sweep while the app works, slow green pulse while it watches, lone red when it needs you
+const STATES={starting:['Starting','sweep'],idle:['Watching','pulse'],driving:['On track','pulse'],waiting:['Session over','sweep'],syncing:['Reading your session','sweep'],ready:['Report ready','pulse'],error:['Needs attention','bad'],stopped:['Stopped','']};
+const BUSY_SM='<span class="mk sm sweep" aria-hidden="true"><i></i><i></i><i></i><i></i></span>';
+function setLights(el,mode){el.className='mk'+(mode?' '+mode:'')}
+async function syncNow(){const b=$('syncBtn');if(b.disabled)return;b.disabled=true;b.innerHTML=BUSY_SM+'Syncing';
+  try{await post('/api/sync');toast('Checking for new sessions')}catch(e){}finally{b.disabled=false;b.textContent='Sync now'}}
 let lastHist={};
 let pollN=0;
 async function poll(){
   if(pollN++%15===0)loadUpdate();
   try{
     const r=await (await fetch('/api/state?since='+lastEvent)).json();
-    const st=r.state||{}, info=st.info||{}, [label,color]=STATES[st.name]||[st.name,'#8a8f99'];
-    $('state').textContent=label;$('dot').style.background=color;
+    const st=r.state||{}, info=st.info||{}, [label,mode]=STATES[st.name]||[st.name,''];
+    $('state').textContent=label;setLights($('lights'),mode);
     let sub='';
     if(st.name==='idle')sub=info.detection===false?'iRacing not detected: timed checks':'Drive, then leave the session';
     if(st.name==='waiting'&&info.sync_at){const left=Math.max(0,Math.round(info.sync_at-Date.now()/1000));sub='Reading files in '+left+'s'}
@@ -297,7 +319,7 @@ async function poll(){
     for(const e of (r.events||[])){lastEvent=Math.max(lastEvent,e.id);
       if(!firstPoll){toast(`Report ready. <a href="#" style="color:var(--good)" onclick="openReport('${esc(e.report)}');return false">Open it</a>`);loadSessions()}}
     firstPoll=false;
-  }catch(e){$('state').textContent='App stopped';$('dot').style.background='#9AA6B2'}
+  }catch(e){$('state').textContent='App stopped';setLights($('lights'),'')}
 }
 // ---------------------------------------------------------------- updates
 let upd=null,updLater=false,updApplied=false,updInFlight=false,updFrom=null;
@@ -464,7 +486,7 @@ let _combos=null; async function combosCache(){if(!_combos)_combos=await (await 
 async function openSession(id,tr){
   let row=sessionsCache.find(r=>r.id===id);
   if(row&&row.report){openReport(row.report,id);return}
-  if(tr){tr.classList.add('busy');tr.cells[0].textContent='Building...'}
+  if(tr){tr.classList.add('busy');tr.cells[0].innerHTML=BUSY_SM+'Building...'}
   await rebuild(id);
 }
 async function openReport(name,id){
@@ -509,7 +531,7 @@ function drawCombos(){
     if(!open)continue;
     for(const c of list){html+=`<tr class="click" data-combo="${esc(c.combo)}"><td>${esc(c.track)}</td><td class="mono r">${c.sessions}</td><td class="mono r" style="color:var(--me)">${fmt(c.best)}</td>
       <td class="mono r">${esc(tDate(c.last_at))}</td><td>${refCell(c)}</td></tr>`;
-      if(openDet===c.combo)html+=`<tr class="det"><td colspan="5" id="det-${esc(c.track_slug)}"><span class="muted">Loading...</span></td></tr>`}}
+      if(openDet===c.combo)html+=`<tr class="det"><td colspan="5" id="det-${esc(c.track_slug)}"><span class="muted"><span class="mk sm sweep" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Loading...</span></td></tr>`}}
   $('combos').innerHTML=html;
   document.querySelectorAll('#combos tr.grp').forEach(tr=>tr.onclick=()=>{const k='x:'+tr.dataset.car;C.open.has(k)?C.open.delete(k):C.open.add(k);store.set('cOpen',[...C.open]);drawCombos()});
   document.querySelectorAll('#combos tr.click').forEach(tr=>tr.onclick=()=>{openDet=openDet===tr.dataset.combo?null:tr.dataset.combo;drawCombos()});

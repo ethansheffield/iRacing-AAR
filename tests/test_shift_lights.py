@@ -96,3 +96,57 @@ def test_installer_registers_app_id_and_icons():
     un = (ROOT / "uninstall.ps1").read_text(encoding="utf-8")
     key = un.index("AppUserModelId\\IracingAAR.App")
     assert key < un.index("Shortcuts removed")
+
+
+# ---------------------------------------------------------------- Task 3: lights in the app
+
+LIGHTS4 = "<i></i><i></i><i></i><i></i>"
+
+
+def _app_html():
+    return (TEMPLATES / "app.html").read_text(encoding="utf-8")
+
+
+def test_app_header_lockup():
+    html = _app_html()
+    assert ('<div class="brand"><span class="mk on" aria-hidden="true">' + LIGHTS4 +
+            '</span><span><span class="bsub">iRacing</span> <b>AAR</b></span></div>') in html
+
+
+def test_status_lights_replace_the_dot():
+    html = _app_html()
+    assert 'id="dot"' not in html and "$('dot')" not in html
+    assert '<span class="mk" id="lights" aria-hidden="true">' + LIGHTS4 + "</span>" in html
+
+
+def test_state_to_lights_mapping():
+    html = _app_html()
+    for pair in ("starting:['Starting','sweep']", "idle:['Watching','pulse']", "driving:['On track','pulse']",
+                 "waiting:['Session over','sweep']", "syncing:['Reading your session','sweep']",
+                 "ready:['Report ready','pulse']", "error:['Needs attention','bad']", "stopped:['Stopped','']"):
+        assert pair in html, pair
+    assert "STATES[st.name]||[st.name,'']" in html            # unknown state: its name, lights unlit
+    assert "setLights($('lights'),'')" in html                 # app stopped: lights unlit
+
+
+def test_lights_css_and_reduced_motion():
+    html = _app_html()
+    for s in (".mk{", "@keyframes sw", "@keyframes pulse", "#3DF5A0", "#FFAE00", "#FF4A1C", "#1A2029"):
+        assert s in html, s
+    rm = html.split("@media (prefers-reduced-motion:reduce)", 1)[1][:300]
+    assert ".mk i{animation:none" in rm
+
+
+def test_busy_rows_and_sync_button_sweep():
+    html = _app_html()
+    assert '<span class="mk sm sweep" aria-hidden="true">' + LIGHTS4 + '</span>Loading...' in html
+    assert "Building..." in html and "BUSY_SM+'Building...'" in html
+    assert 'id="syncBtn"' in html and "syncNow()" in html
+    assert "function syncNow()" in html
+
+
+def test_toast_has_icon():
+    html = _app_html()
+    assert ('<div class="toast" id="toast"><img src="/assets/aar-32.png" width="32" height="32" alt="">'
+            '<span id="toastMsg"></span></div>') in html
+    assert "$('toastMsg').innerHTML=msg" in html
