@@ -209,7 +209,8 @@ class Core:
                 self.log(f"Update check: {st['error']}")
             elif st.get("newer"):
                 self.log(f"Update {st.get('latest')} available" + (" (required)" if st.get("required") else ""))
-            if st.get("newer") and st.get("required") and staged_version(self.app_dir) != st.get("latest"):
+            if (st.get("newer") and st.get("required") and staged_version(self.app_dir) != st.get("latest")
+                    and install_impossible_reason(self) is None):
                 self.update_busy = "downloading"
                 try:
                     self._prepare_update()
@@ -579,11 +580,8 @@ def staged_version(app_dir: Path) -> str | None:
     return m.group(1).strip() if m else None
 
 
-def apply_block_reason(core: Core) -> str | None:
-    if core.driving:
-        return "You are in a session"
-    if core.work_lock.locked():
-        return "A report is being built"
+def install_impossible_reason(core: Core) -> str | None:
+    """Reasons this copy can never install an update (so a required release is not even downloaded)."""
     if (core.app_dir / ".git").exists():
         return "Dev copy: update with git"
     if not core.windows:
@@ -591,10 +589,19 @@ def apply_block_reason(core: Core) -> str | None:
     return None
 
 
+def apply_block_reason(core: Core) -> str | None:
+    if core.driving:
+        return "You are in a session"
+    if core.work_lock.locked():
+        return "A report is being built"
+    return install_impossible_reason(core)
+
+
 def helper_command(app_dir: Path, data_dir: Path, pid: int, version_from: str, version_to: str) -> list[str]:
     """Argument list for the detached helper (never a shell string, so paths with spaces stay whole)."""
     from .update_helper import venv_python
-    app_dir = Path(app_dir)
+    app_dir = Path(app_dir).resolve()            # absolute: the helper runs with .update as its folder
+    data_dir = Path(data_dir).resolve()
     py = venv_python(app_dir, windowed=True)
     if os.name == "nt" and py == sys.executable:
         windowless = Path(sys.executable).with_name("pythonw.exe")
@@ -657,21 +664,37 @@ def pending_required_install(app_dir: Path, data_dir: Path, current: str, drivin
         return None
     if staged_version(app_dir) != latest:
         return None
+    if attempt_marker(app_dir, latest).exists():
+        return None           # already launched once for this version: never loop, Update now still works
     last = cache.get("last_result")
     if isinstance(last, dict) and last.get("ok") is False and last.get("to") == latest:
         return None           # it failed and rolled back once: no relaunch loop, Update now still works
     return latest
 
 
+def attempt_marker(app_dir: Path, version: str) -> Path:
+    """<app>/.update/attempted-<version>: written before a launch time install starts the helper. The helper
+    deletes every marker after a successful update."""
+    return Path(app_dir) / ".update" / f"attempted-{version}"
+
+
 def install_on_launch(app_dir: Path, data_dir: Path, current: str, driving: bool, update_check: bool = True,
-                      launcher=launch_detached) -> bool:
+                      launcher=launch_detached, alive=None) -> bool:
     """Launch time required install: start the helper for this process (it reopens the app). True if started.
-    Nothing installs by itself when the friend turned update checks off (update_check False)."""
+    Nothing installs by itself when the friend turned update checks off (update_check False), or when another
+    app instance is running (watch.lock holds a live pid that is not this process)."""
+    from .update_helper import _pid_alive, lock_pid
     if not update_check:
         return False
     version_to = pending_required_install(app_dir, data_dir, current, driving)
     if version_to is None:
         return False
+    holder = lock_pid(Path(data_dir) / "watch.lock")
+    if holder and holder != os.getpid() and (alive or _pid_alive)(holder):
+        return False
+    marker = attempt_marker(app_dir, version_to)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(f"{time.time()}\n", encoding="utf-8")
     _launch_helper(Path(app_dir), Path(data_dir), current, version_to, launcher)
     return True
 

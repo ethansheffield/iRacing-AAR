@@ -33,6 +33,8 @@ KEEP_DB_BACKUPS = 3
 RETRY_ATTEMPTS = 5
 RETRY_DELAY_S = 0.25
 ROLLBACK_FAILED = "ROLLBACK FAILED"
+ATTEMPT_MARKER_GLOB = "attempted-*"
+_VERSION_LINE = re.compile(r'^VERSION\s*=\s*["\']([^"\']+)["\']', re.M)
 
 
 class SwapAborted(Exception):
@@ -208,8 +210,24 @@ def restore(app_dir: Path, backup_dir: Path) -> None:
         raise RestoreIncomplete("; ".join(errors))
 
 
-def previous_rollback_failed(data_dir: Path, backup_dir: Path) -> bool:
-    """True when update.json says the last rollback failed and backup_dir still holds files."""
+def installed_version(app_dir: Path) -> str | None:
+    """VERSION in <app>/aar_lib/version.py, or None when missing or unreadable."""
+    try:
+        text = (Path(app_dir) / "aar_lib" / "version.py").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    m = _VERSION_LINE.search(text)
+    return m.group(1).strip() if m else None
+
+
+def previous_rollback_failed(data_dir: Path, backup_dir: Path, app_dir: Path | None = None,
+                             log=lambda msg: None) -> bool:
+    """True when update.json says the last rollback failed and backup_dir still holds files.
+
+    Self heal: False (logged) when the old version is back in place by hand, meaning
+    <app>/aar_lib/version.py holds last_result["from"] and every item in backup_dir also exists in the
+    app folder. The stale backup is then cleared by the next swap.
+    """
     try:
         last = json.loads((Path(data_dir) / "update.json").read_text(encoding="utf-8")).get("last_result")
         error = last.get("error") if isinstance(last, dict) else None
@@ -218,9 +236,18 @@ def previous_rollback_failed(data_dir: Path, backup_dir: Path) -> bool:
     if not (isinstance(error, str) and ROLLBACK_FAILED in error):
         return False
     try:
-        return any(Path(backup_dir).iterdir())
+        leftovers = list(Path(backup_dir).iterdir())
     except OSError:
         return False
+    if not leftovers:
+        return False
+    old = last.get("from")
+    if app_dir is not None and isinstance(old, str) and old and installed_version(app_dir) == old:
+        if all((Path(app_dir) / item.name).exists() for item in leftovers):
+            log(f"earlier {ROLLBACK_FAILED}: the old version {old} is back in place, "
+                f"clearing the stale backup in {backup_dir}")
+            return False
+    return True
 
 
 def requirements_changed(app_dir: Path, backup_dir: Path) -> bool:
@@ -276,17 +303,34 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def lock_pid(lock_path: Path) -> int:
+    """The pid written in watch.lock (as watch._lock writes it). 0 when missing, empty or unreadable."""
+    try:
+        return int(Path(lock_path).read_text(encoding="utf-8").strip() or 0)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return 0
+
+
+def lock_held(lock_path: Path, alive=_pid_alive) -> bool:
+    """True while watch.lock exists and the pid inside it is alive. A lock left by a crash or a Windows
+    shutdown (dead, empty or unreadable pid) counts as gone."""
+    if not Path(lock_path).exists():
+        return False
+    pid = lock_pid(lock_path)
+    return bool(pid) and alive(pid)
+
+
 def wait_for_exit(pid: int, lock_path: Path, pid_timeout: float = PID_TIMEOUT_S,
                   lock_timeout: float = LOCK_TIMEOUT_S, interval: float = POLL_S,
                   alive=_pid_alive, sleep=time.sleep, clock=time.monotonic) -> bool:
-    """Wait for the app process to exit, then for watch.lock to go away. False on timeout."""
+    """Wait for the app process to exit, then for watch.lock to go away (or go stale). False on timeout."""
     start = clock()
     while alive(pid):
         if clock() - start >= pid_timeout:
             return False
         sleep(interval)
     start = clock()
-    while Path(lock_path).exists():
+    while lock_held(lock_path, alive):
         if clock() - start >= lock_timeout:
             return False
         sleep(interval)
@@ -342,7 +386,7 @@ def apply_detail(app_dir: Path, data_dir: Path, version_from: str, version_to: s
     except Exception as e:
         return fail(f"waiting for the app failed ({type(e).__name__}: {e}); nothing changed")
 
-    if previous_rollback_failed(data_dir, backup):
+    if previous_rollback_failed(data_dir, backup, app_dir, log):
         return fail(f"{ROLLBACK_FAILED} on an earlier update: the old files are still in {backup}. "
                     f"Put them back in the app folder by hand and delete that folder, then update again; "
                     f"nothing changed")
@@ -393,7 +437,7 @@ def apply_detail(app_dir: Path, data_dir: Path, version_from: str, version_to: s
                         f"the old files are in {backup}")
         return fail(f"{msg}; still on {version_from}")
 
-    for leftover in (staged, download):
+    for leftover in (staged, download, *sorted((app_dir / ".update").glob(ATTEMPT_MARKER_GLOB))):
         try:
             _remove(leftover)
         except OSError as e:

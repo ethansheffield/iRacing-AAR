@@ -31,7 +31,7 @@ Your database is backed up first to Documents\iRacing AAR\backups (the last 3 ar
 To go back to a backup: close the app and copy a backup file over Documents\iRacing AAR\aar.db.
 If the banner says the update could not be rolled back: close the app, copy everything from the
 .update\backup folder inside the app folder back into the app folder (choose Replace), then
-open the app.
+delete the .update\backup folder and open the app. Updates work again after that.
 To turn checks off, set UPDATE_CHECK = False in settings.
 
 GARAGE 61

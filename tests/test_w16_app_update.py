@@ -357,6 +357,77 @@ def test_install_on_launch_respects_update_check_off(tmp_path):
     assert launched == [] and not (tmp_path / ".update" / "helper.py").exists()
 
 
+def test_install_on_launch_skips_when_another_instance_holds_the_lock(tmp_path):
+    """A second app instance (live watcher pid in watch.lock that is not this process) never starts the
+    helper: it would wait 30 s for the lock and record a failure."""
+    put_cache(tmp_path / "data")
+    put_staged(tmp_path, "2.1.0")
+    (tmp_path / "data" / "watch.lock").write_text("99999", encoding="utf-8")
+    launched = []
+    assert app.install_on_launch(tmp_path, tmp_path / "data", "2.0.0", False,
+                                 launcher=lambda cmd, cwd: launched.append(cmd), alive=lambda pid: True) is False
+    assert launched == [] and not (tmp_path / ".update" / "helper.py").exists()
+    assert not list((tmp_path / ".update").glob("attempted-*"))
+
+
+@pytest.mark.parametrize("content", ["99999", "", "junk", "own"])
+def test_install_on_launch_ignores_stale_or_own_lock(tmp_path, content):
+    """A lock left by a crash or a Windows shutdown (dead or unreadable pid), or one holding this process,
+    does not stop the launch install."""
+    import os
+    put_cache(tmp_path / "data")
+    put_staged(tmp_path, "2.1.0")
+    text = str(os.getpid()) if content == "own" else content
+    (tmp_path / "data" / "watch.lock").write_text(text, encoding="utf-8")
+    launched = []
+    assert app.install_on_launch(tmp_path, tmp_path / "data", "2.0.0", False,
+                                 launcher=lambda cmd, cwd: launched.append(cmd),
+                                 alive=lambda pid: pid == os.getpid()) is True
+    assert len(launched) == 1
+
+
+def test_install_on_launch_writes_attempt_marker_and_does_not_loop(tmp_path):
+    """If the helper fails and cannot write update.json, the next start must not launch it again."""
+    put_cache(tmp_path / "data")
+    put_staged(tmp_path, "2.1.0")
+    launched = []
+    assert app.install_on_launch(tmp_path, tmp_path / "data", "2.0.0", False,
+                                 launcher=lambda cmd, cwd: launched.append(cmd)) is True
+    assert (tmp_path / ".update" / "attempted-2.1.0").is_file()
+    assert pending_required_install(tmp_path, tmp_path / "data", "2.0.0", driving=False) is None
+    assert app.install_on_launch(tmp_path, tmp_path / "data", "2.0.0", False,
+                                 launcher=lambda cmd, cwd: launched.append(cmd)) is False
+    assert len(launched) == 1
+
+
+def test_attempt_marker_for_another_version_does_not_block(tmp_path):
+    put_cache(tmp_path / "data")
+    put_staged(tmp_path, "2.1.0")
+    (tmp_path / ".update" / "attempted-2.0.5").write_text("", encoding="utf-8")
+    assert pending_required_install(tmp_path, tmp_path / "data", "2.0.0", driving=False) == "2.1.0"
+
+
+@pytest.mark.parametrize("dev_copy,windows", [(True, True), (False, False)])
+def test_required_release_not_staged_where_it_can_never_install(tmp_path, dev_copy, windows):
+    if dev_copy:
+        (tmp_path / ".git").mkdir()
+    c = make_core(tmp_path, http=FakeHttp(required=True), windows=windows)
+    c.run_check()
+    st = c.update
+    assert "https://z/zip" not in c.http.calls and not (tmp_path / ".update" / "staged").exists()
+    assert st["required"] is True and st["newer"] is True and not st["error"] and st["busy"] is None
+
+
+def test_helper_command_resolves_relative_paths(tmp_path, monkeypatch):
+    """A relative DATA_DIR resolves against the app's working folder, not against .update in the helper."""
+    monkeypatch.chdir(tmp_path)
+    cmd = helper_command(Path("app"), Path("data"), 42, "2.0.0", "2.1.0")
+    app_abs, data_abs = (tmp_path / "app").resolve(), (tmp_path / "data").resolve()
+    assert cmd[cmd.index("--app") + 1] == str(app_abs)
+    assert cmd[cmd.index("--data") + 1] == str(data_abs)
+    assert cmd[1] == str(app_abs / ".update" / "helper.py")
+
+
 # ---------------------------------------------------------------- one apply at a time
 
 def test_double_apply_starts_one_helper(tmp_path):

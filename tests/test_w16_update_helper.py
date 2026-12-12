@@ -264,11 +264,28 @@ def test_old_backup_that_cannot_be_cleared_changes_nothing(app, staged, data, mo
 
 
 def test_wait_for_exit_times_out_on_lock(tmp_path):
-    lock = _write(tmp_path / "watch.lock")
+    lock = _write(tmp_path / "watch.lock", "456")          # held by a live watcher (pid 456)
     clock = [0.0]
-    ok = uh.wait_for_exit(123, lock, alive=lambda pid: False, sleep=lambda s: clock.__setitem__(0, clock[0] + s),
-                          clock=lambda: clock[0])
+    ok = uh.wait_for_exit(123, lock, alive=lambda pid: pid == 456,
+                          sleep=lambda s: clock.__setitem__(0, clock[0] + s), clock=lambda: clock[0])
     assert ok is False and clock[0] >= 30
+
+
+@pytest.mark.parametrize("content", ["456", "", "garbage"])
+def test_wait_for_exit_ignores_stale_lock(tmp_path, content):
+    """A lock left by a crash or a Windows shutdown (dead pid, empty or unreadable) does not block."""
+    lock = _write(tmp_path / "watch.lock", content)
+    clock = [0.0]
+    ok = uh.wait_for_exit(123, lock, alive=lambda pid: False,
+                          sleep=lambda s: clock.__setitem__(0, clock[0] + s), clock=lambda: clock[0])
+    assert ok is True and clock[0] == 0.0
+
+
+def test_lock_pid_parses_like_the_watcher(tmp_path):
+    assert uh.lock_pid(tmp_path / "missing.lock") == 0
+    assert uh.lock_pid(_write(tmp_path / "a.lock", " 789\n")) == 789
+    assert uh.lock_pid(_write(tmp_path / "b.lock", "")) == 0
+    assert uh.lock_pid(_write(tmp_path / "c.lock", "x1")) == 0
 
 
 def test_wait_for_exit_times_out_on_pid(tmp_path):
@@ -457,3 +474,53 @@ def test_main_bad_arguments_still_relaunches(capsys):
     assert rc == 2
     assert launched == [Path(uh.__file__).resolve().parents[1]]
     assert "bad arguments" in capsys.readouterr().err
+
+
+def _rollback_failed_state(data, version_from="2.0.0"):
+    (data / "update.json").write_text(json.dumps(
+        {"last_result": {"ok": False, "from": version_from, "to": "2.1.0",
+                         "error": "smoke test failed; ROLLBACK FAILED (...)"}}), encoding="utf-8")
+
+
+def test_rollback_failed_self_heals_when_old_version_is_back(app, staged, data):
+    """The friend copied the backup back by hand but left .update/backup: the old version is in place."""
+    _write(app / "aar_lib" / "version.py", 'VERSION = "2.0.0"\n')
+    _write(app / ".update" / "backup" / "aar_lib" / "x.py", "old x copy")
+    _write(app / ".update" / "backup" / "aar.py", "old aar copy")
+    _rollback_failed_state(data)
+    lines = []
+    ok, error = uh.apply_detail(app, data, "2.0.0", "2.1.0", Recorder(), lambda: True, lines.append)
+    assert ok is True and error is None and (app / "new_only.py").exists()
+    assert any("old version 2.0.0 is back" in line for line in lines)
+
+
+def test_rollback_failed_still_refuses_when_other_version_in_place(app, staged, data):
+    _write(app / "aar_lib" / "version.py", 'VERSION = "2.1.0"\n')
+    _write(app / ".update" / "backup" / "aar_lib" / "x.py", "stranded old x")
+    _rollback_failed_state(data)
+    ok, error = uh.apply_detail(app, data, "2.0.0", "2.1.0", Recorder(), lambda: True, lambda m: None)
+    assert ok is False and uh.ROLLBACK_FAILED in error
+    assert (app / ".update" / "backup" / "aar_lib" / "x.py").read_text() == "stranded old x"
+
+
+def test_rollback_failed_still_refuses_when_backup_item_is_missing_from_app(app, staged, data):
+    """version.py is back but an old file exists only in the backup: it is not safe to clear."""
+    _write(app / "aar_lib" / "version.py", 'VERSION = "2.0.0"\n')
+    _write(app / ".update" / "backup" / "only_in_backup.py", "stranded")
+    _rollback_failed_state(data)
+    ok, error = uh.apply_detail(app, data, "2.0.0", "2.1.0", Recorder(), lambda: True, lambda m: None)
+    assert ok is False and uh.ROLLBACK_FAILED in error
+    assert (app / ".update" / "backup" / "only_in_backup.py").exists()
+
+
+def test_success_removes_launch_attempt_markers(app, staged, data):
+    _write(app / ".update" / "attempted-2.1.0", "")
+    _write(app / ".update" / "attempted-2.0.5", "")
+    ok, _ = _apply(app, data)
+    assert ok is True and not list((app / ".update").glob("attempted-*"))
+
+
+def test_failure_keeps_launch_attempt_marker(app, staged, data):
+    _write(app / ".update" / "attempted-2.1.0", "")
+    ok, _ = _apply(app, data, run=Recorder(fail_on="version"))
+    assert ok is False and (app / ".update" / "attempted-2.1.0").exists()
