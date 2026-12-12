@@ -388,3 +388,20 @@ def test_rebuild_fallback_reads_the_matching_segment(tmp_path):
     assert "Race" in next(x for x in inbox.iterdir() if "Export" in x.name).name
     assert len(rc) == 3                                               # 2 race laps of a.ibt + 1 of b.ibt
     assert con.execute("SELECT summary FROM ibt_files WHERE path=?", (str(p),)).fetchone()[0] == marker
+
+
+def test_race_laps_dated_after_practice_when_session_time_resets(tmp_path):
+    from tests.test_w9_ibt import YAML
+    yaml = YAML.replace("   SessionType: Practice\n", "   SessionType: Practice\n - SessionNum: 1\n   SessionType: Race\n")
+    rows = session_rows((40.0, 38.0, 39.0))
+    race = session_rows((41.0, 39.5))
+    for r in race:
+        r["SessionNum"] = 1
+        r["SessionTime"] -= 100.0                       # iRacing starts the race clock at 0
+    p = tmp_path / "x.ibt"
+    write_ibt(p, rows + race, yaml=yaml)
+    f = ibt_import.laps_from_file(p)
+    prac_last = datetime.fromisoformat(f.laps[-1]["started_at"])
+    race_first = datetime.fromisoformat(f.segments[0].laps[0]["started_at"])
+    assert race_first > prac_last
+    assert f.segments[0].laps[0]["lap_time_s"] > 40.9                # lap times still from SessionTime

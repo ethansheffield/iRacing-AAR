@@ -143,6 +143,13 @@ def _laps_from_ibt(t: ibt_mod.IBT, path: str | Path) -> FileLaps:
     sn = ch.get("SessionNum")
     cuts = (np.flatnonzero(sn[1:] != sn[:-1]) + 1).tolist() if sn is not None else []
     bounds = list(zip([0] + cuts, cuts + [len(ch["Lap"])]))
+    # Time since the file started, for lap dates. SessionTime may restart at a session change (the race clock
+    # starts at 0); one sample interval is added across such a cut instead.
+    st = ch["SessionTime"]
+    elapsed = st.astype(float) - float(st[0])
+    for c in cuts:
+        if elapsed[c] < elapsed[c - 1]:
+            elapsed[c:] += elapsed[c - 1] - elapsed[c] + 1.0 / (t.tick_rate or 60)
     for k, (lo, hi) in enumerate(bounds):
         if k == 0:
             seg = out
@@ -150,12 +157,13 @@ def _laps_from_ibt(t: ibt_mod.IBT, path: str | Path) -> FileLaps:
             m = file_meta(t, int(sn[lo]))
             seg = FileLaps(str(path), m["session_key"] or f"{fallback}-{int(sn[lo])}", m)
             out.segments.append(seg)
-        seg.laps = _segment_laps(ch, lo, hi, seg.meta)
+        seg.laps = _segment_laps(ch, lo, hi, seg.meta, elapsed)
     return out
 
 
-def _segment_laps(ch: dict, lo: int, hi: int, meta: dict) -> list[dict]:
-    """Laps of samples lo..hi (one session) of a file. Sample indexes stay file-wide."""
+def _segment_laps(ch: dict, lo: int, hi: int, meta: dict, elapsed) -> list[dict]:
+    """Laps of samples lo..hi (one session) of a file. Sample indexes stay file-wide; elapsed is the time since
+    the file started at each sample (lap dates)."""
     laps: list[dict] = []
     lap, pct, st = ch.get("Lap"), ch.get("LapDistPct"), ch.get("SessionTime")
     surf = ch.get("PlayerTrackSurface")
@@ -200,7 +208,7 @@ def _segment_laps(ch: dict, lo: int, hi: int, meta: dict) -> list[dict]:
         pit_in = on is not None and bool(on[-1] or np.any(~on[:-1] & on[1:]))
         laps.append({
             "lap": int(lap[a]), "lap_time_s": round(lt, 4), "start_idx": a, "end_idx": b,
-            "started_at": (meta["start"] + timedelta(seconds=float(st[a] - st[0]))).isoformat() if meta["start"] else None,
+            "started_at": (meta["start"] + timedelta(seconds=float(elapsed[a]))).isoformat() if meta["start"] else None,
             "clean": not off and not incs and not iracing_invalid, "iracing_invalid": iracing_invalid,
             "pit_out": bool(pit is not None and pit[a]), "start_lap": False,
             "pit_in": pit_in, "sectors": secs,
