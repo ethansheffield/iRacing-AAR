@@ -298,8 +298,14 @@ async function poll(){
   }catch(e){$('state').textContent='App stopped';$('dot').style.background='#9AA6B2'}
 }
 // ---------------------------------------------------------------- updates
-let upd=null,updLater=false,updApplied=false;
-async function loadUpdate(){try{upd=await (await fetch('/api/update')).json()}catch(e){return}renderUpdate()}
+let upd=null,updLater=false,updApplied=false,updInFlight=false,updFrom=null;
+async function loadUpdate(){
+  let u;try{u=await (await fetch('/api/update')).json()}catch(e){return}
+  upd=u;
+  // updApplied means: apply accepted and the server still says applying, or has not answered yet
+  if(updApplied&&updFrom&&u.busy!=='applying'&&(u.apply_error||((u.last_result||{}).at||null)!==updFrom.at||u.current!==updFrom.current))updApplied=false;
+  if(!updInFlight)renderUpdate();
+}
 function updDismissed(at){return store.get('updDismissed',null)===at}
 function updDismiss(){if(upd&&upd.last_result)store.set('updDismissed',upd.last_result.at);renderUpdate()}
 function updLaterClick(){updLater=true;renderUpdate()}
@@ -313,9 +319,11 @@ function versionRow(cur){
 async function updCheck(){try{await post('/api/update/check');toast('Checking for updates')}catch(e){}setTimeout(loadUpdate,3000)}
 async function updApply(){
   const b=$('updApplyBtn');if(b)b.disabled=true;
+  updInFlight=true;updFrom={at:(upd&&upd.last_result?upd.last_result.at:null),current:upd?upd.current:null};
   try{const r=await post('/api/update/apply');
+    updInFlight=false;
     if(r.ok){updApplied=true;renderUpdate();return}
-    toast(esc(r.error||'Update could not start'),false)}catch(e){toast('Update could not start',false)}
+    toast(esc(r.error||'Update could not start'),false)}catch(e){updInFlight=false;toast('Update could not start',false)}
   loadUpdate();
 }
 function renderUpdate(){

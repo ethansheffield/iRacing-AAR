@@ -421,3 +421,9 @@ def test_banner_markup_present():
               "Dev copy: update with git", "Open release page", "ROLLBACK FAILED", "pre-wrap"):
         assert s in html
     assert "—" not in html and "–" not in html
+
+
+def test_banner_applying_state_can_clear():
+    html = (Path(app.__file__).parent / "templates" / "app.html").read_text(encoding="utf-8")
+    assert "u.busy!=='applying'&&(u.apply_error||" in html
+    assert "updInFlight" in html and "updFrom.current" in html
