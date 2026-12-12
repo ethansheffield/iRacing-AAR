@@ -520,7 +520,7 @@ def _ibt_group_for(con, export_file: str) -> list | None:
                 fl = None
         if fl is not None:
             files.append(fl)
-    return sorted(files, key=lambda f: f.meta["start"] or 0) or None
+    return sorted(files, key=ibt_import.start_sort_key) or None
 
 
 def typical_lap_compare(con, cfg: Cfg, s: dict, sess: dict, best_lap: dict, log=print) -> dict | None:

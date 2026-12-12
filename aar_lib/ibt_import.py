@@ -23,7 +23,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -242,6 +242,27 @@ def safe(text: str) -> str:
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(text or "")).replace(" - ", " _ ").strip() or "unknown"
 
 
+_NO_START = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def start_sort_key(f: FileLaps) -> tuple:
+    """Run order of a session's files: by start time, files without one (zeroed header) last."""
+    start = f.meta.get("start")
+    return (start is None, start or _NO_START)
+
+
+def _export_stamp(files: list[FileLaps]) -> str:
+    """Timestamp for the export filename: the first file's start, else its file time (UTC), so the name
+    always parses. A file that is gone falls back to the epoch."""
+    start = files[0].meta.get("start")
+    if start is None:
+        try:
+            start = datetime.fromtimestamp(Path(files[0].path).stat().st_mtime, tz=timezone.utc)
+        except OSError:
+            start = datetime.fromtimestamp(0, tz=timezone.utc)
+    return start.strftime("%Y-%m-%d-%H-%M-%S")
+
+
 def lap_label(t: float) -> str:
     m, s = divmod(t, 60)
     return f"{int(m):02d}.{s:06.3f}"
@@ -251,7 +272,7 @@ def build_group(files: list[FileLaps], driver_name: str, out_dir: str | Path) ->
     """Write one session export and the best lap's telemetry for a group of files from one session."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    files = sorted(files, key=lambda f: f.meta["start"] or 0)
+    files = sorted(files, key=start_sort_key)
     meta = files[0].meta
     key = files[0].session_key
     tag = hashlib.sha1(key.encode()).hexdigest()[:10]
@@ -272,7 +293,7 @@ def build_group(files: list[FileLaps], driver_name: str, out_dir: str | Path) ->
     written: list[Path] = []
     if not rows:
         return written
-    start = meta["start"].strftime("%Y-%m-%d-%H-%M-%S") if meta["start"] else "0000-00-00-00-00-00"
+    start = _export_stamp(files)
     exp = out_dir / f"iRacing - {meta['session_type']} - Export - {start} - {tag}.csv"
     pd.DataFrame(rows).to_csv(exp, index=False)
     written.append(exp)
