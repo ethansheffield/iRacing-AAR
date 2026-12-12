@@ -32,7 +32,7 @@ def _curb_focus():
     from test_w4_coach import row
     rows = [row("C5", me_peak_brake=0.87, ref_peak_brake=0.68, me_min_kph=134, ref_min_kph=167, time_lost_s=1.91,
                 me_coast_m=94, ref_coast_m=34, ref_off_track=True)]
-    focus = coach.pick_focus(coach.corner_flags(rows), set())
+    focus = coach.pick_focus(coach.corner_flags(rows, same_rig=True), set())
     assert any(x.id == "ref_curb_use" for x in focus["fix"]["extra"])
     return focus
 
