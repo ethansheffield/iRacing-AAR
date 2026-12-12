@@ -117,6 +117,13 @@ def _compare_lap(con, cfg: Cfg, lap_row: dict, ref: dict, metrics_only: bool = F
 
 def run(cfg: Cfg, log=print) -> list[Path]:
     con = db.connect(cfg.db_path)
+    try:
+        return _run(con, cfg, log)
+    finally:
+        con.close()
+
+
+def _run(con, cfg: Cfg, log) -> list[Path]:
     _repair_session_files(con, cfg.processed_dir)
     inbox = Path(cfg.inbox_dir)
     files = sorted([*inbox.glob("*.csv"), *inbox.glob("*.csv.gz")]) if inbox.exists() else []

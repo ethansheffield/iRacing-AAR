@@ -97,3 +97,46 @@ def test_missing_session_files_row_is_repaired_on_next_run(tmp_path):
     con.close()
     pipeline.run(cfg, log=quiet)
     assert _export_path(cfg) == (sid, before)
+
+
+# ---------- #29 ----------
+
+def _spy_connect(monkeypatch):
+    opened = []
+    real = db.connect
+
+    def spy(path):
+        con = real(path)
+        opened.append(con)
+        return con
+    monkeypatch.setattr(db, "connect", spy)
+    return opened
+
+
+def _closed(con) -> bool:
+    try:
+        con.execute("SELECT 1")
+    except sqlite3.ProgrammingError:
+        return True
+    return False
+
+
+def test_pipeline_run_closes_connection(tmp_path, monkeypatch):
+    cfg = make_cfg(tmp_path)
+    (Path(cfg.inbox_dir) / EXPORT).write_text(EXPORT_HEAD + EXPORT_BODY)
+    opened = _spy_connect(monkeypatch)
+    pipeline.run(cfg, log=quiet)
+    assert opened and all(_closed(c) for c in opened)
+
+
+def test_pipeline_run_closes_connection_on_error(tmp_path, monkeypatch):
+    cfg = make_cfg(tmp_path)
+    (Path(cfg.inbox_dir) / EXPORT).write_text(EXPORT_HEAD + EXPORT_BODY)
+    opened = _spy_connect(monkeypatch)
+
+    def boom(p):
+        raise RuntimeError("bad name")
+    monkeypatch.setattr(pipeline, "parse_g61_filename", boom)
+    with pytest.raises(RuntimeError):
+        pipeline.run(cfg, log=quiet)
+    assert opened and all(_closed(c) for c in opened)
