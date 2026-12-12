@@ -4,7 +4,7 @@ Created from the app's config.example.py on first run. Edit the values below, th
 Settings missing here fall back to the defaults in config.example.py.
 """
 # ===================== SETTINGS =====================
-MY_DRIVER_NAME = "Ethan Sheffield"
+MY_DRIVER_NAME = ""                 # your name exactly as Garage 61 shows it. The installer asks for it.
 
 # Garage 61 API (personal access token from garage61.net/developer/applications). The installer fills this in.
 G61_TOKEN = ""

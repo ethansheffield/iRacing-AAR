@@ -103,8 +103,13 @@ function Set-Const($name, $value) {
 }
 
 $driver = Get-Const "MY_DRIVER_NAME"
-$newDriver = Read-Host "  Your name exactly as Garage 61 shows it [$driver]"
-if ($newDriver) { $driver = $newDriver; Set-Const "MY_DRIVER_NAME" $driver }
+do {
+    if ($driver) { $newDriver = Read-Host "  Your name exactly as Garage 61 shows it [$driver]" }
+    else { $newDriver = Read-Host "  Your name exactly as Garage 61 shows it" }
+    $newDriver = $newDriver.Trim()
+    if ($newDriver) { $driver = $newDriver; Set-Const "MY_DRIVER_NAME" $driver }
+    elseif (-not $driver) { Say "  A name is needed so the app can tell your Garage 61 laps from others." "Yellow" }
+} while (-not $driver)
 
 $token = Get-Const "G61_TOKEN"
 $keep = $false
