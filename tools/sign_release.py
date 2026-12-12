@@ -1,6 +1,6 @@
 """Sign an iRacing AAR release so the app's updater will install it.
 
-Settings: edit the two constants below.
+Settings: edit the constants below.
 
     python tools/sign_release.py newkey   one time: makes your secret release key and prints the public key
     python tools/sign_release.py sign     each release: signs ZIP_FILE and writes aar-<version>.sig next to it
@@ -15,6 +15,7 @@ import os
 import re
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 # ======================================================================== settings, edit these
@@ -22,6 +23,9 @@ from pathlib import Path
 KEY_FILE = Path.home() / ".aar-release-key" / "release.key"
 # Full path of the release's "Source code (zip)" you downloaded from GitHub, for the sign command.
 ZIP_FILE = ""
+# The commit SHA you pushed and tagged for this release (full, or at least its first 7 characters).
+# sign refuses a zip built from any other commit.
+EXPECTED_COMMIT = ""
 # ========================================================================
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -65,11 +69,37 @@ def _read_seed(key_file: Path) -> bytes:
     return seed
 
 
-def sign_zip(zip_path: Path, key_file: Path) -> tuple[Path, str]:
-    """Sign the files inside zip_path. Writes aar-<version>.sig (hex) next to the zip.
-    Returns (sig file, asset name to upload)."""
+def zip_commit(zip_path: Path) -> str:
+    """The commit SHA GitHub (git archive) writes as the zip comment, lower case; "" when there is none."""
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            comment = zf.comment.decode("ascii", "replace").strip().lower()
+    except (OSError, zipfile.BadZipFile):
+        return ""
+    return comment if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", comment) else ""
+
+
+def check_commit(zip_path: Path, expected_commit: str) -> str:
+    """The zip's commit when it matches expected_commit (full SHA or a prefix of at least 7). Else SystemExit."""
+    expected = (expected_commit or "").strip().lower()
+    if len(expected) < 7 or not re.fullmatch(r"[0-9a-f]+", expected):
+        raise SystemExit("Not signed: set EXPECTED_COMMIT at the top of tools/sign_release.py to the commit SHA you "
+                         "pushed for this release (at least 7 characters).")
+    got = zip_commit(zip_path)
+    if not got:
+        raise SystemExit(f"Not signed: {zip_path} carries no commit SHA in its zip comment. Download the zip from "
+                         f"GitHub (archive/refs/tags/vX.Y.Z.zip) instead of making it yourself.")
+    if not got.startswith(expected):
+        raise SystemExit(f"Not signed: the zip is commit {got}, but EXPECTED_COMMIT is {expected}.")
+    return got
+
+
+def sign_zip(zip_path: Path, key_file: Path, expected_commit: str) -> tuple[Path, str]:
+    """Sign the files inside zip_path when it was built from expected_commit and carries this key.
+    Writes aar-<version>.sig (hex) next to the zip. Returns (sig file, asset name to upload)."""
     zip_path = Path(zip_path)
     seed = _read_seed(key_file)
+    check_commit(zip_path, expected_commit)
     with tempfile.TemporaryDirectory() as tmp:
         top = updater.unpack(zip_path, Path(tmp) / "x")
         version = updater.read_version(top)
@@ -102,7 +132,8 @@ def main(argv: list[str]) -> int:
             if not ZIP_FILE:
                 print("Set ZIP_FILE at the top of tools/sign_release.py to the downloaded release zip first.")
                 return 2
-            out, asset = sign_zip(Path(ZIP_FILE), KEY_FILE)
+            print(f"Zip commit: {zip_commit(Path(ZIP_FILE)) or 'none (not a GitHub source zip)'}")
+            out, asset = sign_zip(Path(ZIP_FILE), KEY_FILE, EXPECTED_COMMIT)
             print(f"Wrote {out}")
             print(f"Upload {asset} to the GitHub release as an asset (drag it onto the release's edit page).")
             return 0

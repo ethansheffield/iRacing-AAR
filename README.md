@@ -128,8 +128,10 @@ Each release:
 3. On GitHub, Releases, Draft a new release from that tag, write the notes friends will see, and Save draft (do not publish yet).
 4. Download the tag's source zip: `https://github.com/ethansheffield/iRacing-AAR/archive/refs/tags/vX.Y.Z.zip`
    (the same files as the release's "Source code (zip)"; the signature covers the files inside, so either zip works).
-5. Set `ZIP_FILE` at the top of `tools/sign_release.py` to that zip's full path and run
-   `python tools/sign_release.py sign`. It writes `aar-X.Y.Z.sig` next to the zip and prints its name.
+5. Set `ZIP_FILE` at the top of `tools/sign_release.py` to that zip's full path, and `EXPECTED_COMMIT` to the commit
+   SHA you pushed and tagged in step 2 (copy it from `git log -1` or the commit page; at least 7 characters). Run
+   `python tools/sign_release.py sign`. It prints the zip's commit and refuses a zip built from any other commit.
+   It writes `aar-X.Y.Z.sig` next to the zip and prints its name.
    It refuses when `RELEASE_PUBLIC_KEY_HEX` in that release's `aar_lib/updater.py` is not your key, because such a
    release would lock friends out of every later update; paste the key it prints, commit and tag again.
 6. Drag `aar-X.Y.Z.sig` onto the draft release's assets box, then Publish. If you publish without it, friends see

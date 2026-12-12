@@ -112,14 +112,19 @@ RELEASE_FILES = {
 }
 
 
+COMMIT = "3f2a9c0d1e4b5a6978877665544332211a0b9c8d"      # git archive puts the commit SHA in the zip comment
+
+
 def make_release_zip(path: Path, top="ethansheffield-iRacing-AAR-abc123", files=None, extra=None,
-                     pub: str | None = "") -> Path:
+                     pub: str | None = "", comment: str | None = COMMIT) -> Path:
     """pub: the RELEASE_PUBLIC_KEY_HEX baked into aar_lib/updater.py inside the zip (None: no updater.py)."""
     files = dict(RELEASE_FILES if files is None else files, **(extra or {}))
     if pub is not None:
         files["aar_lib/updater.py"] = f'"""u"""\nRELEASE_PUBLIC_KEY_HEX = "{pub}"\n'
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w") as z:
+        if comment is not None:
+            z.comment = comment.encode("ascii")
         if top:
             z.writestr(top + "/", "")
         for member, text in files.items():
@@ -137,7 +142,7 @@ def test_sign_release_roundtrip(tmp_path, capsys):
     assert signing.public_key(bytes.fromhex(key.read_text().strip())).hex() == pub_hex
 
     z = make_release_zip(tmp_path / "dl" / "iRacing-AAR-2.2.0.zip", pub=pub_hex)
-    sig_path, asset = sr.sign_zip(z, key)
+    sig_path, asset = sr.sign_zip(z, key, COMMIT)
     assert asset == "aar-2.2.0.sig" and sig_path == z.parent / asset
 
     sig = bytes.fromhex(sig_path.read_text().strip())
@@ -149,7 +154,7 @@ def test_sign_release_roundtrip(tmp_path, capsys):
 
     # the same files under another top folder (GitHub re-zipped) still verify
     z2 = make_release_zip(tmp_path / "dl2" / "other.zip", top="iRacing-AAR-2.2.0", pub=pub_hex)
-    sig2, _ = sr.sign_zip(z2, key)
+    sig2, _ = sr.sign_zip(z2, key, COMMIT[:7])
     assert sig2.read_text().strip() == sig_path.read_text().strip()
 
 
@@ -162,8 +167,10 @@ def test_sign_release_main_commands(tmp_path, capsys, monkeypatch):
     assert pub_hex in capsys.readouterr().out
     z = make_release_zip(tmp_path / "r.zip", pub=pub_hex)
     monkeypatch.setattr(sr, "ZIP_FILE", str(z))
+    monkeypatch.setattr(sr, "EXPECTED_COMMIT", COMMIT[:12])
     assert sr.main(["sign"]) == 0
-    assert "aar-2.2.0.sig" in capsys.readouterr().out and (tmp_path / "aar-2.2.0.sig").is_file()
+    out = capsys.readouterr().out
+    assert COMMIT in out and "aar-2.2.0.sig" in out and (tmp_path / "aar-2.2.0.sig").is_file()
     monkeypatch.setattr(sr, "ZIP_FILE", "")
     assert sr.main(["sign"]) != 0                         # no zip set: clear message, no crash
 
@@ -177,11 +184,49 @@ def test_sign_release_refuses_zip_without_this_key(tmp_path, baked):
         baked = signing.public_key(b"\x05" * 32).hex()
     z = make_release_zip(tmp_path / "dl" / "r.zip", pub=baked)
     with pytest.raises(SystemExit) as e:
-        sr.sign_zip(z, key)
+        sr.sign_zip(z, key, COMMIT)
     assert "RELEASE_PUBLIC_KEY_HEX" in str(e.value) and pub_hex in str(e.value)
     assert not list((tmp_path / "dl").glob("*.sig"))
     ok = make_release_zip(tmp_path / "dl" / "ok.zip", pub=pub_hex.upper())     # case does not matter
-    assert sr.sign_zip(ok, key)[0].is_file()
+    assert sr.sign_zip(ok, key, COMMIT)[0].is_file()
+
+
+@pytest.mark.parametrize("expected,comment", [
+    ("", COMMIT),                                   # EXPECTED_COMMIT not set
+    (COMMIT[:6], COMMIT),                           # prefix too short
+    ("a" * 40, COMMIT),                             # another commit
+    (COMMIT, None),                                 # zip without a commit comment
+    (COMMIT, "hello"),                              # comment that is not a SHA
+])
+def test_sign_release_refuses_unexpected_commit(tmp_path, expected, comment):
+    sr = load_sign_release()
+    key = tmp_path / "release.key"
+    pub_hex = sr.new_key(key)
+    z = make_release_zip(tmp_path / "dl" / "r.zip", pub=pub_hex, comment=comment)
+    with pytest.raises(SystemExit, match="EXPECTED_COMMIT|commit"):
+        sr.sign_zip(z, key, expected)
+    assert not list((tmp_path / "dl").glob("*.sig"))
+
+
+def test_sign_release_accepts_full_sha_or_7_char_prefix(tmp_path):
+    sr = load_sign_release()
+    key = tmp_path / "release.key"
+    z = make_release_zip(tmp_path / "dl" / "r.zip", pub=sr.new_key(key))
+    assert sr.zip_commit(z) == COMMIT
+    for expected in (COMMIT, COMMIT[:7], COMMIT.upper()):
+        assert sr.sign_zip(z, key, expected)[0].is_file()
+
+
+def test_sign_release_main_prints_commit_even_when_refused(tmp_path, capsys, monkeypatch):
+    sr = load_sign_release()
+    key = tmp_path / "release.key"
+    z = make_release_zip(tmp_path / "r.zip", pub=sr.new_key(key))
+    monkeypatch.setattr(sr, "KEY_FILE", key)
+    monkeypatch.setattr(sr, "ZIP_FILE", str(z))
+    monkeypatch.setattr(sr, "EXPECTED_COMMIT", "")
+    assert sr.main(["sign"]) != 0
+    out = capsys.readouterr().out
+    assert COMMIT in out and "EXPECTED_COMMIT" in out and not (tmp_path / "aar-2.2.0.sig").exists()
 
 
 # ---------------------------------------------------------------- 6.3 updater verifies before staging
@@ -411,7 +456,8 @@ def test_release_docs_have_the_signing_steps():
     text = (ROOT / "README.md").read_text(encoding="utf-8")
     section = text.split("## Publishing a release", 1)[1].split("\n## ", 1)[0]
     for s in ("tools/sign_release.py newkey", "tools/sign_release.py sign", "RELEASE_PUBLIC_KEY_HEX",
-              "aar-X.Y.Z.sig", "archive/refs/tags/vX.Y.Z.zip", "This update is not signed"):
+              "aar-X.Y.Z.sig", "archive/refs/tags/vX.Y.Z.zip", "This update is not signed",
+              "EXPECTED_COMMIT"):
         assert s in section, s
     assert "nothing needs uploading" not in section
     assert chr(0x2014) not in section and chr(0x2013) not in section     # no em or en dashes
