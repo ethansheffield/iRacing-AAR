@@ -151,13 +151,16 @@ Use the new version number (three numbers, newer than `VERSION` in `aar_lib/vers
 3. Opens Notepad for the release notes friends will see. Write them, save, close Notepad and press Enter in the
    terminal. Empty notes stop the release. Then it asks `Required update? y/N`.
 4. Commits `aar_lib/version.py` as "Release vX.Y.Z", tags `vX.Y.Z`, pushes main and the tag.
-5. Creates a draft release on GitHub with your notes, downloads the tag's source zip, checks it was built from the
-   commit it just pushed, signs it and uploads `aar-X.Y.Z.sig` to the draft. The zip is deleted afterwards.
+5. Creates a draft release on GitHub with your notes, downloads the source zip of the commit it just pushed (by its
+   SHA), checks the zip was built from that commit, signs it and uploads `aar-X.Y.Z.sig` to the draft with the label
+   `required=yes` or `required=no`. The zip is deleted afterwards.
 6. Shows a summary (version, commit, required, notes, draft link) and asks `Publish now? y/N`. Only `y` publishes.
+   If someone edited the draft's notes so `[required]` no longer matches the signature's label, it refuses to
+   publish; edit the notes back, or delete the draft and run the command again.
    Anything else leaves the draft; publish it later with
    `.\.venv\Scripts\python.exe tools\release.py 2.2.0 --publish` or by clicking Publish release on the draft.
 
-A required release (answer `y` at step 3) puts `[required]` as the first line of the notes (removed from the notes
+Do not type `[required]` in the notes yourself; the command refuses that. A required release (answer `y` at step 3) puts `[required]` as the first line of the notes (removed from the notes
 friends see) and signs it as required. Both are needed: the notes make the app download it right away, the
 signature makes it install without asking the next time the app opens. Use it for database format changes, Garage
 61 API changes that would waste requests, or bugs that write bad data. Not for features. Only the newest release's

@@ -51,6 +51,7 @@ _VERSION = re.compile(r"\d+\.\d+\.\d+")
 _VERSION_LINE = re.compile(rb'^(VERSION\s*=\s*)["\']([^"\']*)["\']', re.M)
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _SHA = re.compile(r"[0-9a-f]{40}")
+_DOCTOR_SUMMARY = re.compile(r"^\d+ pass, \d+ warn, \d+ fail\s*$", re.M)
 
 
 class ReleaseError(Exception):
@@ -258,12 +259,16 @@ def _sig_asset(rel: dict, asset: str) -> dict | None:
 def _create_draft(ctx: Ctx, tag: str, body: str) -> dict:
     resp = _call(ctx, "draft release", "POST", _api(ctx, "releases"), (201,),
                  json={"tag_name": tag, "name": tag, "body": body, "draft": True})
-    return resp.json()
+    rel = resp.json()
+    if not isinstance(rel, dict) or rel.get("draft") is not True:
+        raise ReleaseError(f"GitHub created {tag} but it is not a draft. Check the release on GitHub before "
+                           f"anything else; nothing more was done.")
+    return rel
 
 
-def _download_zipball(ctx: Ctx, tag: str, dest: Path) -> Path:
-    """The tag's source zip. The API answers with a redirect; the token is only sent to api.github.com."""
-    resp = _call(ctx, "source zip", "GET", _api(ctx, f"zipball/{tag}"), (301, 302, 303, 307, 308),
+def _download_zipball(ctx: Ctx, commit: str, dest: Path) -> Path:
+    """The source zip of the release commit (by sha, so a tag moved meanwhile cannot change it). The API answers with a redirect; the token is only sent to api.github.com."""
+    resp = _call(ctx, "source zip", "GET", _api(ctx, f"zipball/{commit}"), (301, 302, 303, 307, 308),
                  allow_redirects=False)
     location = (resp.headers or {}).get("Location") or ""
     if not location.lower().startswith("https://"):
@@ -274,10 +279,14 @@ def _download_zipball(ctx: Ctx, tag: str, dest: Path) -> Path:
         raise ReleaseError(f"Source zip {e}") from None
 
 
-def _upload_sig(ctx: Ctx, rel: dict, sig_path: Path, asset: str) -> None:
+def _label(required: bool) -> str:
+    return "required=yes" if required else "required=no"
+
+
+def _upload_sig(ctx: Ctx, rel: dict, sig_path: Path, asset: str, required: bool) -> None:
     base = re.sub(r"\{[^}]*\}$", "", rel.get("upload_url") or "")
     _check_url(base, UPLOAD_HOST)
-    _call(ctx, "signature upload", "POST", base, (201,), host=UPLOAD_HOST, params={"name": asset},
+    _call(ctx, "signature upload", "POST", base, (201,), host=UPLOAD_HOST, params={"name": asset, "label": _label(required)},
           headers={"Content-Type": "application/octet-stream"}, data=Path(sig_path).read_bytes())
 
 
@@ -285,7 +294,7 @@ def _sign_and_upload(ctx: Ctx, rel: dict, tag: str, version: str, commit: str, r
     asset = f"aar-{version}.sig"
     ctx.say(f"Downloading the source zip of {tag} and signing it{' as required' if required else ''}...")
     with tempfile.TemporaryDirectory(dir=ctx.work_dir) as tmp:
-        zip_path = _download_zipball(ctx, tag, Path(tmp) / f"aar-{version}-source.zip")
+        zip_path = _download_zipball(ctx, commit, Path(tmp) / f"aar-{version}-source.zip")
         try:
             sig_path, name = sign_release.sign_zip(zip_path, ctx.key_file, commit, required)
         except SystemExit as e:
@@ -294,7 +303,7 @@ def _sign_and_upload(ctx: Ctx, rel: dict, tag: str, version: str, commit: str, r
             raise ReleaseError(f"Could not read the source zip: {e}") from None
         if name != asset:
             raise ReleaseError(f"The source zip of {tag} says version {name[4:-4]}, not {version}")
-        _upload_sig(ctx, rel, sig_path, asset)
+        _upload_sig(ctx, rel, sig_path, asset, required)
     ctx.say(f"Uploaded {asset}.")
 
 
@@ -316,6 +325,16 @@ def _summary_and_publish(ctx: Ctx, rel: dict, version: str, commit: str) -> int:
     if not a or a.get("state", "uploaded") != "uploaded":
         raise ReleaseError(f"The draft for v{version} has no uploaded {asset}. Run without --publish to sign it.")
     info = updater.release_info(rel) or {"notes": rel.get("body") or "", "required": False}
+    label = a.get("label") or ""
+    if label not in (_label(True), _label(False)):
+        ctx.say(f"Warning: {asset} has no label saying how it was signed (an older draft); going by the notes, "
+                f"which say {'required' if info['required'] else 'not required'}.")
+    elif (label == _label(True)) != bool(info["required"]):
+        signed = "required" if label == _label(True) else "not required"
+        body = "required" if info["required"] else "not required"
+        raise ReleaseError(f"The signature was signed as {signed}, but the draft's notes now say {body} "
+                           f"({updater.MARKER} at the top or not). Not published. Edit the notes on GitHub back to "
+                           f"match, or delete the draft and run the release command again.")
     ctx.say("")
     ctx.say(f"Release v{version}")
     ctx.say(f"  Commit:   {commit or 'unknown'}")
@@ -338,6 +357,9 @@ def _ask_notes(ctx: Ctx) -> tuple[str, bool]:
     notes = (ctx.read_notes() or "").strip()
     if not notes:
         raise ReleaseError("The release notes are empty, so nothing was released.")
+    if notes.splitlines()[0].strip() == updater.MARKER:
+        raise ReleaseError(f"Do not write {updater.MARKER} in the notes yourself; answer y to the "
+                           f"'Required update?' question instead. Nothing was released.")
     required = (ctx.ask("Required update? y/N ") or "").strip().lower() == "y"
     return notes, required
 
@@ -378,6 +400,15 @@ def _prechecks(ctx: Ctx, version: str, tag: str) -> tuple[bool, str, str, str]:
     return not release_commit, head, local, remote
 
 
+def _release_committed(ctx: Ctx, tag: str) -> bool:
+    """True when HEAD already is the release commit (Ctrl+C right after git commit): version.py stays as committed."""
+    try:
+        rc, out = ctx.run(["git", "log", "-1", "--format=%s", "HEAD"])
+    except BaseException:
+        return False
+    return rc == 0 and (out or "").strip() == f"Release {tag}"
+
+
 def _run_tests(ctx: Ctx) -> None:
     ctx.say("Running the tests (pytest), this takes a moment...")
     rc, out = ctx.run([ctx.python, "-m", "pytest", "-q"])
@@ -388,6 +419,10 @@ def _run_tests(ctx: Ctx) -> None:
     bad = _doctor_problems(out)
     if bad:
         raise ReleaseError("doctor --offline has FAIL lines, nothing was released:\n" + "\n".join(bad))
+    has_fail = any(line.startswith("FAIL") for line in (out or "").splitlines())
+    if not _DOCTOR_SUMMARY.search(out or "") or (rc != 0 and not has_fail):
+        raise ReleaseError(f"doctor --offline did not finish normally (exit code {rc}), nothing was released:\n"
+                           f"{_tail(out)}")
 
 
 def release(version: str, ctx: Ctx, publish_only: bool = False) -> int:
@@ -418,7 +453,8 @@ def release(version: str, ctx: Ctx, publish_only: bool = False) -> int:
             notes, required = _ask_notes(ctx) if rel is None else (None, None)
             _git(ctx, "commit", "-m", f"Release {tag}", "--", "aar_lib/version.py", what="commit")
         except BaseException:
-            (Path(ctx.root) / "aar_lib" / "version.py").write_bytes(original)
+            if not _release_committed(ctx, tag):
+                (Path(ctx.root) / "aar_lib" / "version.py").write_bytes(original)
             raise
         head = _git(ctx, "rev-parse", "HEAD", what="rev-parse").strip().lower()
         ctx.say(f"Committed Release {tag} ({head}).")

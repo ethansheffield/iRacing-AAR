@@ -67,6 +67,7 @@ class FakeGit:
         self.doctor_rc = 0
         self.fail_on = None
         self.committed_version = None
+        self.interrupt_after_commit = False
 
     def __call__(self, args):
         a = list(args)
@@ -109,6 +110,8 @@ class FakeGit:
             self.committed_version = (self.root / "aar_lib" / "version.py").read_bytes()
             self.events.append("commit")
             self.head, self.subject, self.ahead = NEW_SHA, "Release v2.2.0", self.ahead + 1
+            if self.interrupt_after_commit:
+                raise KeyboardInterrupt
             return 0, ""
         if g == ["tag", "v2.2.0"]:
             self.events.append("tag")
@@ -135,6 +138,7 @@ class FakeGitHub:
         self.raise_with_token = False
         self.error_body_with_token = False
         self.uploaded = []
+        self.create_draft_flag = None
 
     def _zip_bytes(self):
         path = make_zip(self.tmp, top="ethansheffield-iRacing-AAR-bbbbbbb", version="2.2.0",
@@ -157,11 +161,12 @@ class FakeGitHub:
             self.events.append("create draft")
             rid = len(self.releases) + 1
             rel = {"id": rid, "tag_name": json["tag_name"], "name": json["name"], "body": json["body"],
-                   "draft": json["draft"], "html_url": f"https://github.com/{REPO}/releases/tag/untagged-{rid}",
+                   "draft": json["draft"] if self.create_draft_flag is None else self.create_draft_flag,
+                   "html_url": f"https://github.com/{REPO}/releases/tag/untagged-{rid}",
                    "upload_url": self.upload_base.format(id=rid), "assets": []}
             self.releases.append(rel)
             return Resp(201, dict(rel))
-        if method == "GET" and url == f"{API}/zipball/v2.2.0":
+        if method == "GET" and url == f"{API}/zipball/{self.git.remote_tags.get('v2.2.0')}":
             assert allow_redirects is False
             self.events.append("zipball")
             return Resp(302, headers={"Location": CODELOAD})
@@ -173,7 +178,8 @@ class FakeGitHub:
             self.uploaded.append((params, data, dict(headers or {})))
             rid = int(url.split("/releases/")[1].split("/")[0])
             rel = next(r for r in self.releases if r["id"] == rid)
-            asset = {"name": params["name"], "state": "uploaded", "browser_download_url": "https://x/" + params["name"]}
+            asset = {"name": params["name"], "label": params.get("label"), "state": "uploaded",
+                     "browser_download_url": "https://x/" + params["name"]}
             rel["assets"].append(asset)
             return Resp(201, asset)
         if method == "PATCH" and url.startswith(f"{API}/releases/"):
@@ -323,7 +329,7 @@ def test_happy_path_in_order(env):
     assert rel["body"] == env.notes.strip()
     assert updater.release_info(rel)["required"] is False
     params, data, headers = env.gh.uploaded[0]
-    assert params == {"name": "aar-2.2.0.sig"}
+    assert params == {"name": "aar-2.2.0.sig", "label": "required=no"}
     assert headers["Content-Type"] == "application/octet-stream"
     assert list(env.work.iterdir()) == []          # downloaded zip and sig deleted
     assert any("Required update" in p for p in env.prompts) and any("Publish now" in p for p in env.prompts)
@@ -586,3 +592,80 @@ def test_notes_via_editor_waits_for_enter_and_reads_file(R):
 def test_real_runner_reports_missing_program(R, tmp_path):
     rc, out = R._real_run(tmp_path)(["definitely-not-a-program-aar"])
     assert rc != 0 and "definitely-not-a-program-aar" in out
+
+
+# ------------------------------------------------------------------ review fixes
+
+def test_doctor_crash_without_fail_line_stops(env):
+    env.git.doctor_rc = 1
+    env.git.doctor_out = "Traceback (most recent call last):\n  File aar.py\nImportError: boom\n"
+    stops(env, "doctor")
+
+
+def test_doctor_without_summary_line_stops(env):
+    env.git.doctor_rc = 0
+    env.git.doctor_out = "PASS  Python               3.11\n"
+    stops(env, "doctor")
+
+
+def test_notes_starting_with_marker_refused(env):
+    env.notes = "\n  [required]  \nBig fix"
+    stops(env, "Required update")
+
+
+def test_sig_label_records_required(env):
+    env.answers = ["y", "n"]
+    env.release()
+    assert env.gh.uploaded[0][0] == {"name": "aar-2.2.0.sig", "label": "required=yes"}
+
+
+def test_publish_refused_when_body_and_label_differ(env):
+    env.answers = ["n", "n"]
+    env.release()
+    env.gh.releases[0]["body"] = "[required]\n\n" + env.gh.releases[0]["body"]
+    env.events.clear()
+    env.answers = ["y"]
+    with pytest.raises(env.R.ReleaseError, match="signed as not required"):
+        env.release(publish_only=True)
+    with pytest.raises(env.R.ReleaseError, match="signed as not required"):
+        env.release()
+    assert "publish" not in env.events and env.gh.releases[0]["draft"] is True
+
+
+def test_old_draft_without_label_warns_and_uses_body(env):
+    env.answers = ["n", "n"]
+    env.release()
+    env.gh.releases[0]["assets"][0]["label"] = None
+    env.said.clear()
+    env.answers = ["y"]
+    assert env.release(publish_only=True) == 0
+    assert any("no label" in line for line in env.said)
+    assert env.gh.releases[0]["draft"] is False
+
+
+def test_created_release_not_draft_stops(env):
+    env.gh.create_draft_flag = False
+    env.answers = ["n", "n"]
+    with pytest.raises(env.R.ReleaseError, match="not a draft"):
+        env.release()
+    assert "upload" not in env.events and "publish" not in env.events
+
+
+def test_zipball_downloaded_by_commit_sha(env):
+    env.answers = ["n", "n"]
+    env.release()
+    urls = [c[1] for c in env.gh.calls]
+    assert f"{API}/zipball/{NEW_SHA}" in urls and f"{API}/zipball/v2.2.0" not in urls
+
+
+def test_interrupt_after_commit_keeps_version_file(env):
+    env.git.interrupt_after_commit = True
+    with pytest.raises(KeyboardInterrupt):
+        env.release()
+    assert b'VERSION = "2.2.0"' in env.version_file()
+
+
+def test_doctor_nonzero_exit_without_fail_line_stops(env):
+    env.git.doctor_rc = 1
+    env.git.doctor_out = "PASS  Python               3.11\n\n1 pass, 0 warn, 0 fail\nTraceback: crashed on exit\n"
+    stops(env, "doctor")
