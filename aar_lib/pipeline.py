@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import sqlite3
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -129,6 +130,9 @@ def run(cfg: Cfg, log=print) -> list[Path]:
     for m in sorted(laps, key=lambda m: is_own_lap(m, cfg.my_driver_name)):
         try:
             _ingest_lap(con, cfg, m, touched_sessions, combos_with_new_ref, log)
+        except sqlite3.Error as e:          # database busy or locked: keep the lap in the inbox for the next run
+            again = " Tried again next run." if Path(m["path"]).exists() else ""
+            log(f"Skipped {Path(m['path']).name} for now: {e}.{again}")
         except Exception as e:
             if Path(m["path"]).exists():
                 _move(Path(m["path"]), str(Path(cfg.processed_dir).parent / "failed"))
@@ -192,9 +196,15 @@ def _ingest_lap(con, cfg: Cfg, m: dict, touched_sessions: set, combos_with_new_r
     if tagged and tagged["car"] and tagged["track"]:
         m = m | {"car": tagged["car"], "track": tagged["track"],
                  "combo": f"{slug(tagged['car'])}__{slug(tagged['track'])}"}
-    moved = _move(Path(m["path"]), cfg.processed_dir)
     was_known = db.lap_known(con, m["lap_id"])
-    db.upsert_lap(con, m, is_own=own, source_file=str(moved))
+    src = Path(m["path"])
+    moved = _move(src, cfg.processed_dir)
+    try:
+        db.upsert_lap(con, m, is_own=own, source_file=str(moved))
+    except Exception:
+        con.rollback()
+        shutil.move(str(moved), str(src))      # no DB row: the file goes back to the inbox, never lost in processed/
+        raise
     if own:
         sid = None
         if tagged:
