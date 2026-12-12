@@ -161,3 +161,11 @@ def test_report_title_has_lights(tmp_path):
     assert '<span class="brand"><span class="mk sm on" aria-hidden="true">' + LIGHTS4 + "</span>AAR</span>" in html
     assert ".mk{" in html and "#FFAE00" in html
     assert "@keyframes" not in html.split("</style>", 1)[0].split(".mk{", 1)[1]   # reports stay still
+
+
+def test_failed_build_does_not_leave_a_row_sweeping():
+    html = _app_html()
+    fn = html[html.index("async function rebuild(id)"):]
+    fn = fn[:fn.index("\n")]
+    assert "else{toast(r.error||'Could not build that report',false);loadSessions()}" in fn
+    assert "catch(e){toast('Could not build that report',false);loadSessions()}" in fn

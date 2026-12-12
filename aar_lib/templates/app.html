@@ -501,7 +501,7 @@ async function openReport(name,id){
     $('vPrev').onclick=()=>m.prev&&openSession(m.prev);$('vNext').onclick=()=>m.next&&openSession(m.next);}
 }
 function closeReport(){$('viewer').classList.remove('on');$('main').classList.remove('locked');$('frame').src='about:blank';currentId=null}
-async function rebuild(id){toast('Building report...');const r=await post('/api/rerender',{id:+id});if(r.report){const row=sessionsCache.find(x=>x.id===+id);if(row)row.report=r.report;openReport(r.report,+id);loadSessions()}else toast(r.error||'Could not build that report',false)}
+async function rebuild(id){toast('Building report...');let r;try{r=await post('/api/rerender',{id:+id})}catch(e){toast('Could not build that report',false);loadSessions();return}if(r.report){const row=sessionsCache.find(x=>x.id===+id);if(row)row.report=r.report;openReport(r.report,+id);loadSessions()}else{toast(r.error||'Could not build that report',false);loadSessions()}}
 
 // ---------------------------------------------------------------- cars and tracks
 const C={car:store.get('cCar',''),q:'',recent:store.get('cRecent',true),noref:false,open:new Set(store.get('cOpen',[]))};
