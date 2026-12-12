@@ -59,3 +59,43 @@ def test_ibt_group_for_mixed_none_start(tmp_path):
     exp = next(x for x in out if "Export" in x.name)
     group = pipeline._ibt_group_for(con, exp.name)
     assert group is not None and [len(g.laps) for g in group] == [2, 3]
+
+
+# ---------------------------------------------------------------- #11 rebuild after a .ibt was deleted
+
+def test_rebuild_keeps_runs_of_deleted_files(tmp_path):
+    p1, p2 = tmp_path / "a.ibt", tmp_path / "b.ibt"
+    write_ibt(p1, session_rows((40.0, 38.0, 39.0)))
+    write_ibt(p2, session_rows((37.5, 39.0)))
+    os.utime(p2, (p1.stat().st_mtime + 60,) * 2)
+    con = db.connect(":memory:")
+    inbox = tmp_path / "inbox"
+    ibt_sync.import_files(con, [p1, p2], inbox_dir=str(inbox), driver_name="Me", log=_quiet)
+    for x in inbox.iterdir():
+        x.unlink()
+    p1.unlink()                                       # pruned telemetry folder
+    ibt_sync.import_files(con, [p2], inbox_dir=str(inbox), driver_name="Me", log=_quiet)   # rebuild
+    exp = next(x for x in inbox.iterdir() if "Export" in x.name)
+    d = pd.read_csv(exp)
+    assert sorted(set(d.Run)) == [1, 2] and len(d) == 5
+    lapf = next(x for x in inbox.iterdir() if x.name.endswith(".csv.gz"))
+    assert lapf.name.split(" - ")[-1].split("R")[1].startswith("2L1")      # best lap still run 2, lap 1
+    group = pipeline._ibt_group_for(con, exp.name)
+    assert [len(g.laps) for g in group] == [3, 2]
+
+
+def test_rebuild_skips_best_lap_file_when_its_ibt_is_gone(tmp_path):
+    p1, p2 = tmp_path / "a.ibt", tmp_path / "b.ibt"
+    write_ibt(p1, session_rows((37.0, 38.0, 39.0)))   # best lap lives in the file that gets deleted
+    write_ibt(p2, session_rows((37.5, 39.0)))
+    os.utime(p2, (p1.stat().st_mtime + 60,) * 2)
+    con = db.connect(":memory:")
+    inbox = tmp_path / "inbox"
+    ibt_sync.import_files(con, [p1, p2], inbox_dir=str(inbox), driver_name="Me", log=_quiet)
+    for x in inbox.iterdir():
+        x.unlink()
+    p1.unlink()
+    ibt_sync.import_files(con, [p2], inbox_dir=str(inbox), driver_name="Me", log=_quiet)
+    names = [x.name for x in inbox.iterdir()]
+    assert any("Export" in n for n in names)
+    assert not any(n.endswith(".csv.gz") for n in names)     # its telemetry was already written the first time

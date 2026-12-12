@@ -117,10 +117,11 @@ def import_files(con, files: list[Path], *, inbox_dir: str, driver_name: str, lo
             path = r["path"]
             if path in fresh:
                 group.append(fresh[path])
-            elif Path(path).exists():
-                # earlier files of the same session come from the stored summary, not from the .ibt itself
+            else:
+                # earlier files of the same session come from the stored summary, not from the .ibt itself, so a
+                # run stays in the session (and keeps its run number) after its .ibt was deleted
                 fl = ibt_import.summary_from_json(path, r["summary"])
-                if fl is None:
+                if fl is None and Path(path).exists():
                     try:
                         fl = ibt_import.laps_from_file(path)
                         con.execute("UPDATE ibt_files SET summary=? WHERE path=?",

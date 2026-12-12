@@ -303,8 +303,11 @@ def build_group(files: list[FileLaps], driver_name: str, out_dir: str | Path) ->
              if not l["pit_in"] and not l["pit_out"] and not l.get("start_lap")]
     clean = [c for c in cands if c[1]["clean"]]
     pool = clean or cands
-    if pool:
-        f, l = min(pool, key=lambda c: c[1]["lap_time_s"])
+    best = min(pool, key=lambda c: c[1]["lap_time_s"]) if pool else None
+    # The best lap's .ibt may have been deleted after it was first read: its telemetry was written then, and a
+    # slower lap must not be saved in its place.
+    if best and Path(best[0].path).exists():
+        f, l = best
         t = ibt_mod.read(f.path)                       # only the best lap's rows are read
         try:
             df = lap_frame(t, l["start_idx"], l["end_idx"])
