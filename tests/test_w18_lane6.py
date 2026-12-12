@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from aar_lib import signing
+from aar_lib import update_helper as uh
 
 # RFC 8032 section 7.1, TEST 1 to 3: (secret seed, public key, message, signature), all hex.
 RFC8032_VECTORS = [
@@ -295,3 +296,91 @@ def test_banner_shows_why_a_required_update_was_not_staged():
     html = (ROOT / "aar_lib" / "templates" / "app.html").read_text(encoding="utf-8")
     assert "(u.apply_error||(u.required&&!u.staged&&u.error))" in html
     assert "esc(u.apply_error||u.error)" in html
+
+
+# ---------------------------------------------------------------- 6.4 pinned packages, rollback restores them (#31)
+
+import re
+
+from tests.test_w16_update_helper import Recorder, _apply, _write, app, data, staged  # noqa: F401  fixtures
+
+PINS = {"jinja2": "3.1.6", "numpy": "2.5.5", "pandas": "3.1.2", "pillow": "13.0.0", "pyirsdk": "1.3.7",
+        "pytest": "9.2.0", "pyyaml": "6.0.4", "requests": "2.34.2", "scipy": "1.18.1"}
+
+
+def test_requirements_all_pinned():
+    lines = [l.strip() for l in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()]
+    lines = [l for l in lines if l and not l.startswith("#")]
+    got = {}
+    for line in lines:
+        m = re.match(r"^([A-Za-z0-9_.-]+)==([0-9][0-9A-Za-z.]*)\s*(;.*)?$", line)
+        assert m, f"not pinned with ==: {line}"
+        got[m.group(1).lower()] = m.group(2)
+        if m.group(1).lower() == "pyirsdk":
+            assert m.group(3) and 'sys_platform == "win32"' in m.group(3)      # marker kept
+    assert got == PINS
+
+
+class FileRecorder(Recorder):
+    """Recorder that also keeps what <app>/requirements.txt held at each pip call."""
+
+    def __init__(self, app_dir, **kw):
+        super().__init__(**kw)
+        self.app_dir = app_dir
+        self.pip_reqs = []
+
+    def __call__(self, args):
+        if "pip" in args:
+            self.pip_reqs.append((self.app_dir / "requirements.txt").read_text(encoding="utf-8"))
+        return super().__call__(args)
+
+
+def test_rollback_reinstalls_restored_requirements(app, staged, data):
+    _write(staged / "requirements.txt", "requests==2.34.2\nnumpy==2.5.5\n")
+    run = FileRecorder(app, version="2.0.0")                    # smoke test fails after pip upgraded packages
+    ok, lines = _apply(app, data, run=run)
+    assert ok is False and (app / "old_only.py").exists() and not (app / "new_only.py").exists()
+    pip = [c for c in run.calls if "pip" in c]
+    assert len(pip) == 2
+    assert pip[1][1:] == ["-m", "pip", "install", "-r", "requirements.txt", "--quiet"]
+    assert run.pip_reqs == ["requests==2.34.2\nnumpy==2.5.5\n", "requests\n"]   # second run: the restored file
+    assert any("old packages" in l for l in lines)
+
+
+def test_rollback_after_failed_pip_reinstalls_old_requirements(app, staged, data):
+    _write(staged / "requirements.txt", "requests==2.34.2\nnumpy==2.5.5\n")
+    run = FileRecorder(app)
+    run.fail_on = None
+    first = {"done": False}
+
+    def flaky(args):
+        if "pip" in args and not first["done"]:
+            first["done"] = True
+            run.calls.append(list(args))
+            run.pip_reqs.append((app / "requirements.txt").read_text(encoding="utf-8"))
+            return 1, ""                                         # pip half upgraded, then failed
+        return run(args)
+    ok, _ = _apply(app, data, run=flaky)
+    assert ok is False and (app / "old_only.py").exists()
+    assert run.pip_reqs == ["requests==2.34.2\nnumpy==2.5.5\n", "requests\n"]
+
+
+def test_rollback_without_requirements_change_runs_no_pip(app, staged, data):
+    run = Recorder(version="2.0.0")
+    ok, _ = _apply(app, data, run=run)
+    assert ok is False and not any("pip" in c for c in run.calls)
+
+
+def test_rollback_pip_failure_is_reported_but_code_stays_restored(app, staged, data):
+    _write(staged / "requirements.txt", "requests==2.34.2\nnumpy==2.5.5\n")
+    calls = []
+
+    def run(args):
+        calls.append(list(args))
+        if "pip" in args:
+            return (0, "") if len([c for c in calls if "pip" in c]) == 1 else (1, "")
+        return 0, "2.0.0\n"                                      # wrong version: roll back
+    lines = []
+    ok, error = uh.apply_detail(app, data, "2.0.0", "2.1.0", run, lambda: True, lines.append)
+    assert ok is False and (app / "old_only.py").exists() and not (app / "new_only.py").exists()
+    assert "still on 2.0.0" in error and "old packages" in error and uh.ROLLBACK_FAILED not in error
