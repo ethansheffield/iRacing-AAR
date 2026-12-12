@@ -136,6 +136,14 @@ def lockup_starts(speed, lf_speed, rf_speed, brake, min_len: int = MIN_EVENT_SAM
     return _events(lockup_mask(speed, lf_speed, rf_speed, brake), min_len)
 
 
+WHEEL_CORNER_GAP = 0.05           # a lockup or wheelspin belongs to a corner within 5% of the lap
+
+
+def corner_at(corners: list[dict], pct: float) -> dict | None:
+    """The corner a wheel event at pct belongs to (nearest, across start/finish), else None."""
+    return stability.nearest_corner(corners, pct, WHEEL_CORNER_GAP)
+
+
 def wheel_flags(own_df, corners: list[dict]) -> list[Flag]:
     """Lockups and wheelspin from wheel speeds. Own laps only (reference CSVs lack wheel speeds)."""
     need = {"LFspeed", "RFspeed", "LRspeed", "RRspeed", "Speed", "Brake", "Throttle", "LapDistPct"}
@@ -147,15 +155,10 @@ def wheel_flags(own_df, corners: list[dict]) -> list[Flag]:
     lock = lockup_mask(v, own_df["LFspeed"].to_numpy(), own_df["RFspeed"].to_numpy(), own_df["Brake"].to_numpy())
     spin = fast & (own_df["Throttle"].to_numpy() > WHEELSPIN_THROTTLE) & (rear > v * WHEELSPIN_RATIO)
     pct = own_df["LapDistPct"].to_numpy()
-
-    def corner_at(p):
-        best = min(corners, key=lambda c: abs(c["lap_pct"] - p), default=None)
-        return best if best and abs(best["lap_pct"] - p) < 0.05 else None
-
     out = []
     for kind, mask, verb in (("lockup", lock, "Front lockup"), ("wheelspin", spin, "Rear wheelspin")):
         for s in _events(mask, stability.min_samples(MIN_EVENT_SAMPLES, stability.sample_rate_hz(own_df))):
-            row = corner_at(pct[s])
+            row = corner_at(corners, pct[s])
             name = row["name"] if row else None
             lab = (row.get("label") or name) if row else None
             e = {"lap_pct": round(float(pct[s]) * 100), "corner": name}

@@ -111,3 +111,23 @@ def test_coach_event_duration_at_360hz():
     assert [f.id for f in coach.wheel_flags(_lockup_lap(360, 18), [])] == []
     assert [f.id for f in coach.wheel_flags(_lockup_lap(360, 40), [])] == ["lockup"]
     assert [f.id for f in coach.wheel_flags(_lockup_lap(60, 18), [])] == ["lockup"]
+
+
+# ---------------------------------------------------------------- #17 corner lookup wraps start/finish
+
+def test_attach_corners_wraps_start_finish():
+    corners = [{"name": "T1", "lap_pct": 0.01}, {"name": "T5", "lap_pct": 0.5}]
+    ev = stability.attach_corners([{"lap_pct": 0.995}, {"lap_pct": 0.2}], corners)
+    assert ev[0]["corner"] == "T1" and ev[1]["corner"] is None
+
+
+def test_corner_at_wraps():
+    corners = [{"name": "T1", "lap_pct": 0.01}, {"name": "T9", "lap_pct": 0.9}]
+    assert coach.corner_at(corners, 0.995)["name"] == "T1"
+    assert coach.corner_at(corners, 0.92)["name"] == "T9"
+    assert coach.corner_at(corners, 0.5) is None
+    # the lockup flag itself names the corner over the line
+    lap = _lockup_lap(60, 18)
+    lap["LapDistPct"] = (np.arange(len(lap)) / len(lap) + 0.86) % 1.0     # the lockup starts at 99.9%
+    flags = coach.wheel_flags(lap, [{"name": "T1", "lap_pct": 0.01}])
+    assert [(f.id, f.corner) for f in flags] == [("lockup", "T1")]

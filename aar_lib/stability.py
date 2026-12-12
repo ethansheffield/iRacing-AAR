@@ -70,10 +70,22 @@ def countersteer_events(d: pd.DataFrame) -> list[dict]:
     return events
 
 
+def lap_gap(a: float, b: float) -> float:
+    """Distance between two LapDistPct values (0..1) the short way round, so 99.5% and 1% are 1.5% apart (#17)."""
+    d = abs(float(a) - float(b)) % 1.0
+    return min(d, 1.0 - d)
+
+
+def nearest_corner(corners: list[dict], pct: float, max_gap: float) -> dict | None:
+    """The corner whose lap_pct is nearest pct across start/finish, when within max_gap (inclusive); else None."""
+    best = min(corners or [], key=lambda c: lap_gap(c["lap_pct"], pct), default=None)
+    return best if best is not None and lap_gap(best["lap_pct"], pct) <= max_gap else None
+
+
 def attach_corners(events: list[dict], corners: list[dict], max_gap: float = 0.04) -> list[dict]:
     for e in events:
-        best = min(corners, key=lambda c: abs(c["lap_pct"] - e["lap_pct"]), default=None)
-        near = best and abs(best["lap_pct"] - e["lap_pct"]) <= max_gap
+        best = nearest_corner(corners, e["lap_pct"], max_gap)
+        near = best is not None
         e["corner"] = best["name"] if near else None
         e["label"] = (best.get("label") or best["name"]) if near else None     # for text; "corner" stays the key
     return events
