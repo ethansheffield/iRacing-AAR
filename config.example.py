@@ -52,4 +52,9 @@ OLLAMA_TIMEOUT_S = 60
 # Updates
 UPDATE_CHECK = True             # look for new releases on GitHub (at most once a day)
 UPDATE_REPO = "ethansheffield/iRacing-AAR"   # GitHub repo that publishes releases
+
+# Releases (only for whoever publishes releases; friends leave this empty).
+# GitHub fine-grained token used by tools/release.py: only this repository, permission Contents read and write.
+# Never commit it or share it. This config.py lives outside the app folder and config.py is gitignored.
+GITHUB_RELEASE_TOKEN = ""
 # ==================================================
