@@ -732,6 +732,38 @@ def install_on_launch(app_dir: Path, data_dir: Path, current: str, driving: bool
 
 # ---------------------------------------------------------------- HTTP
 
+_LOCAL_HOSTS = ("127.0.0.1", "localhost")
+
+
+def request_allowed(method: str, path: str, headers, port: int) -> bool:
+    """False for requests a browser made on behalf of another site (issue 32).
+
+    Host must be this server's own address, which stops DNS rebinding. A browser Origin, when sent, must be this
+    server. For the API and every POST, Sec-Fetch-Site must not say the request came from another site (an
+    <img> or form on a web page). Plain clients without browser headers, like the tests, still get through.
+    """
+    own = {f"{h}:{port}" for h in _LOCAL_HOSTS}
+    if (headers.get("Host") or "").strip().lower() not in own:
+        return False
+    origin = headers.get("Origin")
+    if origin is not None and origin.strip().lower() not in {f"http://{h}" for h in own}:
+        return False
+    if method == "POST" or path.startswith("/api/"):
+        if (headers.get("Sec-Fetch-Site") or "same-origin").strip().lower() not in ("same-origin", "none"):
+            return False
+    return True
+
+
+def open_local(what: str, target: str, platform: str = sys.platform, popen=subprocess.Popen, startfile=None) -> None:
+    """Open a settings file, folder or log for the friend (Windows only). The settings file goes to Notepad:
+    the default action for a .py file can run it with Python instead of opening it (issue 25)."""
+    if not platform.startswith("win"):
+        return
+    if what == "config":
+        popen(["notepad.exe", target])
+    else:
+        (startfile or os.startfile)(target)  # noqa: S606
+
 def make_handler(core: Core, extra: dict):
     s = core.s
 
@@ -751,9 +783,17 @@ def make_handler(core: Core, extra: dict):
             self.end_headers()
             self.wfile.write(body)
 
+        def _blocked(self, method: str, path: str) -> bool:
+            if request_allowed(method, path, self.headers, self.server.server_address[1]):
+                return False
+            self._send(403, {"error": "forbidden"})
+            return True
+
         def do_GET(self):
             u = urlparse(self.path)
             p = u.path
+            if self._blocked("GET", p):
+                return
             try:
                 if p == "/":
                     return self._send(200, (TEMPLATES / "app.html").read_text(encoding="utf-8"), "text/html; charset=utf-8")
@@ -829,6 +869,8 @@ def make_handler(core: Core, extra: dict):
 
         def do_POST(self):
             p = urlparse(self.path).path
+            if self._blocked("POST", p):
+                return
             n = int(self.headers.get("Content-Length") or 0)
             data = self.rfile.read(n) if n else b""
             try:
@@ -883,8 +925,8 @@ def make_handler(core: Core, extra: dict):
                         return self._send(200, {"ok": True})
                     target = {"config": s["CONFIG_FILE"], "data": s["DATA_DIR"], "reports": s["REPORTS_DIR"],
                               "log": core.log_file}.get(what)
-                    if target and sys.platform.startswith("win"):
-                        os.startfile(target)  # noqa: S606
+                    if target:
+                        open_local(what, target)
                     return self._send(200, {"ok": bool(target)})
                 if p == "/api/reference":
                     body = json.loads(data or b"{}")
