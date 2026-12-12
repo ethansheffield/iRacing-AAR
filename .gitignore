@@ -17,3 +17,4 @@ config.py
 # local leftovers
 Claude outputs/
 *.zip
+/CLAUDE.md
