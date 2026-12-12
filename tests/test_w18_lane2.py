@@ -262,3 +262,27 @@ def test_lap_extras_tyres_from_ibt_names():
     assert ex["tyres"] is not None
     assert ex["tyres"]["RF"] == [50.0, 48.0, 44.0]       # same order as the Garage 61 tireTemp[0..2] names
     assert ex["tyres"]["LF"] == [44.0, 48.0, 50.0]
+
+
+# ---------------------------------------------------------------- #24 SessionTime clock for .ibt laps
+
+def test_lap_frame_exports_session_time(tmp_path):
+    files = _two_files(tmp_path)
+    out = ibt_import.build_group(files, "Me", tmp_path / "inbox")
+    tele = pd.read_csv(next(x for x in out if x.name.endswith(".csv.gz")))
+    assert "SessionTime" in tele.columns and tele["SessionTime"].is_monotonic_increasing
+
+
+def test_load_lap_uses_session_time_when_present(tmp_path):
+    import numpy as np
+    n = 100
+    st = 500.0 + np.cumsum(np.where(np.arange(n) == 50, 0.1, 1 / 60))     # one sample hitch
+    st = np.concatenate([[500.0], st[:-1]])
+    d = pd.DataFrame({"Speed": np.full(n, 30.0), "LapDistPct": np.linspace(0, 0.99, n), "SessionTime": st})
+    p = tmp_path / "lap.csv"
+    d.to_csv(p, index=False)
+    lap = loaders.load_lap(p, 2.0)
+    assert np.allclose(lap["t"], st - 500.0)
+    d.drop(columns="SessionTime").to_csv(p, index=False)                     # Garage 61 laps: uniform clock
+    lap = loaders.load_lap(p, 2.0)
+    assert np.allclose(lap["t"], np.arange(n) * 2.0 / n)

@@ -234,8 +234,9 @@ Every Phase 1 metric checks its channels before it runs and is skipped with a st
 | PositionType | 0 unknown, 1 pit lane, 2 pit stall, 3 on track, 4 off track |
 | dcBrakeBias, dcABS, dcTractionControl | in-car settings |
 | LFspeed, RFspeed, LRspeed, RRspeed | wheel speeds, plus tyre pressures, ride heights, shock data and tyre temps per corner |
+| SessionTime | .ibt laps written from this version on: seconds since the lap's first sample; `loaders.load_lap` uses it for t |
 
-Not in the CSV: a time column (rows are 60 per second), line pressure, BrakeRaw, BrakeABSCutPct, track temperature,
+Not in the CSV: a time column for Garage 61 laps and older .ibt laps (rows are 60 per second, t is a uniform clock), line pressure, BrakeRaw, BrakeABSCutPct, track temperature,
 wetness and fuel. Peak brake comparisons against a Garage 61 lap are made relative to each lap's own peak.
 
 

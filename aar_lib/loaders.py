@@ -94,7 +94,11 @@ def load_lap(path: str | Path, lap_time_s: float) -> pd.DataFrame:
     if "LapDistPct" not in d or "Speed" not in d:
         raise ValueError(f"{path} is not a Garage 61 lap telemetry CSV")
     d = drop_wrap(d)
-    d["t"] = np.arange(len(d)) * lap_time_s / len(d)
+    st = pd.to_numeric(d["SessionTime"], errors="coerce").to_numpy(float) if "SessionTime" in d else None
+    if st is not None and len(st) and np.isfinite(st).all() and np.all(np.diff(st) > 0):
+        d["t"] = st - st[0]                          # .ibt laps: the real sample clock
+    else:
+        d["t"] = np.arange(len(d)) * lap_time_s / len(d)     # Garage 61 laps: rows at a uniform rate
     d["kph"] = d["Speed"] * 3.6
     return d
 

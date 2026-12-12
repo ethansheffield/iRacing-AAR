@@ -222,6 +222,11 @@ def lap_frame(t: ibt_mod.IBT, a: int, b: int) -> pd.DataFrame:
         c = t.channel(name, a, b)
         if c is not None:
             cols[name] = c
+    st = t.channel("SessionTime", a, b)
+    if st is not None and len(st):
+        # seconds since the lap's first sample: the real sample clock (hitches included), small enough to keep
+        # millisecond precision through the CSV's 6 significant digits
+        cols["SessionTime"] = st - st[0]
     abs_ = t.channel("BrakeABSactive", a, b)
     if abs_ is not None:
         cols["ABSActive"] = abs_.astype(int)
