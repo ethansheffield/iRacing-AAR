@@ -168,10 +168,10 @@ def _run(con, cfg: Cfg, log) -> list[Path]:
     for m in sorted(laps, key=lambda m: is_own_lap(m, cfg.my_driver_name)):
         try:
             _ingest_lap(con, cfg, m, touched_sessions, combos_with_new_ref, log)
-        except sqlite3.Error as e:          # database busy or locked: keep the lap in the inbox for the next run
-            again = " Tried again next run." if Path(m["path"]).exists() else ""
-            log(f"Skipped {Path(m['path']).name} for now: {e}.{again}")
         except Exception as e:
+            if _transient(e) and Path(m["path"]).exists():   # busy or locked: the next run tries it again
+                log(f"Skipped {Path(m['path']).name} for now: {e}. Tried again next run.")
+                continue
             if Path(m["path"]).exists():
                 _move(Path(m["path"]), str(Path(cfg.processed_dir).parent / "failed"))
             log(f"Skipped {Path(m['path']).name}: {e}")
@@ -228,6 +228,12 @@ def _session_for_tag(con, lap_id: str):
     return con.execute("SELECT id, car, track FROM sessions WHERE export_file LIKE ?", (f"% - {tag}.csv",)).fetchone()
 
 
+def _transient(e: Exception) -> bool:
+    """A database that is only busy or locked right now. Any other database error is permanent for this file."""
+    msg = str(e).lower()
+    return isinstance(e, sqlite3.OperationalError) and ("locked" in msg or "busy" in msg)
+
+
 def _ingest_lap(con, cfg: Cfg, m: dict, touched_sessions: set, combos_with_new_ref: set, log) -> None:
     own = is_own_lap(m, cfg.my_driver_name)
     tagged = _session_for_tag(con, m["lap_id"]) if own else None
@@ -239,10 +245,24 @@ def _ingest_lap(con, cfg: Cfg, m: dict, touched_sessions: set, combos_with_new_r
     moved = _move(src, cfg.processed_dir)
     try:
         db.upsert_lap(con, m, is_own=own, source_file=str(moved))
-    except Exception:
+    except Exception as e:
         con.rollback()
-        shutil.move(str(moved), str(src))      # no DB row: the file goes back to the inbox, never lost in processed/
+        try:
+            shutil.move(str(moved), str(src))  # no DB row: the file goes back to the inbox, never lost in processed/
+        except OSError as back:
+            log(f"Could not put {src.name} back in the inbox, it is at {moved}: {back} (after: {e})")
         raise
+    try:
+        _link_or_reference(con, m, own, tagged, was_known, touched_sessions, combos_with_new_ref, log)
+    except sqlite3.Error as e:
+        con.rollback()
+        step = "session link" if own else "reference"
+        log(f"Lap {src.name} was stored, but its {step} step failed: {e}. This is not retried automatically; "
+            f"the file is at {moved}.")
+
+
+def _link_or_reference(con, m: dict, own: bool, tagged, was_known: bool, touched_sessions: set,
+                       combos_with_new_ref: set, log) -> None:
     if own:
         sid = None
         if tagged:

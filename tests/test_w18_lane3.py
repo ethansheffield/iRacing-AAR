@@ -275,3 +275,70 @@ def test_newer_database_is_not_backed_up_every_start(tmp_path):
     db._READY.discard(str(path.resolve()))
     db.connect(path).close()
     assert _backups(tmp_path) == []
+
+
+# ---------- review follow-ups ----------
+
+def _run_with_upsert_error(tmp_path, monkeypatch, err):
+    cfg = make_cfg(tmp_path)
+    lap = Path(cfg.inbox_dir) / REF_LAP
+    lap.write_text("x\n")
+    logs = []
+
+    def boom(*a, **k):
+        raise err
+    monkeypatch.setattr(db, "upsert_lap", boom)
+    pipeline.run(cfg, log=lambda m: logs.append(m))
+    return cfg, lap, logs
+
+
+@pytest.mark.parametrize("err", [sqlite3.DatabaseError("database disk image is malformed"),
+                                 sqlite3.OperationalError("attempt to write a readonly database"),
+                                 sqlite3.OperationalError("disk I/O error"),
+                                 sqlite3.IntegrityError("NOT NULL constraint failed: laps.combo")])
+def test_permanent_db_error_sends_lap_to_failed(tmp_path, monkeypatch, err):
+    cfg, lap, logs = _run_with_upsert_error(tmp_path, monkeypatch, err)
+    assert not lap.exists()
+    assert any((tmp_path / "data" / "failed").rglob("*abc123.csv"))
+    assert any(str(err) in m for m in logs)
+
+
+@pytest.mark.parametrize("msg", ["database is locked", "database table is locked", "database is busy"])
+def test_locked_db_keeps_lap_in_inbox(tmp_path, monkeypatch, msg):
+    cfg, lap, logs = _run_with_upsert_error(tmp_path, monkeypatch, sqlite3.OperationalError(msg))
+    assert lap.exists()
+    assert not (tmp_path / "data" / "failed").exists() or not any((tmp_path / "data" / "failed").rglob("*.csv"))
+
+
+def test_failed_move_back_is_logged_with_both_paths(tmp_path, monkeypatch):
+    import shutil
+    real_move = shutil.move
+
+    def move(src, dst, *a, **k):
+        if Path(dst).parent.name == "inbox":
+            raise PermissionError("file is in use")
+        return real_move(src, dst, *a, **k)
+    monkeypatch.setattr(shutil, "move", move)
+    cfg, lap, logs = _run_with_upsert_error(tmp_path, monkeypatch, sqlite3.OperationalError("database is locked"))
+    [where] = list(Path(cfg.processed_dir).rglob("*abc123.csv"))
+    line = next(m for m in logs if "could not put" in m.lower())
+    assert lap.name in line and str(where) in line and "file is in use" in line and "database is locked" in line
+
+
+def test_db_error_after_lap_stored_is_reported_plainly(tmp_path, monkeypatch):
+    cfg = make_cfg(tmp_path)
+    lap = Path(cfg.inbox_dir) / REF_LAP
+    lap.write_text("x\n")
+    logs = []
+
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("disk I/O error")
+    monkeypatch.setattr(db, "update_reference", boom)
+    pipeline.run(cfg, log=lambda m: logs.append(m))
+    con = db.connect(cfg.db_path)
+    stored = con.execute("SELECT 1 FROM laps WHERE lap_id='abc123'").fetchone()
+    con.close()
+    assert stored
+    line = next(m for m in logs if "abc123" in m or lap.name in m)
+    assert "stored" in line and "reference" in line and "not retried" in line and "disk I/O error" in line
+
