@@ -37,7 +37,7 @@ def _lap(n=500, bias=56.0, tyres=True):
 
 def test_lap_extras_friction_circle_tyres_and_bias():
     ex = visuals.lap_extras(_lap(), _lap(bias=57.0))
-    assert len(ex["gg"]["lat"]) == len(ex["gg"]["lon"]) <= visuals.GG_POINTS
+    assert len(ex["gg"]["lat"]) == len(ex["gg"]["lon"]) == len(ex["gg"]["flag"]) <= visuals.GG_POINTS + visuals.GG_FLAG_POINTS
     assert 1.0 < ex["gg"]["peak_brake_g"] < 1.3 and 1.3 < ex["gg"]["peak_lat_g"] < 1.6
     assert ex["tyres"]["RF"] == [50.0, 48.0, 44.0]        # right tyres: index 0 is the inside
     assert ex["tyres"]["LF"] == [44.0, 48.0, 50.0]        # left tyres reversed to inside, middle, outside

@@ -13,45 +13,60 @@
 @font-face{font-family:"Plex Condensed";src:url(/assets/plex-condensed-500.woff2) format("woff2");font-weight:500;font-display:swap}
 @font-face{font-family:"Plex Condensed";src:url(/assets/plex-condensed-700.woff2) format("woff2");font-weight:700;font-display:swap}
 :root{--bg:#050608;--panel:#0D1014;--panel2:#12161B;--lane:#080A0D;--border:#232A33;--grid:#1A2029;--ink:#E6EBF0;--sub:#9AA6B2;
---me:#FFD23F;--ref:#5AC8FA;--gain:#3DF5A0;--loss:#FF6B4A;--heat:#B8432C;
---font:"Plex Condensed","IBM Plex Sans Condensed","Arial Narrow","Segoe UI",sans-serif}
+--me:#FFD23F;--ref:#5AC8FA;--gain:#3DF5A0;--loss:#FF6B4A;--loss2:#F0A08C;--lossfill:#8E3B2B;--quiet:#3A434F;--heat:#B8432C;
+--font:"Plex Condensed","IBM Plex Sans Condensed","Arial Narrow","Segoe UI",sans-serif;
+--mono:"IBM Plex Mono",Consolas,"Cascadia Mono",monospace}
 *{box-sizing:border-box}
 html{background:var(--bg)}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 var(--font);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
 a{color:var(--ref)}a:hover{color:#9ADCFF}
-a:focus-visible,summary:focus-visible,input:focus-visible,.info:focus-visible{outline:2px solid var(--ref);outline-offset:2px}
+a:focus-visible,summary:focus-visible,input:focus-visible,.info:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid var(--ref);outline-offset:2px}
 .page{padding:10px;display:flex;flex-direction:column;gap:6px;max-width:1600px;margin:0 auto}
 .row{display:grid;gap:6px;align-items:stretch}
-.r-coach{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
-.r-analysis{grid-template-columns:minmax(0,1.05fr) minmax(0,2fr) minmax(0,.9fr)}
-.r-zooms{grid-template-columns:repeat(3,minmax(0,1fr))}
-.r-detail{grid-template-columns:minmax(0,1.5fr) minmax(0,.85fr) minmax(0,1fr) minmax(0,.9fr)}
-.r-session{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}
+.r-coach{grid-template-columns:repeat(var(--n,3),minmax(0,1fr))}
+.r-analysis{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}
+.r-zooms{grid-template-columns:repeat(var(--n,3),minmax(0,1fr))}
+.r-session{grid-template-columns:minmax(0,1.45fr) minmax(0,1fr)}
 .r-two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
-@media (max-width:1100px){.r-coach,.r-analysis,.r-detail,.r-zooms,.r-session,.r-two{grid-template-columns:repeat(2,minmax(0,1fr))}.r-analysis .traces{grid-column:1 / -1}}
-@media (max-width:700px){.r-coach,.r-analysis,.r-detail,.r-zooms,.r-session,.r-two{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:1100px){.r-coach,.r-detail,.r-zooms,.r-session,.r-two{grid-template-columns:repeat(2,minmax(0,1fr))!important}.r-analysis{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:700px){.r-coach,.r-analysis,.r-detail,.r-zooms,.r-session,.r-two{grid-template-columns:minmax(0,1fr)!important}}
 .p{background:var(--panel);border:1px solid var(--border);padding:10px 12px;min-width:0;display:flex;flex-direction:column}
 .p > h2,.ph{margin:0 0 8px;font-size:13px;font-weight:700;color:var(--sub);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.ph .r{margin-left:auto}
+.ph .r,.p > h2 .r{margin-left:auto}
 .sub{color:var(--sub)}
 .me{color:var(--me)}.rf{color:var(--ref)}.good{color:var(--gain)}.bad{color:var(--loss)}
+.mono{font-family:var(--mono)}
 b,strong{font-weight:700}
+/* the one loss colour rule (report.loss_tone): text and fills */
+.t-gain{color:var(--gain)}.t-neutral{color:var(--sub)}.t-small{color:var(--loss2)}.t-big{color:var(--loss)}
+.fl-gain{background:var(--gain)}.fl-neutral{background:var(--quiet)}.fl-small{background:var(--lossfill)}.fl-big{background:var(--loss)}
 
 /* header */
-header.hd{background:var(--panel);border:1px solid var(--border);padding:10px 14px;display:flex;gap:10px 22px;align-items:center;flex-wrap:wrap;font-size:14px}
-header.hd .brand{font-weight:700;font-size:16px}
-header.hd h1{margin:0;font-size:14px;font-weight:400;color:var(--sub)}
-header.hd h1 b{color:var(--ink);font-weight:500}
-header.hd .stats{margin-left:auto;display:flex;gap:6px 18px;flex-wrap:wrap;align-items:center}
-header.hd .stat{white-space:nowrap}
-header.hd .stat b{font-size:15px}
-.vs{padding:4px 10px;border:1px solid var(--ref);color:var(--ref);white-space:nowrap}
-.refpick{font-size:13px}
-.refpick select{background:var(--panel);color:var(--ink);border:1px solid var(--border);font:inherit;font-size:13px;padding:3px 6px;max-width:320px}
+header.hd{background:var(--panel);border:1px solid var(--border);padding:12px 16px;display:flex;flex-direction:column;gap:12px}
+.hrow{display:flex;gap:6px 12px;align-items:baseline;flex-wrap:wrap}
+.hrow .brand{font-weight:700;font-size:16px;color:var(--sub)}
+.hrow h1{margin:0;font-size:16px;font-weight:700}
+.hrow .meta{font-size:13px;color:var(--sub)}
+.refpick{margin-left:auto;display:inline-flex;align-items:center;gap:8px;padding:5px 10px;border:1px solid var(--border);background:var(--panel2);font-size:13px;white-space:nowrap;max-width:100%}
+.refpick select{background:var(--panel2);color:var(--ink);border:0;font:inherit;font-size:13px;padding:0;max-width:340px}
 .refpick select:disabled{opacity:.6}
+.hbody{display:flex;gap:16px 28px;align-items:stretch;flex-wrap:wrap}
+.bignums{display:flex;gap:28px;align-items:flex-end;padding-right:28px;border-right:1px solid var(--border);flex:none}
+.bignum{display:flex;flex-direction:column;gap:4px}
+.bignum .lab{font-size:13px;color:var(--sub)}
+.bignum .num{font-family:var(--mono);font-size:40px;font-weight:500;line-height:1;white-space:nowrap}
+.bignum .num small{font-size:18px;margin-left:6px}
+.tiles{flex:1 1 520px;min-width:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+@media (max-width:1400px){.bignums{border-right:0;padding-right:0}.tiles{flex-basis:100%}}
+@media (max-width:760px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.tile{background:var(--panel2);border:1px solid var(--border);padding:9px 12px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.tile .tl{font-size:13px;color:var(--sub);display:flex;align-items:center;gap:6px}
+.tile .tv{font-family:var(--mono);font-size:18px;font-weight:500}
+.tile .tn{font-size:13px;color:var(--sub)}
 .pill{display:inline-block;font-size:13px;font-weight:700;padding:2px 8px}
 .pill.pb{background:var(--gain);color:#04130C}
-.pill.gap{background:var(--loss);color:#1A0805}.pill.gap.neg{background:var(--gain);color:#04130C}
+.pill.tn-big{background:var(--loss);color:#1A0805}.pill.tn-small{background:var(--lossfill);color:#FFE3DA}
+.pill.tn-gain{background:var(--gain);color:#04130C}.pill.tn-neutral{background:var(--quiet);color:var(--ink)}
 
 /* info icons and the one shared tooltip */
 .info{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border:1px solid #4A5563;border-radius:50%;color:var(--sub);font:700 9px/1 var(--font);cursor:help;flex:0 0 14px}
@@ -59,21 +74,31 @@ header.hd .stat b{font-size:15px}
 #tip{position:fixed;z-index:50;max-width:280px;background:var(--bg);border:1px solid #3A4452;padding:9px 11px;font:13px/1.45 var(--font);color:var(--ink);display:none;pointer-events:none}
 
 /* coach */
-.card-fix{border-top:2px solid var(--loss)}.card-stop{border-top:2px solid var(--me)}.card-next{border-top:2px solid var(--ref)}.card-sum{border-top:2px solid var(--gain)}
+.card-fix{border-top:2px solid var(--loss)}.card-stop{border-top:2px solid var(--me)}.card-then{border-top:2px solid var(--quiet)}
+.card-focus,.card-note{border-top:2px solid var(--ref)}.card-sum{border-top:2px solid var(--gain)}
 .ctop{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;font-size:13px;color:var(--sub)}
 .ctop > *{white-space:nowrap}
+.chip.on{background:var(--me);border-color:var(--me);color:#1A0B07;font-weight:700}
 .zline{margin-top:8px}
 .zpill{display:inline-block;max-width:100%;padding:3px 10px;border-radius:14px;border:2px solid var(--loss);font-size:13px;font-weight:700;color:var(--ink);line-height:1.3}
 .badge{min-width:26px;height:26px;padding:0 6px;border-radius:13px;border:2px solid var(--loss);display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;color:var(--ink);white-space:nowrap;flex:none}
-.ctop .lost{margin-left:auto;font-size:18px;font-weight:700;color:var(--loss)}
-.p h3{margin:6px 0 6px;font-size:16px;font-weight:700;line-height:1.3}
+.ctop .lost{margin-left:auto;font-family:var(--mono);font-size:16px;font-weight:500}
+.p h3{margin:6px 0 6px;font-size:17px;font-weight:700;line-height:1.25}
 .p p{margin:0;font-size:14px;line-height:1.45}
+#coach{padding:14px 18px}
+.hgrid{display:flex;gap:16px 24px;align-items:stretch;flex-wrap:wrap}
+.hmain{flex:1.3 1 420px;min-width:0;display:flex;flex-direction:column;gap:2px}
+.hside{flex:1 1 320px;min-width:0;display:flex;flex-direction:column;gap:6px;justify-content:center}
+#coach h3.htitle{font-size:26px;line-height:1.15;margin:8px 0}
+#coach p{color:#C9D1D9}
+.hstats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:10px}
+.hstat{background:var(--panel2);padding:8px 10px;display:flex;flex-direction:column;gap:2px}
+.hstat span{font-size:13px;color:var(--sub)}.hstat b{font-family:var(--mono);color:var(--me);font-weight:500}
 .ev{margin-top:8px}
 .ev .r3{display:grid;grid-template-columns:minmax(0,1fr) 70px 70px;gap:6px;font-size:13px;padding:4px 0;border-top:1px solid var(--border)}
 .ev .r3 span:nth-child(n+2){text-align:right}
 .ev .head{border-top:0;font-size:13px;color:var(--sub);padding-top:0}
-.next{margin-top:auto;padding:8px 10px;background:var(--panel2);font-size:14px;line-height:1.45}
-.next{margin-top:10px}
+.next{margin-top:10px;padding:8px 10px;background:var(--panel2);font-size:14px;line-height:1.45}
 details.how{margin-top:8px;font-size:13px}
 details.how summary{cursor:pointer;color:var(--sub)}
 details.how ol{margin:6px 0 0;padding-left:18px;line-height:1.5}
@@ -93,7 +118,7 @@ details.how li{margin:3px 0}
 .btn{display:inline-flex;align-items:center;min-height:36px;padding:0 16px;border:1px solid var(--border);background:var(--panel2);color:var(--ink);font:700 14px var(--font);text-decoration:none;align-self:flex-start}
 .btn:hover{border-color:#3A4452;color:var(--ink)}
 /* braking tips and follow-through */
-.card-ft{grid-column:1 / -1;border-top:2px solid var(--gain);padding:8px 12px}
+.card-ft{border-top:2px solid var(--gain);padding:8px 12px}
 .card-ft .ftl{font-size:14px;line-height:1.45;padding:4px 0;border-top:1px solid var(--border)}
 .card-ft .ftl:first-of-type{border-top:0}
 .conf{font-size:13px;font-weight:500;padding:1px 6px;border:1px solid var(--border);white-space:nowrap}
@@ -102,28 +127,56 @@ details.how li{margin:3px 0}
 td .info{vertical-align:-2px;margin-left:4px;display:inline-flex}
 tr.tipz td:first-child b{color:var(--me)}
 
+/* tabs */
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tabs button{padding:5px 11px;border:1px solid var(--border);background:transparent;color:var(--sub);font:inherit;font-size:13px;font-weight:500;cursor:pointer}
+.tabs button[aria-selected="true"]{border-color:var(--me);background:#2A2410;color:var(--me)}
+[role="tabpanel"][hidden]{display:none}
+
 /* map */
-.map svg{width:100%;height:auto;display:block}
+.mapwrap{display:flex;flex-wrap:wrap;gap:14px 22px;align-items:center}
+.mapbox{flex:1 1 340px;min-width:0;max-width:520px;margin:0 auto}
+.mapbox svg{width:100%;height:auto;display:block;max-height:480px;touch-action:none}
+.maplist{flex:1 1 230px;min-width:0;display:flex;flex-direction:column;gap:12px}
 .legend{display:flex;gap:6px 14px;flex-wrap:wrap;font-size:13px;color:var(--sub);align-items:center}
-.sw{display:inline-block;width:14px;height:3px;margin-right:5px;vertical-align:3px}
+.sw{display:inline-block;width:14px;height:4px;margin-right:6px;vertical-align:3px}
 .sw.dot{width:9px;height:9px;border-radius:50%;vertical-align:0}
 .sw.ring{width:9px;height:9px;border-radius:50%;border:2px solid #6A7380;background:transparent;vertical-align:0}
-.zrow{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:5px 0;border-top:1px solid var(--border)}
+.rank{display:flex;flex-direction:column;gap:10px}
+.rk{display:grid;grid-template-columns:30px minmax(0,1fr) 62px;gap:8px;align-items:center}
+.rk .nm{font-weight:700}
+.rk .rg{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--sub)}
+.rk .tr{height:6px;background:var(--grid)}.rk .tr div{height:6px}
+.rk .v{text-align:right;font-family:var(--mono);font-size:13px}
+.readout{display:flex;gap:6px 18px;align-items:baseline;flex-wrap:wrap;font-size:14px;margin-bottom:6px;min-height:26px}
+.readout .d{font-family:var(--mono);font-size:18px}
 
 /* bars */
 .bars{display:flex;flex-direction:column;gap:6px}
 .bar{display:grid;grid-template-columns:minmax(36px,auto) minmax(0,1fr) 58px;gap:8px;align-items:center;font-size:13px}
 .bar .tr{height:10px;background:var(--grid)}
-.bar .fill{height:100%;background:var(--me)}
-.bar .fill.big{background:var(--loss)}.bar .fill.gain{background:var(--gain)}
+.bar .fill{height:100%}
 .bar .v{text-align:right}
 .tag{display:inline-block;font-size:13px;padding:1px 6px;margin-left:6px;color:var(--ref);border:1px solid #24465A;white-space:nowrap;font-weight:500}
+.strip{display:flex;margin-top:4px}
+.strip div{height:34px;border-right:2px solid var(--panel);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:var(--panel);min-width:0;overflow:hidden}
+.stripv{display:grid;gap:6px;margin-top:8px}
+.stripv > div{display:flex;flex-direction:column;gap:2px;font-size:13px}
+
+/* lap rows (gap per lap) */
+.laprows{display:flex;flex-direction:column;gap:3px;max-height:440px;overflow-y:auto}
+.lr{display:grid;grid-template-columns:44px minmax(0,1fr);gap:8px;align-items:center;font-size:13px;min-height:19px}
+.lr .ln{color:var(--sub);text-align:right}
+.lr .lb{display:flex;align-items:center;gap:6px;min-width:0}
+.lr .lb i{display:block;height:14px;flex:none}
+.lr .lb span{font-family:var(--mono);white-space:nowrap}
 
 /* charts */
-.chart{position:relative;height:240px}.chart.sm{height:150px}.chart.zm{height:230px}.chart.trace{flex:1 1 auto;height:auto;min-height:400px}.chart.mini{height:110px}
+.chart{position:relative;height:240px}.chart.sm{height:150px}.chart.zm{height:270px}.chart.trace{flex:1 1 auto;height:auto;min-height:440px}.chart.mini{height:170px}
+.chart canvas{touch-action:pan-y}
 .zhd{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
 .zhd .name{font-size:16px;font-weight:700}
-.zstats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;margin:8px 0}
+.zstats{display:grid;grid-template-columns:repeat(auto-fit,minmax(76px,1fr));gap:2px;margin:8px 0}
 .zstat{background:var(--panel2);padding:6px 8px;font-size:13px;color:var(--sub)}
 .zstat b{display:block;font-size:15px;color:var(--me)}
 .zstat b.bad{color:var(--loss)}
@@ -143,8 +196,9 @@ tr.tipz td:first-child b{color:var(--me)}
 .tyre .n{font-size:13px;color:var(--sub);margin-bottom:3px}
 .tyre .cells{display:flex;gap:2px}
 .tyre .cells span{flex:1;text-align:center;padding:9px 0;font-weight:700;font-size:13px;color:#fff}
-.kv{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:6px 0;border-top:1px solid var(--border)}
+.kv{display:flex;justify-content:space-between;gap:10px;font-size:14px;padding:6px 0;border-top:1px solid var(--border)}
 .kv:first-child{border-top:0}
+.kv > span:first-child{color:var(--sub)}
 
 /* kpis */
 .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
@@ -159,11 +213,13 @@ th,td{padding:7px 8px;border-bottom:1px solid #161B22;text-align:right;white-spa
 th{font-weight:500;color:var(--sub);font-size:13px;border-bottom:1px solid var(--border)}
 th:first-child,td:first-child{text-align:left}
 th .info{vertical-align:-2px;margin-left:4px;display:inline-flex}
+table.tight th,table.tight td{padding:7px 5px}
 tr.hl td{background:rgba(255,210,63,.06)}
 .tw{overflow-x:auto}
 td .rf{margin-left:6px}
-.sig{display:inline-block;height:5px;background:var(--me);vertical-align:middle;margin-left:8px}
+.sig{display:inline-block;height:5px;background:var(--me);vertical-align:middle;margin-left:6px}
 .note{font-size:13px;color:var(--sub);margin-top:8px}
+.empty{font-size:13px;color:var(--sub);padding:6px 0}
 .tfoot{font-size:13px;color:#C7CFD8;margin-top:8px}
 details.plain{margin-top:8px;color:var(--sub);font-size:13px}
 details.plain summary{cursor:pointer}
@@ -185,6 +241,7 @@ details.plain summary{cursor:pointer}
 .dropz.over{border-color:var(--ref);color:var(--ink);background:rgba(80,180,230,.06)}
 .dropz .btn{margin:8px auto 0;align-self:center}
 .upmsg{margin-top:10px;font-size:14px}
+#gg svg{display:block;margin:0 auto}
 footer{padding:10px 4px;font-size:13px;color:var(--sub)}
 </style>
 </head>
@@ -193,15 +250,22 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
 {% macro info(key) %}<span class="info" tabindex="0" role="note" aria-label="{{ glossary[key] }}" data-tip="{{ glossary[key] }}">i</span>{% endmacro %}
 {% macro why(text) %}<span class="info" tabindex="0" role="note" aria-label="{{ text }}" data-tip="{{ text }}">i</span>{% endmacro %}
 {% macro bcell(c) %}{% if c.own is not none %}<span class="me">{{ c.own }}</span>{% if c.ref is not none %}<span class="rf">{{ c.ref }}</span>{% elif c.why %}<span class="rf">--</span>{{ why(c.why) }}{% endif %}{% else %}<span class="sub">--</span>{% if c.why %}{{ why(c.why) }}{% endif %}{% endif %}{% endmacro %}
+{% macro secs(v, tot=none, d=2) %}<span class="t-{{ loss_tone(v, tot) }}">{{ ("%+." ~ d ~ "f")|format(v) }}</span>{% endmacro %}
 {% set use_tips = brk and (brk.fix or brk.stop) %}
 {% set st = session.stats if session else none %}
 {% set sm = compare.summary if compare else none %}
 {% set reflong = ref_labels.long or "the reference" %}
 {% set refshort = ref_labels.title or (compare.ref.driver if compare else "Reference") %}
+{% set refname = ref_labels.short or (compare.ref.driver if compare else "the reference") %}
+{% set low = st is not none and st.valid_clean_laps < min_clean %}
+{% set lowtxt = "needs " ~ min_clean ~ " clean laps" %}
+{% set gtot = sm.gap_s if (sm and sm.gap_s > 0) else none %}
+{% set sg = (st.settled_sigma_s if st.settled_sigma_s is defined else st.consistency_sigma_s) if st else none %}
 
 {% macro uploader(open) %}
 <details class="p refadd" id="refadd"{% if open %} open{% endif %}>
-  <summary><b>Compare with a faster driver:</b> add a Garage 61 reference lap for {{ missing_ref.car }} at {{ missing_ref.track }}</summary>
+  {% if ref_labels.kind == "g61" %}<summary><b>Add another reference lap</b> for {{ missing_ref.car }} at {{ missing_ref.track }}</summary>
+  {% else %}<summary><b>Compare with a faster driver:</b> add a Garage 61 reference lap for {{ missing_ref.car }} at {{ missing_ref.track }}</summary>{% endif %}
   <div class="in">
     <ol>
       <li>In Garage 61, open Laps and filter to {{ missing_ref.car }} at {{ missing_ref.track }}.</li>
@@ -218,23 +282,48 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
   </div>
 </details>
 {% endmacro %}
+{% macro tabs(key, items) %}<div class="tabs r" role="tablist" data-key="{{ key }}">{% for id, name in items %}<button type="button" role="tab" id="tab-{{ id }}" aria-controls="pan-{{ id }}" data-tab="{{ id }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}">{{ name }}</button>{% endfor %}</div>{% endmacro %}
+{% macro tipcard(item, head, cls) %}
+<section class="p {{ cls }}">
+  <div class="ctop"><span>{{ head }}{% if item.role == "STOP" %}: stop doing{% endif %}{% if item.repeat %}, again from last session{% endif %}</span><span class="conf {{ item.confidence }}">{{ item.confidence }} confidence</span>{{ info("confidence") }}{% if item.seconds is not none and item.seconds > 0 %}<span class="lost t-{{ loss_tone(item.seconds) }}">{{ "%+.2f"|format(item.seconds) }}s</span>{% endif %}</div>
+  <div class="zline"><span class="zpill"{% if item.role == "STOP" %} style="border-color:var(--me)"{% endif %}>{{ item.label }}</span></div>
+  <h3>{{ item.action or item.title }}</h3>
+  <p>{{ item.text }}</p>
+  {% if item.note %}<p class="tnote">{{ item.note }}</p>{% endif %}
+  {% if item.details %}<details class="how"><summary>Why this tip</summary><ul style="margin:6px 0 0;padding-left:18px;line-height:1.5">{% for d in item.details %}<li>{{ d }}</li>{% endfor %}</ul></details>{% endif %}
+</section>
+{% endmacro %}
 <div class="page">
 
 {# ================= HEADER ================= #}
+{% set bestrow = (lap_rows.rows|selectattr("kind", "equalto", "best")|first) if lap_rows else none %}
+{% set best_t = compare.me.lap_time_s if compare else (st.best_lap_s if st else best_lap_s) %}
 <header class="hd">
-  <span class="brand">AAR</span>
-  <h1><b>{{ title }}</b>{% if subtitle %} | {{ subtitle }}{% endif %}{% if st %} | track {{ "%.0f"|format(st.track_temp_c) }}°C, air {{ "%.0f"|format(st.air_temp_c) }}°C{% endif %}</h1>
-  <div class="stats">
-    <span class="stat">Best <b class="me">{{ (compare.me.lap_time_s if compare else (st.best_lap_s if st else best_lap_s))|laptime }}</b></span>
-    {% if st %}<span class="stat">Theo <b class="good">{{ st.theoretical_best_s|laptime }}</b> {{ info("theoretical") }}</span>
-    <span class="stat">Avg5 <b>{{ st.avg5_s|laptime }}</b></span>
-    {% set sg = st.settled_sigma_s if st.settled_sigma_s is defined else st.consistency_sigma_s %}
-    <span class="stat">σ <b class="{{ 'good' if sg < 0.2 else 'bad' }}">{{ "%.3f"|format(sg) }}</b> {{ info("sigma") }}</span>{% endif %}
+  <div class="hrow">
+    <span class="brand">AAR</span>
+    <h1>{{ title }}</h1>
+    <span class="meta">{% if subtitle %}{{ subtitle }}{% endif %}{% if st %}, track {{ "%.0f"|format(st.track_temp_c) }}°C, air {{ "%.0f"|format(st.air_temp_c) }}°C{% endif %}</span>
     {% if compare %}
-    {% if compare.ref_kind == "prev_best" %}<span class="pill pb">New PB</span>{% endif %}
-    <span class="vs">best lap vs {{ refshort }} {{ compare.ref.lap_time_s|laptime }}</span>
-    <span class="refpick"><select id="refsel" aria-label="Reference lap" hidden></select><span class="sub" id="refpickNote" hidden>Switching the reference works in the app.</span></span>
-    <span class="pill gap {{ 'neg' if sm.gap_s < 0 else '' }}">{{ "%+.3f"|format(sm.gap_s) }}s</span>
+    <span class="refpick" id="refpick">Compare with: <span id="refText">{{ refshort }} {{ compare.ref.lap_time_s|laptime }}</span><select id="refsel" aria-label="Reference lap" hidden></select><span class="sub" id="refpickNote" hidden>Switching the reference works in the app.</span></span>
+    {% endif %}
+  </div>
+  <div class="hbody">
+    <div class="bignums">
+      <div class="bignum"><span class="lab">Best lap{% if bestrow and best_t is not none and (bestrow.t - best_t)|abs < 0.002 %}, {{ bestrow.word }}{% endif %}</span><span class="num me">{{ best_t|laptime }}</span></div>
+      {% if compare %}
+      <div class="bignum"><span class="lab">Gap to {{ refname }}{% if compare.ref_kind == "prev_best" %} <span class="pill pb">New PB</span>{% endif %}</span>
+        {% if sm.gap_s >= 0 %}<span class="num t-{{ loss_tone(sm.gap_s) }}">{{ "%+.3f"|format(sm.gap_s) }}</span>
+        {% else %}<span class="num t-gain">{{ "%.3f"|format(-sm.gap_s) }}<small>faster</small></span>{% endif %}</div>
+      {% endif %}
+    </div>
+    {% if st %}
+    <div class="tiles" id="tiles">
+      {% set theo_on = (st.best_lap_s - st.theoretical_best_s) >= 0.002 %}
+      <div class="tile"><span class="tl">Theoretical {{ info("theoretical") }}</span><span class="tv {{ 'good' if theo_on else 'sub' }}">{{ st.theoretical_best_s|laptime if theo_on else "--" }}</span><span class="tn">{{ ("%.3f in your own sectors"|format(st.on_the_table_s)) if theo_on else "same as your best lap" }}</span></div>
+      <div class="tile"><span class="tl">Avg best 5 {{ info("avg5") }}</span><span class="tv">{{ "--" if low else st.avg5_s|laptime }}</span><span class="tn">{% if low %}{{ lowtxt }}{% elif session.typical_lap %}typical lap {{ session.typical_lap.lap_time_s|laptime }}{% else %}no typical lap yet{% endif %}</span></div>
+      <div class="tile"><span class="tl">Consistency σ {{ info("sigma") }}</span><span class="tv {{ '' if low else ('good' if sg < 0.2 else 'bad') }}">{{ "--" if low else "%.3f"|format(sg) }}</span><span class="tn">{% if low %}{{ lowtxt }}{% else %}{{ st.settled_laps }} settled{% if st.warmup_laps %}, {{ st.warmup_laps }} warm-up out{% endif %}{% endif %}</span></div>
+      <div class="tile"><span class="tl">Laps {{ info("clean") }}</span><span class="tv">{{ st.valid_laps }}</span><span class="tn">{{ st.valid_clean_laps }} clean{% if session.dirty %}, {{ session.dirty|length }} off track{% endif %}</span></div>
+    </div>
     {% endif %}
   </div>
 </header>
@@ -250,68 +339,103 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
 {{ uploader(false) }}
 {% endif %}
 
-{# ================= COACH ROW ================= #}
+{# ================= COACH ================= #}
+{% if brk and brk.lines %}
+<section class="p card-ft" id="followthrough">
+  <div class="ctop"><span>Last session's tips</span>{{ info("follow_through") }}</div>
+  {% for line in brk.lines %}<div class="ftl">{{ line }}</div>{% endfor %}
+</section>
+{% endif %}
+{% set nxt = brk.next if (brk and brk.next) else (none if (brk and brk.coach_hidden) else (coach.focus if (coach and coach.focus) else (insights.focus if insights else none))) %}
 {% if coach or insights or use_tips or (brk and brk.lines) %}
-<div class="row r-coach">
-  {% if brk and brk.lines %}
-  <section class="p card-ft" id="followthrough">
-    <div class="ctop"><span>Last session's tips</span>{{ info("follow_through") }}</div>
-    {% for line in brk.lines %}<div class="ftl">{{ line }}</div>{% endfor %}
-  </section>
-  {% endif %}
-  {% if use_tips %}
-  {% for role, item, cls, head, cid in [("fix", brk.fix, "card-fix", "Fix next", "coachZoom"), ("stop", brk.stop, "card-stop", "Stop doing", "stopZoom")] if item %}
-  <section class="p {{ cls }}"{% if loop.first %} id="coach"{% endif %}>
-    <div class="ctop"><span>{{ head }}{% if item.repeat %}, again from last session{% endif %}</span><span class="conf {{ item.confidence }}">{{ item.confidence }} confidence</span>{{ info("confidence") }}{% if item.seconds is not none and item.seconds > 0 %}<span class="lost">{{ "%+.2f"|format(item.seconds) }}s</span>{% endif %}</div>
-    <div class="zline"><span class="zpill"{% if role == "stop" %} style="border-color:var(--me)"{% endif %}>{{ item.label }}</span></div>
-    <h3>{{ item.title }}</h3>
-    {% if compare and item.zoom is not none %}<div class="chart mini"><canvas id="{{ cid }}" role="img" aria-label="Speed and brake through {{ item.label }}, this lap against {{ reflong }}"></canvas></div>{% endif %}
-    <p>{{ item.text }}</p>
-    {% if item.note %}<p class="tnote">{{ item.note }}</p>{% endif %}
-    {% if item.details %}
-    <details class="how"><summary>Why this tip</summary>
-      <ul style="margin:6px 0 0;padding-left:18px;line-height:1.5">{% for d in item.details %}<li>{{ d }}</li>{% endfor %}</ul>
-    </details>
-    {% endif %}
-  </section>
-  {% endfor %}
-  {% endif %}
-  {% if coach and coach.fix and not use_tips %}
-  {% set f = coach.fix %}
-  {% set crow = (compare.corners|selectattr("name", "equalto", f.corner)|first) if (compare and f.corner) else none %}
-  <section class="p card-fix" id="coach">
-    <div class="ctop"><span>Fix next{% if crow %}, {{ (crow.lap_pct*100)|round|int }}% of lap{% endif %}</span>{% if crow %}<span class="lost">{{ "%+.2f"|format(crow.time_lost_s) }}s</span>{% endif %}</div>
-    {% if f.corner %}<div class="zline"><span class="zpill">{{ f.label or f.corner }}</span></div>{% endif %}
-    <h3>{{ f.title }}</h3>
-    {% if coach_zi is not none %}<div class="chart mini"><canvas id="coachZoom" role="img" aria-label="Speed and brake through the sector holding {{ f.label or f.corner }}, this lap against {{ reflong }}"></canvas></div>{% endif %}
-    <p>{{ f.text }}</p>
-    {% if crow %}
-    <div class="ev">
-      <div class="r3 head"><span></span><span class="me">This lap</span><span class="rf">{{ ref_labels.short or "Ref" }}</span></div>
-      <div class="r3"><span class="sub">Brake, m before apex</span><span class="me">{{ crow.me_brake_before_apex_m if crow.me_brake_before_apex_m is not none else "--" }}</span><span class="rf">{{ crow.ref_brake_before_apex_m if crow.ref_brake_before_apex_m is not none else "--" }}</span></div>
-      <div class="r3"><span class="sub">Peak brake</span><span class="{{ 'bad' if (crow.me_peak_brake - crow.ref_peak_brake) > 0.10 else 'me' }}">{{ (crow.me_peak_brake*100)|round|int }}%</span><span class="rf">{{ (crow.ref_peak_brake*100)|round|int }}%</span></div>
-      <div class="r3"><span class="sub">Min speed</span><span class="{{ 'bad' if (crow.ref_min_kph - crow.me_min_kph) > 5 else 'me' }}">{{ "%.0f"|format(crow.me_min_kph) }}</span><span class="rf">{{ "%.0f"|format(crow.ref_min_kph) }} km/h</span></div>
-      <div class="r3"><span class="sub">Gear at apex</span><span class="{{ 'bad' if crow.me_apex_gear and crow.ref_apex_gear and crow.me_apex_gear < crow.ref_apex_gear else 'me' }}">{{ crow.me_apex_gear or "--" }}</span><span class="rf">{{ crow.ref_apex_gear or "--" }}</span></div>
+{# hero: the braking FIX (or STOP), else the old coach FIX, else the next session focus #}
+{% if use_tips %}
+{% set h = brk.hero %}
+<section class="p {{ 'card-fix' if h.role != 'STOP' else 'card-stop' }}" id="coach">
+  <div class="hgrid">
+    <div class="hmain">
+      <div class="ctop"><span class="chip on">{{ "Fix next" if h.role != "STOP" else "Stop doing" }}</span>{% if h.repeat %}<span>again from last session</span>{% endif %}<span class="conf {{ h.confidence }}">{{ h.confidence }} confidence</span>{{ info("confidence") }}{% if h.seconds is not none and h.seconds > 0 %}<span class="lost t-{{ loss_tone(h.seconds) }}">{{ "%+.2f"|format(h.seconds) }}s</span>{% endif %}</div>
+      <div class="zline"><span class="zpill"{% if h.role == "STOP" %} style="border-color:var(--me)"{% endif %}>{{ h.label }}</span></div>
+      <h3 class="htitle">{{ h.title }}</h3>
+      <p>{{ h.text }}</p>
+      {% if h.note %}<p class="tnote">{{ h.note }}</p>{% endif %}
+      {% if h.stats %}<div class="hstats">{% for s in h.stats %}<div class="hstat"><span>{{ s.k }}</span><b>{{ s.v }}</b></div>{% endfor %}</div>{% endif %}
+      {% if h is sameas brk.fix and brk.next and brk.next.targets %}<div class="chips">{% for t in brk.next.targets %}<span class="chip">Next session: {{ t }}</span>{% endfor %}</div>{% endif %}
+      {% if h.details %}<details class="how"><summary>Why this tip</summary><ul style="margin:6px 0 0;padding-left:18px;line-height:1.5">{% for d in h.details %}<li>{{ d }}</li>{% endfor %}</ul></details>{% endif %}
+    </div>
+    {% if compare and h.zoom is not none %}
+    <div class="hside">
+      <div class="chart mini"><canvas id="coachZoom" role="img" aria-label="Speed and brake through {{ h.label }}, this lap against {{ reflong }}"></canvas></div>
+      <div class="legend"><span><span class="sw" style="background:var(--me)"></span>you{% if bestrow %}, {{ bestrow.word }}{% endif %}</span><span><span class="sw" style="background:var(--ref)"></span>{{ refname }}</span></div>
     </div>
     {% endif %}
-    {% if f.how %}
-    <details class="how"><summary>How to practice it</summary>
-      <p class="sub" style="margin-top:6px">{{ f.how.why }}</p>
-      <ol>{% for s in f.how.steps %}<li>{{ s }}</li>{% endfor %}</ol>
-      {% if f.how.targets %}<div class="chips">{% for t in f.how.targets %}<span class="chip">{{ t }}</span>{% endfor %}</div>{% endif %}
-    </details>
+  </div>
+</section>
+{% elif coach and coach.fix %}
+{% set f = coach.fix %}
+{% set crow = (compare.corners|selectattr("name", "equalto", f.corner)|first) if (compare and f.corner) else none %}
+<section class="p card-fix" id="coach">
+  <div class="hgrid">
+    <div class="hmain">
+      <div class="ctop"><span class="chip on">Fix next</span>{% if crow %}<span class="lost t-{{ loss_tone(crow.time_lost_s) }}">{{ "%+.2f"|format(crow.time_lost_s) }}s</span>{% endif %}</div>
+      {% if f.corner %}<div class="zline"><span class="zpill">{{ f.label or f.corner }}</span></div>{% endif %}
+      <h3 class="htitle">{{ f.title }}</h3>
+      <p>{{ f.text }}</p>
+      {% if crow %}
+      <div class="ev">
+        <div class="r3 head"><span></span><span class="me">This lap</span><span class="rf">{{ ref_labels.short or "Ref" }}</span></div>
+        <div class="r3"><span class="sub">Brake, m before apex</span><span class="me">{{ crow.me_brake_before_apex_m if crow.me_brake_before_apex_m is not none else "--" }}</span><span class="rf">{{ crow.ref_brake_before_apex_m if crow.ref_brake_before_apex_m is not none else "--" }}</span></div>
+        <div class="r3"><span class="sub">Peak brake</span><span class="{{ 'bad' if (crow.me_peak_brake - crow.ref_peak_brake) > 0.10 else 'me' }}">{{ (crow.me_peak_brake*100)|round|int }}%</span><span class="rf">{{ (crow.ref_peak_brake*100)|round|int }}%</span></div>
+        <div class="r3"><span class="sub">Min speed</span><span class="{{ 'bad' if (crow.ref_min_kph - crow.me_min_kph) > 5 else 'me' }}">{{ "%.0f"|format(crow.me_min_kph) }}</span><span class="rf">{{ "%.0f"|format(crow.ref_min_kph) }} km/h</span></div>
+        <div class="r3"><span class="sub">Gear at apex</span><span class="{{ 'bad' if crow.me_apex_gear and crow.ref_apex_gear and crow.me_apex_gear < crow.ref_apex_gear else 'me' }}">{{ crow.me_apex_gear or "--" }}</span><span class="rf">{{ crow.ref_apex_gear or "--" }}</span></div>
+      </div>
+      {% endif %}
+      {% if f.how %}
+      <details class="how"><summary>How to practice it</summary>
+        <p class="sub" style="margin-top:6px">{{ f.how.why }}</p>
+        <ol>{% for s in f.how.steps %}<li>{{ s }}</li>{% endfor %}</ol>
+        {% if f.how.targets %}<div class="chips">{% for t in f.how.targets %}<span class="chip">{{ t }}</span>{% endfor %}</div>{% endif %}
+      </details>
+      {% endif %}
+    </div>
+    {% if coach_zi is not none %}
+    <div class="hside">
+      <div class="chart mini"><canvas id="coachZoom" role="img" aria-label="Speed and brake through the sector holding {{ f.label or f.corner }}, this lap against {{ reflong }}"></canvas></div>
+      <div class="legend"><span><span class="sw" style="background:var(--me)"></span>you</span><span><span class="sw" style="background:var(--ref)"></span>{{ refname }}</span></div>
+    </div>
     {% endif %}
-  </section>
-  {% endif %}
+  </div>
+</section>
+{% elif brk and brk.coach_hidden %}
+{# nothing passed the 60% rule: one line in the coach row below says so #}
+{% elif nxt %}
+<section class="p card-focus" id="coach">
+  <div class="ctop"><span class="chip on">Next session</span></div>
+  <h3 class="htitle">{{ nxt.title }}</h3>
+  <p>{{ nxt.text }}</p>
+  {% if nxt.targets %}<div class="chips">{% for t in nxt.targets %}<span class="chip">{{ t }}</span>{% endfor %}</div>{% endif %}
+  {% if nxt.plan %}<div class="next">{{ nxt.plan }}</div>{% endif %}
+</section>
+{% elif coach %}
+<section class="p card-note" id="coach"><div class="ctop"><span>Coach</span></div><p class="sub" style="margin-top:6px">Nothing stood out against {{ reflong }} this time.</p></section>
+{% endif %}
 
-  {% if coach and coach.stop and not use_tips %}
+{# the cards under the hero: the next ranked tips, never the hero again, then what this session says #}
+{% set more = (brk.more if use_tips else ([] if (not coach or not coach.stop) else [none])) %}
+{% set nopick = brk and brk.coach_hidden and not use_tips and not (coach and coach.fix) %}
+{% set ncards = (more|length) + 1 + (1 if nopick else 0) %}
+<div class="row r-coach" style="--n:{{ ncards }}">
+  {% if nopick %}<section class="p card-note" id="coach"><div class="ctop"><span>Coach</span></div><p class="sub" style="margin-top:6px">{{ brk.reason or "No braking change stood out this session." }}</p></section>{% endif %}
+  {% if use_tips %}
+  {% for item in brk.more %}{{ tipcard(item, ("Then" if loop.first else "Later"), ("card-stop" if item.role == "STOP" else "card-then")) }}{% endfor %}
+  {% elif coach and coach.stop %}
   <section class="p card-stop">
-    <div class="ctop"><span>Stop doing</span></div>
+    <div class="ctop"><span>Then: stop doing</span></div>
     <div class="zline"><span class="zpill" style="border-color:var(--me)">!</span></div>
     <h3>{{ coach.stop.title }}</h3>
     <p>{{ coach.stop.text }}</p>
     {% if coach.stop.how %}
-    <details class="how" open><summary>How to practice it</summary>
+    <details class="how"><summary>How to practice it</summary>
       <p class="sub" style="margin-top:6px">{{ coach.stop.how.why }}</p>
       <ol>{% for s in coach.stop.how.steps %}<li>{{ s }}</li>{% endfor %}</ol>
       {% if coach.stop.how.targets %}<div class="chips">{% for t in coach.stop.how.targets %}<span class="chip">{{ t }}</span>{% endfor %}</div>{% endif %}
@@ -319,29 +443,14 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
     {% endif %}
   </section>
   {% endif %}
-
-  {% set nxt = brk.next if (brk and brk.next) else (none if (brk and brk.coach_hidden) else (coach.focus if (coach and coach.focus) else (insights.focus if insights else none))) %}
-  {% if brk and brk.coach_hidden and not use_tips %}
-  <section class="p card-next" id="coach"><div class="ctop"><span>Coach</span></div><p class="sub">{{ brk.reason or "No braking change stood out this session." }}</p></section>
-  {% elif nxt %}
-  <section class="p card-next"{% if not ((coach and coach.fix) or use_tips) %} id="coach"{% endif %}>
-    <div class="ctop"><span class="badge" style="border-color:var(--ref)">→</span><span>Next session</span></div>
-    <h3>{{ nxt.title }}</h3>
-    <p>{{ nxt.text }}</p>
-    {% if nxt.targets %}<div class="chips">{% for t in nxt.targets %}<span class="chip">{{ t }}</span>{% endfor %}</div>{% endif %}
-    {% if nxt.plan %}<div class="next">{{ nxt.plan }}</div>{% endif %}
-  </section>
-  {% elif coach and not coach.fix and not use_tips %}
-  <section class="p card-next" id="coach"><div class="ctop"><span>Coach</span></div><p class="sub">Nothing stood out against {{ reflong }} this time.</p></section>
-  {% endif %}
-
   <section class="p card-sum" id="summary">
     <h2>{% if insights %}What this session says{% else %}Summary{% endif %}</h2>
-    {% if compare %}<p style="margin-bottom:8px">{% if sm.gap_s > 0 %}<b class="bad">+{{ "%.3f"|format(sm.gap_s) }}s</b> to {{ reflong }} at the line.{% else %}<b class="good">{{ "%.3f"|format(-sm.gap_s) }}s faster</b> than {{ reflong }}.{% endif %}{% if coach and coach.source %} <span class="sub">Coach: {{ coach.source }}.</span>{% endif %}</p>{% endif %}
+    {% if compare %}<p style="margin-bottom:8px">{% if sm.gap_s > 0 %}<b class="t-{{ loss_tone(sm.gap_s) }}">+{{ "%.3f"|format(sm.gap_s) }}s</b> to {{ reflong }} at the line.{% else %}<b class="good">{{ "%.3f"|format(-sm.gap_s) }}s faster</b> than {{ reflong }}.{% endif %}</p>{% endif %}
     {% if insights %}
     <p style="font-weight:700;margin-bottom:8px">{{ insights.headline }}</p>
     <div class="facts">{% for it in insights["items"][:3] %}<div class="fact"><div class="t">{{ it.title }}</div><p>{{ it.text }}</p></div>{% endfor %}</div>
     {% endif %}
+    {% if coach_by %}<p class="tnote">Coach: written by {{ coach_by }}.</p>{% endif %}
     {% if missing_ref and missing_ref.optional and ref_labels.kind != "g61" %}
     <div class="refnote" id="noref">
       Compared with <b class="rf">{{ ref_labels.long or "your own PB" }}</b>. <a href="#refadd" style="color:var(--ref)" onclick="document.getElementById('refadd').open=true">Add a faster driver's lap</a>
@@ -357,48 +466,57 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
 {% endif %}
 {% endif %}
 
-{# ================= ANALYSIS ROW ================= #}
+{# ================= ANALYSIS ROW: map and full lap, one shared cursor ================= #}
 {% if compare %}
+{% set ranked = compare.bars|sort(attribute="lost", reverse=True) %}
+{% set maxabs = [(compare.bars|map(attribute="lost")|map("abs")|max) if compare.bars else 0, 0.001]|max %}
+{% macro ranklist() %}
+<div class="rank">{% for b in ranked %}{% set tn = loss_tone(b.lost, gtot) %}
+  <div class="rk"><span class="nm">{{ b.name }}</span><div class="rg"><span>{{ b.start_m|round|int }} to {{ b.end_m|round|int }} m</span><div class="tr"><div class="fl-{{ tn }}" style="width:{{ [((b.lost|abs) / maxabs * 100)|round|int, 2]|max }}%"></div></div></div><span class="v t-{{ tn }}">{{ "%+.2f"|format(b.lost) }}s</span></div>
+{% endfor %}</div>
+{% endmacro %}
 <div class="row r-analysis" id="time">
   <section class="p map">
     <h2>Track, where time went vs {{ refshort }}</h2>
-    {% if compare.map %}<div id="map"></div>
-    <div class="legend" style="margin:6px 0 8px"><span class="good">gaining</span><span class="bad">losing</span>{% if compare.map.moments %}<span>▲ car stepped out</span>{% endif %}</div>
-    {% for b in (compare.bars|sort(attribute="lost", reverse=True))[:3] if b.lost > 0 %}
-    <div class="zrow"><span><b class="bad">{{ b.name }}</b> <span class="sub">{{ b.start_m|round|int }} to {{ b.end_m|round|int }} m</span></span><b class="bad">{{ "%+.2f"|format(b.lost) }}s</b></div>
-    {% endfor %}
-    {% else %}<p class="sub">No GPS in these laps, so there is no map.</p>{% endif %}
+    {% if compare.map %}
+    <div class="mapwrap">
+      <div class="mapbox" id="map"></div>
+      <div class="maplist">
+        {{ ranklist() }}
+        <div class="legend"><span><span class="sw" style="background:var(--loss)"></span>losing, thicker = more per 100 m</span><span><span class="sw" style="background:var(--gain)"></span>gaining</span><span><span class="sw dot" style="background:var(--panel);border:2px solid var(--ink)"></span>sector start</span>{% if compare.map.moments %}<span>▲ car stepped out</span>{% endif %}</div>
+      </div>
+    </div>
+    {% else %}<p class="sub">No GPS in these laps, so there is no map.</p>{{ ranklist() }}{% endif %}
   </section>
   <section class="p traces">
-    <h2>Full lap: <span class="me">this lap {{ compare.me.lap_time_s|laptime }}</span> vs <span class="rf">{{ refshort }} {{ compare.ref.lap_time_s|laptime }}</span><span class="r">{% if sm.gap_s > 0 %}+{{ "%.3f"|format(sm.gap_s) }}s at the line{% else %}{{ "%.3f"|format(sm.gap_s) }}s at the line{% endif %}</span></h2>
-    <div class="chart trace"><canvas id="lap" role="img" aria-label="Gap, speed, throttle, brake and gear across the whole lap, this lap against {{ reflong }}"></canvas></div>
-  </section>
-  <section class="p">
-    <h2>{% if compare.ref_kind == "prev_best" %}Gained per sector vs your previous best{% else %}Time lost per sector{% endif %}</h2>
-    <div class="bars">
-      {% for b in compare.bars %}
-      <div class="bar"><b>{{ b.name }}</b><div class="tr"><div class="fill {{ 'big' if b.pct_of_gap >= 25 else '' }}{{ ' gain' if b.gain else '' }}" style="width:{{ b.width }}%"></div></div>
-        <span class="v {{ 'bad' if b.lost > 0.3 else ('good' if b.lost < 0 else '') }}">{{ "%+.3f"|format(b.lost) }}</span></div>
-      {% endfor %}
-    </div>
-    {% set top = (compare.bars|sort(attribute="lost", reverse=True))|selectattr("lost", "gt", 0.1)|list %}
-    <p class="note">The sectors add up to {{ "%+.3f"|format(compare.bars|sum(attribute="lost")) }}s, the gap at the line. {% if top %}{{ top|map(attribute="name")|join(", ") }} cost {{ "%.2f"|format(top|sum(attribute="lost")) }}s. {% endif %}Coasting {{ sm.me_coast_m }} m a lap vs {{ sm.ref_coast_m }} m.</p>
-    {% if session %}
-    {% set pts = session.chart.points %}{% set clean = pts|selectattr("status", "equalto", "clean")|list %}{% set basis = clean if clean else (pts|rejectattr("status", "equalto", "excluded")|list) %}
-    {% if basis %}{% set bt = basis|map(attribute="t")|min %}{% set span = [((basis|map(attribute="t")|max) - bt), 0.5]|max %}
-    <div class="ph" style="margin-top:14px">Gap to your best, every clean lap</div>
-    <div class="bars">{% for p in basis %}{% set d = p.t - bt %}
-      <div class="bar"><span class="sub">{{ p.label|replace("Lap ", "L") }}</span><div class="tr"><div class="fill {{ 'gain' if d < 0.0005 else ('big' if d > 1 else '') }}" style="width:{{ [((d / span) * 100)|round|int, 2]|max }}%"></div></div><span class="v">+{{ "%.2f"|format(d) }}</span></div>
-    {% endfor %}</div>
-    {% endif %}{% endif %}
+    <h2>Full lap: <span class="me">this lap {{ compare.me.lap_time_s|laptime }}</span> vs <span class="rf">{{ refshort }} {{ compare.ref.lap_time_s|laptime }}</span><span class="r">{{ secs(sm.gap_s, none, 3) }}s at the line</span></h2>
+    <div class="readout" id="readout" aria-live="polite"><span class="sub">Hover the chart or the track map to read both laps at one spot.</span></div>
+    <div class="chart trace"><canvas id="lap" role="img" aria-label="Gap, speed, throttle, brake and gear across the whole lap in metres, this lap against {{ reflong }}"></canvas></div>
   </section>
 </div>
 
-{# ================= SECTOR CARDS (worst sector first) ================= #}
-<div class="row r-zooms" id="sectors">
-  {% for z in compare.zooms[:3] %}
+{# ================= TIME LOST + SECTOR CARDS (worst sector first) ================= #}
+{% set zs = compare.zooms[:3] %}
+<div class="row r-zooms" id="sectors" style="--n:{{ zs|length + 1 }}">
+  <section class="p" id="lost">
+    <div class="ph">{% if compare.ref_kind == "prev_best" %}Gained per sector vs your previous best{% else %}Time lost per sector{% endif %}
+      {{ tabs("aar.lostTab", [("lb", "Build-up"), ("lr", "Ranked"), ("ll", "Along the lap")]) }}</div>
+    <div role="tabpanel" id="pan-lb" aria-labelledby="tab-lb"><div id="waterfall"></div>
+      <p class="note">Each step starts where the last one ended; the box is the {{ "%+.3f"|format(sm.gap_s) }}s gap at the line.</p></div>
+    <div role="tabpanel" id="pan-lr" aria-labelledby="tab-lr" hidden>{{ ranklist() }}</div>
+    <div role="tabpanel" id="pan-ll" aria-labelledby="tab-ll" hidden>
+      {% set L = [compare.track_length_m or (compare.bars[-1].end_m if compare.bars else 1), 1]|max %}
+      {% set rates = [] %}{% for b in compare.bars %}{% set _ = rates.append(b.lost / [((b.end_m - b.start_m) / 1000), 0.001]|max) %}{% endfor %}
+      {% set rmax = [(rates|map("abs")|max) if rates else 0, 0.001]|max %}
+      <div class="strip">{% for b in compare.bars %}{% set r = rates[loop.index0] %}<div style="width:{{ ((b.end_m - b.start_m) / L * 100)|round(1) }}%;background:color-mix(in srgb,{{ 'var(--gain)' if r < 0 else 'var(--loss)' }} {{ (((r|abs) / rmax) * 85 + 15)|round|int }}%,var(--quiet))" title="{{ b.name }} {{ b.start_m|round|int }} to {{ b.end_m|round|int }} m">{{ b.name }}</div>{% endfor %}</div>
+      <div class="stripv" style="grid-template-columns:repeat({{ compare.bars|length }},minmax(0,1fr))">{% for b in compare.bars %}<div><b>{{ b.name }}</b>{{ secs(b.lost, gtot) }}<span class="sub">{{ "%.2f"|format(rates[loop.index0]) }} s/km</span></div>{% endfor %}</div>
+      <p class="note">Wider blocks are longer sectors; the colour is seconds per km, so a short sector can cost more per metre.</p>
+    </div>
+    <p class="note">The sectors add up to {{ "%+.3f"|format(compare.bars|sum(attribute="lost")) }}s, the gap at the line.</p>
+  </section>
+  {% for z in zs %}
   <section class="p">
-    <div class="zhd"><span class="name">{{ z.name }}</span><span class="pill gap {{ 'neg' if z.time_lost_s < 0 else '' }}">{{ "%+.3f"|format(z.time_lost_s) }}s</span><span class="sub">{{ z.start_m|round|int }} to {{ z.end_m|round|int }} m</span>{% if z.ref_off_track %}<span class="tag">ref uses curbs</span>{% endif %}</div>
+    <div class="zhd"><span class="name">{{ z.name }}</span><span class="pill tn-{{ loss_tone(z.time_lost_s, gtot) }}">{{ "%+.3f"|format(z.time_lost_s) }}s</span><span class="sub">{{ z.start_m|round|int }} to {{ z.end_m|round|int }} m</span>{% if z.ref_off_track %}<span class="tag">ref uses curbs</span>{% endif %}</div>
     <div class="zstats">
       <div class="zstat">Min speed<b class="{{ 'bad' if z.ref_min_kph - z.me_min_kph > 5 else '' }}">{{ "%.0f"|format(z.me_min_kph) }}<span class="rf">{{ "%.0f"|format(z.ref_min_kph) }}</span></b></div>
       <div class="zstat">Top speed<b class="{{ 'bad' if z.ref_top_kph - z.me_top_kph > 5 else '' }}">{{ "%.0f"|format(z.me_top_kph) }}<span class="rf">{{ "%.0f"|format(z.ref_top_kph) }}</span></b></div>
@@ -406,7 +524,7 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
       <div class="zstat">Full throttle<b class="{{ 'bad' if z.ref_full_throttle_pct - z.me_full_throttle_pct > 10 else '' }}">{{ z.me_full_throttle_pct }}%<span class="rf">{{ z.ref_full_throttle_pct }}%</span></b></div>
       <div class="zstat">Coast m<b class="{{ 'bad' if z.me_coast_m - z.ref_coast_m > 30 else '' }}">{{ z.me_coast_m }}<span class="rf">{{ z.ref_coast_m }}</span></b></div>
     </div>
-    <div class="chart zm"><canvas id="zoom{{ loop.index0 }}" role="img" aria-label="{{ z.name }} speed, brake and throttle, this lap against {{ reflong }}"></canvas></div>
+    <div class="chart zm"><canvas id="zoom{{ loop.index0 }}" role="img" aria-label="{{ z.name }} speed, throttle and brake, this lap against {{ reflong }}"></canvas></div>
   </section>
   {% endfor %}
 </div>
@@ -418,13 +536,14 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
   <h2>Braking, every zone: <span class="me">your clean laps (median)</span> <span class="rf">{{ brk.ref_label or refshort }}</span>{% if brk.clean_count %}<span class="r">{% if brk.session_clean and brk.session_clean != brk.clean_count %}{{ brk.clean_count }} of {{ brk.session_clean }} clean laps used (stricter braking filter){% if brk.left_out %} {{ why("Left out: " ~ brk.left_out|join(", ") ~ ". " ~ glossary.braking_filter) }}{% else %} {{ info("braking_filter") }}{% endif %}{% else %}{{ brk.clean_count }} clean lap{{ 's' if brk.clean_count != 1 else '' }}{% endif %}</span>{% endif %}</h2>
   {% if brk.reason %}<p class="sub" style="font-size:13px;margin-bottom:6px" id="brakingReason">{{ brk.reason }}</p>{% endif %}
   {% if brk.rows %}
+  {% set ztot = brk.zones_s if (brk.zones_s is not none and brk.zones_s > 0) else none %}
   <table>
     <tr><th>Zone</th><th>Brake point {{ info("brake_point") }}</th><th>Peak {{ info("peak") }}</th><th>Rise time {{ info("rise_time") }}</th><th>Release {{ info("release") }}</th><th>Trail overlap {{ info("trail_overlap") }}</th><th>ABS share {{ info("abs_share") }}</th><th>Braking loss {{ info("braking_loss") }}</th><th>Entry loss {{ info("entry_loss") }}</th><th>Repeat share {{ info("repeat_share") }}</th></tr>
     {% for r in brk.rows %}
     <tr class="{{ 'tipz' if r.tip else '' }}"><td><b>{{ r.label }}</b>{% if r.tip %}<span class="tag" style="color:var(--me);border-color:#5A4A12">tip</span>{% endif %}</td>
     <td>{{ bcell(r.brake_point) }}</td><td>{{ bcell(r.peak) }}</td><td>{{ bcell(r.rise) }}</td><td>{{ bcell(r.release) }}</td><td>{{ bcell(r.trail) }}</td><td>{{ bcell(r.abs) }}</td>
-    <td class="{{ 'bad' if r.brake_s is not none and r.brake_s > 0.05 else ('good' if r.brake_s is not none and r.brake_s < 0 else '') }}">{{ "%+.2f"|format(r.brake_s) if r.brake_s is not none else "--" }}</td>
-    <td class="{{ 'bad' if r.entry_s is not none and r.entry_s > 0.05 else ('good' if r.entry_s is not none and r.entry_s < 0 else '') }}">{{ "%+.2f"|format(r.entry_s) if r.entry_s is not none else "--" }}</td>
+    <td>{{ secs(r.brake_s, ztot) if r.brake_s is not none else "--" }}</td>
+    <td>{{ secs(r.entry_s, ztot) if r.entry_s is not none else "--" }}</td>
     <td>{{ bcell(r.repeat) }}</td></tr>
     {% endfor %}
   </table>
@@ -436,8 +555,9 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
 
 {# ================= DETAIL ROW ================= #}
 {% set ex = compare.extras if (compare and compare.extras) else none %}
+{% macro bias(b) %}<div class="kv"><span>Brake bias</span><span><b class="me">you {{ "%.1f"|format(b.me) }}%</b>{% if b.ref is not none %}<span class="rf" style="margin-left:10px">{{ refname }} {{ "%.1f"|format(b.ref) }}%</span>{% endif %}</span></div>{% endmacro %}
 {% if (session and session.grid) or ex %}
-{% set cols = ["minmax(0,1.5fr)"] if (session and session.grid and session.grid.laps) else [] %}{% if ex and ex.gg %}{% set cols = cols + ["minmax(0,.85fr)"] %}{% endif %}{% if ex and ex.tyres %}{% set cols = cols + ["minmax(0,1fr)"] %}{% endif %}{% if session %}{% set cols = cols + ["minmax(0,.9fr)"] %}{% endif %}
+{% set cols = ["minmax(0,1.5fr)"] if (session and session.grid and session.grid.laps) else [] %}{% if ex and ex.gg %}{% set cols = cols + ["minmax(0,1fr)"] %}{% endif %}{% if ex and ex.tyres %}{% set cols = cols + ["minmax(0,1fr)"] %}{% endif %}{% if session %}{% set cols = cols + ["minmax(0,.9fr)"] %}{% endif %}
 <div class="row r-detail" style="grid-template-columns:{{ cols|join(' ') }}">
   {% if session and session.grid and session.grid.laps %}
   {% set g = session.grid %}
@@ -446,7 +566,7 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
     <div class="grid" style="grid-template-columns:48px repeat({{ g.sectors|length }},minmax(0,1fr)) 72px">
       <div></div>{% for s in g.sectors %}<div class="h">{{ s }}</div>{% endfor %}<div class="h" style="text-align:right">Lap</div>
       {% for l in g.laps %}
-      <div class="l">{{ l.label|replace("run ", "R")|replace(" lap ", " L")|replace("Lap ", "L") }}</div>
+      <div class="l">{{ l.label|replace("run ", "R")|replace(" lap ", " L")|replace("lap ", "L") }}</div>
       {% for gp in l.gaps %}{% if gp is none %}<div class="c sub">--</div>{% elif gp < 0.0005 %}<div class="c best">best</div>{% else %}{% set t = [gp / 0.6, 1]|min %}<div class="c" style="background:color-mix(in srgb,var(--heat) {{ (t*100)|round|int }}%,#1E2630)">+{{ "%.2f"|format(gp) }}</div>{% endif %}{% endfor %}
       <div class="t {{ 'best' if l.best_lap else '' }}">{{ l.lap_time_s|laptime }}</div>
       {% endfor %}
@@ -454,40 +574,36 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
   </section>
   {% endif %}
   {% if ex and ex.gg %}
-  <section class="p">
+  {% set gg = ex.gg %}
+  <section class="p" id="friction">
     <h2>Friction circle, this lap</h2>
-    <svg viewBox="-4 -14 208 228" width="100%" role="img" aria-label="Lateral against longitudinal g on this lap" style="display:block;max-width:300px;margin:0 auto">
-      <circle cx="100" cy="100" r="45" fill="none" stroke="#2C3642" stroke-dasharray="3 3"/><circle cx="100" cy="100" r="90" fill="none" stroke="#232A33"/>
-      <line x1="8" x2="192" y1="100" y2="100" stroke="#232A33"/><line y1="8" y2="192" x1="100" x2="100" stroke="#232A33"/>
-      {% for i in range(ex.gg.lat|length) %}<circle cx="{{ (100 + ex.gg.lat[i] * 45)|round(1) }}" cy="{{ (100 - ex.gg.lon[i] * 45)|round(1) }}" r="1.6" fill="#FFD23F" fill-opacity=".55"/>{% endfor %}
-      <text x="100" y="-3" text-anchor="middle" font-size="10" fill="#9AA6B2">accel</text><text x="100" y="209" text-anchor="middle" font-size="10" fill="#9AA6B2">brake</text>
-      <text x="200" y="20" text-anchor="end" font-size="10" fill="#9AA6B2">2 g</text>
-    </svg>
-    <div class="legend" style="justify-content:center;margin-top:4px"><span>dashed ring 1 g</span><span>outer ring 2 g</span></div>
-    {% if ex.bias and not ex.tyres %}<div class="kv" style="margin-top:6px"><span>Brake bias</span><span><b class="me">{{ "%.1f"|format(ex.bias.me) }}%</b>{% if ex.bias.ref is not none %} <span class="rf" style="margin-left:6px">{{ "%.1f"|format(ex.bias.ref) }}%</span>{% endif %}</span></div>{% endif %}
-    <div class="kv" style="margin-top:6px"><span>Peak braking <b>{{ "%.2f"|format(ex.gg.peak_brake_g) }} g</b></span><span>Peak cornering <b>{{ "%.2f"|format(ex.gg.peak_lat_g) }} g</b></span></div>
+    <div id="gg" role="img" aria-label="Lateral against longitudinal g on this lap, with your grip limit of {{ gg.limit_g }} g"></div>
+    {% if gg.flag is defined %}
+    <div class="legend" style="margin-top:6px"><span><span class="sw dot" style="background:var(--me)"></span>inside your limit</span>{% if gg.past_n %}<span><span class="sw dot" style="background:var(--loss)"></span>past it: a slide, kerb or lock-up ({{ gg.past_n }} sample{{ 's' if gg.past_n != 1 else '' }}{% if gg.slide_n %}, {{ gg.slide_n }} in a countersteer{% endif %})</span>{% endif %}{% if gg.pinned_n %}<span>{{ gg.pinned_n }} off scale, drawn on the edge</span>{% endif %}</div>
+    {% endif %}
+    {% if ex.bias and not ex.tyres %}{{ bias(ex.bias) }}{% endif %}
+    <div class="kv"><span>Peak braking</span><b>{{ "%.2f"|format(gg.peak_brake_g) }} g</b></div>
+    <div class="kv"><span>Peak cornering</span><b>{{ "%.2f"|format(gg.peak_lat_g) }} g</b></div>
   </section>
   {% endif %}
   {% if ex and ex.tyres %}
   <section class="p">
     <h2>Tyre temps °C, inside to outside, lap average</h2>
-    {% if ex.tyres %}
     <div class="tyres">
       {% for pos, name in [("LF","Left front"),("RF","Right front"),("LR","Left rear"),("RR","Right rear")] if pos in ex.tyres %}
       <div class="tyre"><div class="n">{{ name }}</div><div class="cells">{% for t in ex.tyres[pos] %}{% set k = [[(t - 40) / 25, 0]|max, 1]|min %}<span style="background:color-mix(in srgb,#D9683A {{ (k*100)|round|int }}%,#2B5D8A)">{{ "%.0f"|format(t) }}</span>{% endfor %}</div></div>
       {% endfor %}
     </div>
-    {% endif %}
-    {% if ex.bias %}<div class="kv" style="margin-top:12px;border-top:1px solid var(--border);padding-top:8px"><span>Brake bias</span><span><b class="me">{{ "%.1f"|format(ex.bias.me) }}%</b>{% if ex.bias.ref is not none %} <span class="rf" style="margin-left:6px">{{ "%.1f"|format(ex.bias.ref) }}%</span>{% endif %}</span></div>{% endif %}
+    {% if ex.bias %}<div style="margin-top:12px">{{ bias(ex.bias) }}</div>{% endif %}
   </section>
   {% endif %}
   {% if session %}
   <section class="p" id="stints">
     <h2>Runs</h2>
     {% for r in session.stints %}
-    <div class="kv"><span>Run {{ r.run }}, {{ r.laps }} laps{% if r.warmup is defined and r.warmup %}, {{ r.warmup }} warm-up{% endif %}</span><span><b>{{ r.best_s|laptime }}</b>{% if r.trend_s_per_lap is not none %} <span class="{{ 'good' if r.trend_s_per_lap < 0 else 'bad' }}">{{ "%+.3f"|format(r.trend_s_per_lap) }}/lap</span>{% endif %}</span></div>
+    <div class="kv"><span>Run {{ r.run }}, {{ r.laps }} lap{{ 's' if r.laps != 1 else '' }}{% if r.warmup is defined and r.warmup %}, {{ r.warmup }} warm-up{% endif %}</span><span><b>{{ r.best_s|laptime }}</b>{% if r.trend_s_per_lap is not none and not low %} <span class="{{ 'good' if r.trend_s_per_lap < 0 else 'bad' }}">{{ "%+.3f"|format(r.trend_s_per_lap) }}/lap</span>{% endif %}</span></div>
     {% endfor %}
-    <p class="note">Change per lap fitted over settled laps {{ info("trend_lap") }}</p>
+    {% if not low and session.stints|selectattr("trend_s_per_lap", "ne", none)|list %}<p class="note">Change per lap fitted over settled laps {{ info("trend_lap") }}</p>{% endif %}
     {% if session.dirty %}<details class="plain"><summary>{{ session.dirty|length }} lap{{ 's' if session.dirty|length != 1 else '' }} with an incident or off track (left out)</summary><ul>{% for r in session.dirty %}<li>Run {{ r.run }} lap {{ r.lap }} ({{ r.lap_time_s|laptime }})</li>{% endfor %}</ul></details>{% endif %}
     {% if session.rejected %}<details class="plain"><summary>{{ session.rejected|length }} lap{{ 's' if session.rejected|length != 1 else '' }} excluded</summary><ul>{% for r in session.rejected %}<li>Run {{ r.run }} lap {{ r.lap }} ({{ r.lap_time_s|laptime }}): {{ r.reason }}</li>{% endfor %}</ul></details>{% endif %}
   </section>
@@ -502,50 +618,79 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
     <div class="kpis">
       <div class="kpi"><div class="k">Best lap {{ info("best") }}</div><div class="v me">{{ st.best_lap_s|laptime }}</div><div class="s">{{ st.valid_clean_laps }} clean of {{ st.valid_laps }} valid {{ info("clean") }}</div></div>
       <div class="kpi"><div class="k">Theoretical {{ info("theoretical") }}</div><div class="v good">{{ st.theoretical_best_s|laptime }}</div><div class="s">{{ "%.3f"|format(st.on_the_table_s) }}s in your own sectors</div></div>
-      <div class="kpi"><div class="k">Avg best 5 {{ info("avg5") }}</div><div class="v">{{ st.avg5_s|laptime }}</div><div class="s">{% if session.typical_lap %}typical lap {{ session.typical_lap.lap_time_s|laptime }} ({{ session.typical_lap.label }}) {{ info("typical") }}{% else %}no typical lap yet{% endif %}</div></div>
-      {% set sg = st.settled_sigma_s if st.settled_sigma_s is defined else st.consistency_sigma_s %}
-      <div class="kpi"><div class="k">Consistency σ {{ info("sigma") }}</div><div class="v {{ 'good' if sg < 0.2 else 'bad' }}">{{ "%.3f"|format(sg) }}s</div><div class="s">{{ st.settled_laps }} settled{% if st.warmup_laps %}, {{ st.warmup_laps }} warm-up out{% endif %}{% if "%.3f"|format(st.consistency_sigma_s) != "%.3f"|format(sg) %}, all laps {{ "%.3f"|format(st.consistency_sigma_s) }}{% endif %}</div></div>
+      <div class="kpi"><div class="k">Avg best 5 {{ info("avg5") }}</div><div class="v">{{ "--" if low else st.avg5_s|laptime }}</div><div class="s">{% if low %}{{ lowtxt }}{% elif session.typical_lap %}typical lap {{ session.typical_lap.lap_time_s|laptime }} ({{ session.typical_lap.label }}) {{ info("typical") }}{% else %}no typical lap yet{% endif %}</div></div>
+      <div class="kpi"><div class="k">Consistency σ {{ info("sigma") }}</div><div class="v {{ '' if low else ('good' if sg < 0.2 else 'bad') }}">{{ "--" if low else "%.3f"|format(sg) ~ "s" }}</div><div class="s">{% if low %}{{ lowtxt }}{% else %}{{ st.settled_laps }} settled{% if st.warmup_laps %}, {{ st.warmup_laps }} warm-up out{% endif %}{% if "%.3f"|format(st.consistency_sigma_s) != "%.3f"|format(sg) %}, all laps {{ "%.3f"|format(st.consistency_sigma_s) }}{% endif %}{% endif %}</div></div>
     </div>
     {% if not st.clean_basis %}<p class="note me">No clean laps this session (every lap had an off track or incident), so these stats use all valid laps.</p>{% endif %}
     {% set pace = (insights["items"]|selectattr("kind", "in", ["pace"])|list) if insights else [] %}
-    <div class="ph" style="margin-top:12px">Every lap{% if pace %}: <span style="color:var(--ink)">{{ pace[0].text }}</span>{% endif %}</div>
-    <div class="legend" style="margin-bottom:4px">
-      <span><span class="sw dot" style="background:var(--me)"></span>Clean</span>
-      <span><span class="sw ring"></span>Incident or off track</span>
-      <span>▲ Excluded</span>
-      <span><span class="sw" style="background:var(--gain)"></span>Theoretical</span>
-      <span>★ Best</span><span style="margin-left:auto">lower is faster</span>
+    <div class="ph" style="margin-top:12px">Every lap{% if pace and not low %}: <span style="color:var(--ink);font-weight:400">{{ pace[0].text }}</span>{% endif %}
+      {% if not low %}{{ tabs("aar.lapsTab", [("ls", "By stint"), ("lg", "Gap per lap")]) }}{% endif %}</div>
+    <div role="tabpanel" id="pan-ls" aria-labelledby="tab-ls">
+      <div class="legend" style="margin-bottom:4px">
+        <span><span class="sw dot" style="background:var(--me)"></span>Clean</span>
+        <span><span class="sw ring"></span>Incident or off track</span>
+        <span><span class="bad">↑</span> Left out, off scale</span>
+        <span><span class="sw" style="background:var(--gain)"></span>Theoretical</span>
+        {% if session.typical_lap and not low %}<span><span class="sw" style="background:var(--sub)"></span>Typical lap</span>{% endif %}
+        <span>★ Best</span><span style="margin-left:auto">lower is faster</span>
+      </div>
+      <div class="chart"><canvas id="sessLaps" role="img" aria-label="Lap time for every lap of the session, with warm-up and pit laps shaded and the theoretical best line"></canvas></div>
     </div>
-    <div class="chart"><canvas id="sessLaps" role="img" aria-label="Lap time for every timed lap of the session, with the theoretical best line"></canvas></div>
+    {% if not low %}
+    <div role="tabpanel" id="pan-lg" aria-labelledby="tab-lg" hidden>
+      {% set gmax = [(lap_rows.rows|selectattr("gap", "ne", none)|map(attribute="gap")|max) if lap_rows.rows|selectattr("gap", "ne", none)|list else 0, 0.01]|max %}
+      <div class="laprows">{% for r in lap_rows.rows %}
+        <div class="lr"><span class="ln">{{ r.label }}</span><div class="lb">
+        {% if r.kind == "excluded" %}<span class="sub">{{ r.short }}{% if r.t is not none %} {{ r.t|laptime }}{% endif %}</span>
+        {% elif r.kind == "best" %}<i class="fl-gain" style="width:2px"></i><span>best {{ r.t|laptime }}</span>
+        {% elif r.kind == "dirty" %}<i class="fl-neutral" style="width:{{ [(r.gap / gmax * 75)|round(1), 0.5]|max }}%"></i><span class="sub">+{{ "%.2f"|format(r.gap) }} off</span>
+        {% else %}{% set tn = loss_tone(r.gap) %}<i class="fl-{{ tn }}" style="width:{{ [(r.gap / gmax * 75)|round(1), 0.5]|max }}%"></i><span class="t-{{ tn }}">+{{ "%.2f"|format(r.gap) }}</span>{% endif %}
+        </div></div>{% endfor %}</div>
+      <p class="note">Gap to your best lap. Laps left out show why.</p>
+    </div>
+    {% endif %}
   </section>
   <section class="p tw">
     <h2>Sectors</h2>
-    <table>
-      <tr><th>Sector</th><th>Best</th><th>Set on</th><th>Typical sector {{ info("typical_sector") }}</th><th>Loss {{ info("typical_loss") }}</th><th>Best lap gave {{ info("best_lap_delta") }}</th></tr>
+    {% set dtot = session.sectors|sum(attribute='best_lap_delta') %}
+    <table class="tight">
+      <tr><th>Sector</th><th>Best</th><th>Set on</th>{% if not low %}<th>Typical {{ info("typical_sector") }}</th><th>Loss {{ info("typical_loss") }}</th>{% endif %}<th>Best lap {{ info("best_lap_delta") }}</th></tr>
       {% set maxl = session.sectors|map(attribute='typical_loss')|max %}
       {% for s in session.sectors %}
-      <tr class="{{ 'hl' if s.biggest_loss else '' }}"><td><b>{{ s.short }}</b>{% if s.biggest_loss %}<span class="tag" style="color:var(--me);border-color:#5A4A12">biggest gap</span>{% endif %}</td>
-      <td class="good">{{ "%.3f"|format(s.best) }}</td><td class="sub">{{ s.best_lap_no }}</td><td>{{ "%.3f"|format(s.median) }}</td>
-      <td>{{ "%.3f"|format(s.typical_loss) }}<span class="sig" style="width:{{ ((s.typical_loss / maxl * 36) if maxl > 0 else 0)|round|int }}px"></span></td>
-      <td class="{{ 'bad' if s.best_lap_delta >= 0.1 else 'sub' }}">{{ "+%.3f"|format(s.best_lap_delta) if s.best_lap_delta > 0.0005 else "best" }}</td></tr>
+      <tr class="{{ 'hl' if s.biggest_loss and not low else '' }}"><td><b>{{ s.short }}</b>{% if s.biggest_loss and not low %}<span class="tag" style="color:var(--me);border-color:#5A4A12">biggest gap</span>{% endif %}</td>
+      <td class="good">{{ "%.3f"|format(s.best) }}</td><td class="sub">{{ s.best_lap_no }}</td>
+      {% if not low %}<td>{{ "%.3f"|format(s.median) }}</td>
+      <td>{{ "%.3f"|format(s.typical_loss) }}<span class="sig" style="width:{{ ((s.typical_loss / maxl * 30) if maxl > 0 else 0)|round|int }}px"></span></td>{% endif %}
+      {% set tn = loss_tone(s.best_lap_delta, dtot if dtot > 0 else none) %}
+      <td class="t-{{ tn }}">{{ "+%.3f"|format(s.best_lap_delta) if tn in ("small", "big") else "best" }}</td></tr>
       {% endfor %}
     </table>
+    {% if low %}<p class="tfoot">Typical sectors need {{ min_clean }} clean laps.</p>
+    {% else %}
     {% set tl = session.sectors|sum(attribute='typical_loss') %}
     {% set big = session.sectors|sort(attribute='typical_loss', reverse=True) %}
     <p class="tfoot">Your typical sectors add up to {{ "%.2f"|format(tl) }}s more than your best sectors.{% if big[0].typical_loss > 0.05 %} Most of it is {{ big[0].short }}{% if big|length > 1 and big[1].typical_loss > 0.05 %} and {{ big[1].short }}{% endif %}.{% endif %}</p>
+    {% endif %}
   </section>
+</div>
+{% elif session_empty %}
+<div class="row r-session" id="session">
+  <section class="p"><h2>Every lap</h2><p class="empty">No valid lap this session ({{ session_empty }}), so there is nothing to chart.</p></section>
+  <section class="p"><h2>Sectors</h2><p class="empty">Sector times start with your first clean lap.</p></section>
 </div>
 {% endif %}
 
 {# ================= BEST VS TYPICAL + TREND ================= #}
+{% set typical = typical if not low else none %}
 {% if typical or trend %}
 <div class="row {{ 'r-two' if (typical and trend and not trend.first) else '' }}">
   {% if typical %}
   <section class="p" id="typical">
     <h2>Best lap vs your typical lap ({{ typical.label }}, {{ typical.lap_time_s|laptime }}, typical lap +{{ "%.2f"|format(typical.gap_s) }}s slower than best) {{ info("typical") }}</h2>
+    {% set ttot = typical.gap_s if typical.gap_s > 0 else none %}
     <div class="bars">
-      {% for b in typical.bars %}
-      <div class="bar"><b>{{ b.name }}</b><div class="tr"><div class="fill {{ 'big' if loop.first else '' }}" style="width:{{ b.width }}%"></div></div><span class="v {{ 'bad' if b.lost > 0.15 else '' }}">{{ "%+.3f"|format(b.lost) }}</span></div>
+      {% for b in typical.bars %}{% set tn = loss_tone(b.lost, ttot) %}
+      <div class="bar"><b>{{ b.name }}</b><div class="tr"><div class="fill fl-{{ tn }}" style="width:{{ b.width }}%"></div></div><span class="v t-{{ tn }}">{{ "%+.3f"|format(b.lost) }}</span></div>
       {% endfor %}
     </div>
     {% if typical.notes %}<ul class="notes">{% for n in typical.notes %}<li><b>{{ n.corner }}</b> On your typical lap: {{ n.text }}</li>{% endfor %}</ul>{% endif %}
@@ -562,7 +707,7 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
     <div class="chart sm"><canvas id="trendChart" role="img" aria-label="Best lap and average of best 5 across recent sessions"></canvas></div>
     {% if trend.sectors %}
     <div class="tw" style="margin-top:8px"><table>
-      <tr><th>Sector vs last session</th><th>Typical</th><th>Prev</th><th>Best</th><th>Prev</th><th></th></tr>
+      <tr><th>Sector vs last session</th><th>Typical</th><th>Prev typical</th><th>Best</th><th>Prev best</th><th></th></tr>
       {% for c in trend.sectors %}
       <tr><td>{{ c.name }}</td><td>{{ "%.3f"|format(c.typical) }}</td><td class="sub">{{ "%.3f"|format(c.prev_typical) if c.prev_typical is not none else "--" }}</td>
       <td>{{ "%.3f"|format(c.best) }}</td><td class="sub">{{ "%.3f"|format(c.prev_best) if c.prev_best is not none else "--" }}</td>
@@ -585,7 +730,7 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
     <tr><th>Sector</th><th>Lost</th><th>Min km/h</th><th>Top km/h</th><th>Peak brake %</th><th>Brake m</th><th>Full throttle %</th><th>Coast m</th><th>Steer °</th></tr>
     {% for c in compare.sectors %}
     <tr><td><b>{{ c.name }}</b> <span class="sub">{{ c.start_m|round|int }} to {{ c.end_m|round|int }} m</span>{% if c.ref_off_track %}<span class="tag">curbs</span>{% endif %}</td>
-    <td class="{{ 'bad' if c.time_lost_s > 0.3 else ('good' if c.time_lost_s < 0 else '') }}">{{ "%+.3f"|format(c.time_lost_s) }}</td>
+    <td>{{ secs(c.time_lost_s, gtot, 3) }}</td>
     <td><span class="{{ 'bad' if (c.ref_min_kph - c.me_min_kph) > 5 else 'me' }}">{{ "%.0f"|format(c.me_min_kph) }}</span><span class="rf">{{ "%.0f"|format(c.ref_min_kph) }}</span></td>
     <td><span class="{{ 'bad' if (c.ref_top_kph - c.me_top_kph) > 5 else 'me' }}">{{ "%.0f"|format(c.me_top_kph) }}</span><span class="rf">{{ "%.0f"|format(c.ref_top_kph) }}</span></td>
     <td><span class="{{ 'bad' if (c.me_peak_brake - c.ref_peak_brake) > 0.10 else 'me' }}">{{ (c.me_peak_brake*100)|round|int }}</span><span class="rf">{{ (c.ref_peak_brake*100)|round|int }}</span></td>
@@ -595,7 +740,7 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
     <td><span class="me">{{ c.me_max_steer_deg if c.me_max_steer_deg is not none else "--" }}</span><span class="rf">{{ c.ref_max_steer_deg if c.ref_max_steer_deg is not none else "--" }}</span></td></tr>
     {% endfor %}
     </table>
-    <p class="note">Sectors are the track's own splits{% if not compare.sectors_from_track %} (this session has none stored, so the lap is cut into equal parts){% endif %}. The Lost column adds up to the gap at the line.</p>
+    <p class="note">Sectors are the track's own splits{% if not compare.sectors_from_track %} (this session has none stored, so the lap is cut into equal parts){% endif %}. The Lost column adds up to the gap at the line. Coasting {{ sm.me_coast_m }} m a lap vs {{ sm.ref_coast_m }} m.</p>
   </section>
   {% if compare.stability and (compare.stability.me or compare.stability.ref) %}
   <section class="p">
@@ -625,18 +770,34 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
   document.addEventListener('focusin',e=>{const el=e.target.closest&&e.target.closest('.info');el?show(el):hide()});
   document.addEventListener('scroll',hide,true);
 })();
+
+// tabs: real buttons with role="tab", arrow keys move between them, the last pick is remembered per tab set
+window.AAR_TAB_HOOKS=[];
+(function(){
+  const get=k=>{try{return localStorage.getItem(k)}catch(e){return null}}, put=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+  document.querySelectorAll('[role="tablist"][data-key]').forEach(list=>{
+    const tabs=[...list.querySelectorAll('[role="tab"]')], key=list.dataset.key;
+    function pick(t,save){tabs.forEach(b=>{const on=b===t;b.setAttribute('aria-selected',on?'true':'false');b.tabIndex=on?0:-1;
+      const p=document.getElementById(b.getAttribute('aria-controls'));if(p)p.hidden=!on});
+      if(save)put(key,t.dataset.tab);window.AAR_TAB_HOOKS.forEach(f=>f(t.dataset.tab))}
+    tabs.forEach((t,i)=>{t.addEventListener('click',()=>pick(t,true));
+      t.addEventListener('keydown',e=>{let j=null;if(e.key==='ArrowRight')j=(i+1)%tabs.length;else if(e.key==='ArrowLeft')j=(i-1+tabs.length)%tabs.length;
+        else if(e.key==='Home')j=0;else if(e.key==='End')j=tabs.length-1;if(j!=null){e.preventDefault();tabs[j].focus();pick(tabs[j],true)}})});
+    const saved=tabs.find(t=>t.dataset.tab===get(key));pick(saved||tabs[0],false);
+  });
+})();
 </script>
 
 <script>
-// reference lap picker in the header
+// reference lap picker in the header: in the app the dropdown replaces the text
 (function(){
-  const sel=document.getElementById('refsel'), note=document.getElementById('refpickNote'); if(!sel) return;
+  const sel=document.getElementById('refsel'), note=document.getElementById('refpickNote'), txt=document.getElementById('refText'); if(!sel) return;
   const sidm=document.querySelector('meta[name="aar-session-id"]'), sid=sidm?+sidm.content:null;
-  if(!/^https?:/.test(location.protocol)||!sid){note.hidden=false;return}
+  if(!/^https?:/.test(location.protocol)||!sid){return}
   fetch('/api/references?session='+sid).then(r=>r.json()).then(d=>{
     if(!d.options||d.options.length<2) return;
     d.options.forEach(o=>{const e=document.createElement('option');e.value=o.choice;e.textContent=o.label;if(o.choice===d.current)e.selected=true;sel.appendChild(e)});
-    sel.hidden=false;
+    sel.hidden=false;txt.hidden=true;
   }).catch(()=>{});
   sel.onchange=async()=>{
     sel.disabled=true;
@@ -692,37 +853,104 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
 const css=getComputedStyle(document.documentElement);
 const v=n=>css.getPropertyValue(n).trim();
 const ME=v('--me'),REF=v('--ref'),SUB=v('--sub'),GRID=v('--grid'),LOSS=v('--loss'),GAIN=v('--gain'),INK=v('--ink'),PANEL=v('--panel'),BORDER=v('--border');
-const FONT=v('--font');
+const LOSS2=v('--loss2'),LOSSFILL=v('--lossfill'),QUIET=v('--quiet');
+const FONT=v('--font'), FONTQ=FONT.replace(/"/g,"'");
+const TONE_FILL={gain:GAIN,neutral:QUIET,small:LOSSFILL,big:LOSS}, TONE_TEXT={gain:GAIN,neutral:SUB,small:LOSS2,big:LOSS};
 const fmt=s=>{const m=Math.floor(s/60);return m+':'+(s-60*m).toFixed(2).padStart(5,'0')};
 const fmt3=s=>{const m=Math.floor(s/60);return m+':'+(s-60*m).toFixed(3).padStart(6,'0')};
 const xy=(xs,ys)=>ys.map((y,i)=>({x:xs[i],y:y}));
 const alpha=(hex,a)=>{const h=hex.replace('#','');const n=parseInt(h.length===3?h.split('').map(c=>c+c).join(''):h,16);return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`};
+const mixHex=(a,b,t)=>{const p=h=>{const n=parseInt(h.replace('#',''),16);return [n>>16&255,n>>8&255,n&255]};const A=p(a),B=p(b);return `rgb(${A.map((x,i)=>Math.round(x+(B[i]-x)*t))})`};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const onResize=(el,f)=>{if(!el)return;let w=0;const ro=new ResizeObserver(()=>{if(el.clientWidth&&el.clientWidth!==w){w=el.clientWidth;f()}});ro.observe(el)};
+// the one shared cursor, by distance in metres (map, full lap chart, sector cards)
+const CUR={d:null,charts:[],map:null,readout:null};
+function setCursor(d){if(d==null||!isFinite(d))return;CUR.d=d;CUR.charts.forEach(c=>{c.$cur=c.$toLocal?c.$toLocal(d):d;c.draw()});if(CUR.map)CUR.map(d);if(CUR.readout)CUR.readout(d)}
+function nearestIdx(xs,x){let lo=0,hi=xs.length-1;if(hi<0)return -1;while(hi-lo>1){const m=(lo+hi)>>1;if(xs[m]<x)lo=m;else hi=m}return Math.abs(xs[lo]-x)<=Math.abs(xs[hi]-x)?lo:hi}
 
 {% if compare and compare.map %}
-// track map from GPS, colored by time gained or lost per 100 m
+// track map: thin grey line, colour only where you lose or gain (thicker = more lost per 100 m), sector start dots,
+// numbered badges at each sector's middle and the cursor dot with an arrow. Sizes are screen px at every width.
 (function(){
   const M={{ compare.map|tojson_safe }};
+  const tone=[{% for b in compare.map.badges %}{{ loss_tone(b.lost, gtot)|tojson_safe }}{{ "," if not loop.last }}{% endfor %}];
   const el=document.getElementById('map'); if(!el) return;
-  const lim=0.25;
-  const mix=(a,b,t)=>a.map((x,i)=>Math.round(x+(b[i]-x)*t));
-  const rgb=h=>{const n=parseInt(h.replace('#',''),16);return [n>>16&255,n>>8&255,n&255]};
-  const cG=rgb(GAIN),cN=rgb('#3A434F'),cL=rgb(LOSS);
-  const col=r=>{const t=Math.max(-1,Math.min(1,r/lim));const c=t<0?mix(cN,cG,-t):mix(cN,cL,t);return `rgb(${c})`};
-  const P=M.pts;
-  let s=`<svg viewBox="${M.x0} ${M.y0} ${M.w} ${M.h}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Track map colored by time gained or lost">`;
-  s+=`<polyline points="${P.map(p=>p[0]+','+p[1]).join(' ')}" fill="none" stroke="#1A2029" stroke-width="30" stroke-linejoin="round" stroke-linecap="round"/>`;
-  for(let i=0;i<P.length-1;i++){s+=`<line x1="${P[i][0]}" y1="${P[i][1]}" x2="${P[i+1][0]}" y2="${P[i+1][1]}" stroke="${col(P[i][2])}" stroke-width="11" stroke-linecap="round"/>`}
-  s+=`<rect x="${M.start[0]-6}" y="${M.start[1]-18}" width="12" height="36" fill="${INK}"/>`;
-  M.moments.forEach(m=>{s+=`<path d="M${m.x} ${m.y-32} l12 20 h-24z" fill="${m.severity==='moment'?LOSS:ME}" stroke="${PANEL}" stroke-width="3"/>`});
-  // one label per sector, placed outside the line in the report builder (leader line from the sector's midpoint)
-  M.labels.forEach(l=>{
-    const bad=l.lost>0.1, good=l.lost<-0.02, c=bad?LOSS:(good?GAIN:SUB);
-    s+=`<g><line x1="${l.x}" y1="${l.y}" x2="${l.lx}" y2="${l.ly}" stroke="${c}" stroke-width="3"/>`+
-       `<circle cx="${l.x}" cy="${l.y}" r="8" fill="${INK}" stroke="${PANEL}" stroke-width="4"/>`+
-       `<rect x="${l.bx}" y="${l.by}" width="${l.bw}" height="${l.bh}" fill="${PANEL}" stroke="${c}" stroke-width="2.5"/>`+
-       `<text x="${l.bx+l.bw/2}" y="${l.by+l.bh/2+10}" text-anchor="middle" font-size="30" font-weight="700" fill="${c}" font-family="${FONT.replace(/"/g,"'")}">${l.text}</text></g>`;
-  });
+  const P=M.pts, LIM=0.25, THR=0.02;
+  let s=`<svg viewBox="${M.x0} ${M.y0} ${M.w} ${M.h}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Track map: grey where even, red where you lose time (thicker loses more per 100 m), green where you gain; numbered badges are the sectors">`;
+  s+=`<polyline points="${P.map(p=>p[0]+','+p[1]).join(' ')} ${P[0][0]},${P[0][1]}" fill="none" stroke="${QUIET}" stroke-width="4" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+  for(let i=0;i<P.length-1;i++){const r=P[i][2];if(r>=THR){const t=Math.min(r/LIM,1);
+      s+=`<line x1="${P[i][0]}" y1="${P[i][1]}" x2="${P[i+1][0]}" y2="${P[i+1][1]}" stroke="${mixHex(LOSSFILL,LOSS,t)}" stroke-width="${(4+8*t).toFixed(1)}" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`}
+    else if(r<=-THR){s+=`<line x1="${P[i][0]}" y1="${P[i][1]}" x2="${P[i+1][0]}" y2="${P[i+1][1]}" stroke="${GAIN}" stroke-width="4" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`}}
+  const fx=(x,y,inner,extra)=>`<g class="fx" data-x="${x}" data-y="${y}"${extra||''}>${inner}</g>`;
+  s+=fx(M.start[0],M.start[1],`<rect x="-3" y="-10" width="6" height="20" fill="${INK}"/>`);
+  M.starts.forEach(p=>{s+=fx(p.x,p.y,`<circle r="4" fill="${PANEL}" stroke="${INK}" stroke-width="1.8"/>`)});
+  M.moments.forEach(m=>{s+=fx(m.x,m.y,`<path d="M0 -20 l7 11 h-14z" fill="${m.severity==='moment'?LOSS:ME}" stroke="${PANEL}" stroke-width="1.5"/>`)});
+  M.badges.forEach((b,i)=>{s+=fx(b.x,b.y,`<circle r="12" fill="${PANEL}" stroke="${TONE_FILL[tone[i]]===QUIET?SUB:TONE_FILL[tone[i]]}" stroke-width="2.2"/><text y="4.6" text-anchor="middle" font-size="13" font-weight="700" fill="${INK}" font-family="${FONTQ}">${b.n}</text><title>${esc(b.name)} ${b.lost>0?'+':''}${b.lost.toFixed(2)}s</title>`)});
+  s+=fx(0,0,`<path d="M8 0 H22 M16 -6 L23 0 L16 6" stroke="${ME}" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle r="6" fill="${ME}" stroke="${PANEL}" stroke-width="2"/>`,' id="mapCur" visibility="hidden"');
   el.innerHTML=s+'</svg>';
+  const svg=el.querySelector('svg'), cur=el.querySelector('#mapCur');
+  let k=1, ang=0;
+  function place(g,rot){g.setAttribute('transform',`translate(${g.dataset.x} ${g.dataset.y}) scale(${k})${rot!=null?` rotate(${rot})`:''}`)}
+  function rescale(){const m=svg.getScreenCTM();if(!m||!m.a)return;k=1/m.a;el.querySelectorAll('g.fx').forEach(g=>place(g,g===cur?ang:null))}
+  onResize(el,rescale);rescale();
+  const D=P.map(p=>p[3]);
+  CUR.map=d=>{const i=nearestIdx(D,d),a=P[Math.max(0,i-2)],b=P[Math.min(P.length-1,i+2)];ang=Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI;
+    cur.dataset.x=P[i][0];cur.dataset.y=P[i][1];cur.setAttribute('visibility','visible');place(cur,ang)};
+  svg.addEventListener('pointermove',e=>{const m=svg.getScreenCTM();if(!m)return;const pt=svg.createSVGPoint();pt.x=e.clientX;pt.y=e.clientY;const q=pt.matrixTransform(m.inverse());
+    let best=-1,bd=1e18;for(let i=0;i<P.length;i++){const dx=P[i][0]-q.x,dy=P[i][1]-q.y,dd=dx*dx+dy*dy;if(dd<bd){bd=dd;best=i}}
+    if(best>=0&&Math.sqrt(bd)/k<=20)setCursor(P[best][3])});
+})();
+{% endif %}
+
+{% if compare %}
+// time lost per sector, Build-up tab: a waterfall that adds every sector to the gap at the line
+(function(){
+  const B={{ compare.bars|tojson_safe }}, GAP={{ sm.gap_s|tojson_safe }};
+  const tone=[{% for b in compare.bars %}{{ loss_tone(b.lost, gtot)|tojson_safe }}{{ "," if not loop.last }}{% endfor %}];
+  const el=document.getElementById('waterfall'); if(!el||!B.length) return;
+  function draw(){const W=el.clientWidth; if(!W) return; const H=200, top=22, bot=H-24, n=B.length+1, slot=W/n, bw=Math.min(46,slot*0.72);
+    let c=0;const cum=[0];B.forEach(b=>{c+=b.lost;cum.push(c)});
+    const lo=Math.min(0,...cum,GAP), hi=Math.max(0,...cum,GAP), span=(hi-lo)||1, Y=val=>top+(hi-val)/span*(bot-top);
+    let s=`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Waterfall of time lost per sector, adding up to the gap at the line" style="display:block">`;
+    s+=`<line x1="0" x2="${W}" y1="${Y(0)}" y2="${Y(0)}" stroke="${GRID}"/>`;
+    B.forEach((b,i)=>{const x=i*slot+(slot-bw)/2, y0=Y(cum[i]), y1=Y(cum[i+1]), yt=Math.min(y0,y1), h=Math.max(Math.abs(y1-y0),1.5);
+      s+=`<rect x="${x.toFixed(1)}" y="${yt.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${TONE_FILL[tone[i]]}"/>`;
+      s+=`<text x="${(x+bw/2).toFixed(1)}" y="${(b.lost>=0?yt-6:yt+h+15).toFixed(1)}" text-anchor="middle" font-size="13" fill="${TONE_TEXT[tone[i]]}" font-family="${FONTQ}">${b.lost>0?'+':''}${b.lost.toFixed(2)}</text>`;
+      s+=`<text x="${(x+bw/2).toFixed(1)}" y="${H-4}" text-anchor="middle" font-size="13" font-weight="700" fill="${INK}" font-family="${FONTQ}">${esc(b.name)}</text>`;
+      if(i<B.length-1)s+=`<line x1="${(x+bw).toFixed(1)}" x2="${((i+1)*slot+(slot-bw)/2).toFixed(1)}" y1="${y1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${SUB}" stroke-dasharray="2 2"/>`});
+    const gx=B.length*slot+(slot-bw)/2, gy=Math.min(Y(0),Y(GAP)), gh=Math.max(Math.abs(Y(GAP)-Y(0)),1.5);
+    s+=`<rect x="${gx.toFixed(1)}" y="${gy.toFixed(1)}" width="${bw.toFixed(1)}" height="${gh.toFixed(1)}" fill="none" stroke="${INK}" stroke-width="1.5"/>`;
+    s+=`<text x="${(gx+bw/2).toFixed(1)}" y="${(GAP>=0?gy-6:gy+gh+15).toFixed(1)}" text-anchor="middle" font-size="13" fill="${INK}" font-family="${FONTQ}">${GAP>0?'+':''}${GAP.toFixed(2)}</text>`;
+    s+=`<text x="${(gx+bw/2).toFixed(1)}" y="${H-4}" text-anchor="middle" font-size="13" font-weight="700" fill="${INK}" font-family="${FONTQ}">Gap</text>`;
+    el.innerHTML=s+'</svg>'}
+  onResize(el,draw);window.AAR_TAB_HOOKS.push(t=>{if(t==='lb')draw()});draw();
+})();
+{% endif %}
+
+{% if ex and ex.gg and ex.gg.flag is defined %}
+// friction circle: the white ring is your grip limit this lap, the dark red band past it runs to the outer edge
+(function(){
+  const G={{ ex.gg|tojson_safe }}, el=document.getElementById('gg'); if(!el) return;
+  function draw(){const S=Math.min(el.clientWidth,340); if(!S) return; const c=S/2, pad=24, R=c-pad, k=R/G.edge_g, Rl=G.limit_g*k;
+    const lx=G.left_positive?-1:1;     // left turns plot on the left
+    let s=`<svg width="${S}" height="${S}" viewBox="0 0 ${S} ${S}" aria-hidden="true">`;
+    s+=`<circle cx="${c}" cy="${c}" r="${R}" fill="#1A0F0C" stroke="#3A2A26"/><circle cx="${c}" cy="${c}" r="${Rl}" fill="${PANEL}" stroke="${INK}" stroke-width="1.6"/>`;
+    s+=`<circle cx="${c}" cy="${c}" r="${Rl/2}" fill="none" stroke="#2C3642" stroke-dasharray="3 3"/>`;
+    s+=`<line x1="${c-R}" x2="${c+R}" y1="${c}" y2="${c}" stroke="${GRID}"/><line y1="${c-R}" y2="${c+R}" x1="${c}" x2="${c}" stroke="${GRID}"/>`;
+    const dots=[[],[]];
+    G.lat.forEach((la,i)=>{let x=lx*la*k, y=-G.lon[i]*k; const r=Math.hypot(x,y); if(r>R){x*=R/r;y*=R/r}
+      dots[G.flag[i]>0?1:0].push(G.flag[i]>0?`<circle cx="${(c+x).toFixed(1)}" cy="${(c+y).toFixed(1)}" r="2.8" fill="${LOSS}" stroke="${PANEL}" stroke-width="1"/>`
+        :`<circle cx="${(c+x).toFixed(1)}" cy="${(c+y).toFixed(1)}" r="1.7" fill="${ME}" fill-opacity=".55"/>`)});
+    s+=dots[0].join('')+dots[1].join('');
+    const t=(x,y,txt,col,anchor,w)=>`<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="${anchor||'middle'}" font-size="13"${w?` font-weight="${w}"`:''} fill="${col}" font-family="${FONTQ}">${txt}</text>`;
+    const d=Math.SQRT1_2;
+    s+=t(c+(Rl+3)*d,c-(Rl+3)*d,`your limit ${G.limit_g.toFixed(1)} g`,INK,'start',600);
+    s+=t(c+(Rl/2)*d+3,c+(Rl/2)*d+12,`${(G.limit_g/2).toFixed(1)} g`,SUB,'start');
+    s+=t(c+(R)*d+2,c+(R)*d+12,`${G.edge_g.toFixed(1)} g`,SUB,'start');
+    if(R-Rl>16)s+=t(c-((R+Rl)/2)*d,c-((R+Rl)/2)*d,'past the limit',LOSS,'end');
+    s+=t(c,14,'accel',SUB)+t(c,S-4,'brake',SUB)+t(2,c-5,G.left_positive?'left':'right',SUB,'start')+t(S-2,c-5,G.left_positive?'right':'left',SUB,'end');
+    el.innerHTML=s+'</svg>'}
+  onResize(el,draw);draw();
 })();
 {% endif %}
 
@@ -736,97 +964,145 @@ const markers={id:'markers',afterDatasetsDraw(chart,args,opts){if(!opts||!opts.l
   ctx.save();ctx.strokeStyle=l.color;ctx.lineWidth=1.2;ctx.setLineDash(l.solid?[]:[4,3]);ctx.beginPath();ctx.moveTo(px,a.top);ctx.lineTo(px,a.bottom);ctx.stroke();
   if(l.label){ctx.setLineDash([]);ctx.fillStyle=l.color;ctx.font='500 13px '+FONT;ctx.textAlign=l.align||'left';ctx.fillText(l.label,px+(l.align==='right'?-4:4),a.top+13+(l.dy||0));}ctx.restore();});}};
 Chart.register(markers);
+// shared cursor: a line through every lane, a dot on each trace and a small box per lane with you and the reference
+const cursorPlugin={id:'aarCursor',afterDatasetsDraw(chart,args,opts){const d=chart.$cur;if(d==null||!opts||!opts.lanes)return;
+  const {ctx,chartArea:a,scales}=chart, x=scales.x, px=x.getPixelForValue(d);if(px<a.left-1||px>a.right+1)return;
+  ctx.save();ctx.strokeStyle=INK;ctx.globalAlpha=.75;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(px,a.top);ctx.lineTo(px,a.bottom);ctx.stroke();ctx.globalAlpha=1;
+  ctx.font='500 13px '+FONT;
+  opts.lanes.forEach(L=>{const ys=scales[L.axis];if(!ys)return;const rows=[];
+    L.sets.forEach(si=>{const ds=chart.data.datasets[si];if(!ds)return;const xs=ds.data.map(p=>p.x),i=nearestIdx(xs,d);if(i<0)return;const val=ds.data[i].y;
+      if(val==null)return;const py=ys.getPixelForValue(val);ctx.fillStyle=ds.borderColor;ctx.beginPath();ctx.arc(px,py,3.2,0,7);ctx.fill();rows.push([ds.borderColor,L.fmt(val)])});
+    if(!rows.length)return;const w=Math.max(...rows.map(r=>ctx.measureText(r[1]).width))+26,h=rows.length*16+6,flip=px+8+w>a.right;
+    const bx=flip?px-8-w:px+8,by=ys.top+2;ctx.fillStyle='rgba(5,6,8,.9)';ctx.strokeStyle=BORDER;ctx.fillRect(bx,by,w,h);ctx.strokeRect(bx,by,w,h);
+    rows.forEach((r,j)=>{ctx.fillStyle=r[0];ctx.fillRect(bx+6,by+8+j*16,8,8);ctx.fillStyle=INK;ctx.textAlign='left';ctx.fillText(r[1],bx+18,by+16+j*16)})});
+  ctx.restore()}};
+Chart.register(cursorPlugin);
+function hookCursor(ch){CUR.charts.push(ch);const cv=ch.canvas;
+  cv.addEventListener('pointermove',e=>{const r=cv.getBoundingClientRect(),a=ch.chartArea;const px=e.clientX-r.left;if(px<a.left||px>a.right)return;
+    const local=ch.scales.x.getValueForPixel(px);setCursor(ch.$toGlobal?ch.$toGlobal(local):local)});}
+const fmtGap=y=>(y>=0?'+':'')+y.toFixed(3)+' s', fmtKph=y=>Math.round(y)+' km/h', fmtPct=y=>Math.round(y)+'%', fmtGear=y=>String(y);
 
 {% if compare %}
-const REFW={{ (ref_labels.word or 'ref')|tojson_safe }};
-const T={{ compare.trace|tojson_safe }};
-// full lap: gap, speed, throttle, brake, gear on one shared distance axis
+const REFW={{ (ref_labels.word or 'ref')|tojson_safe }}, REFN={{ refname|tojson_safe }};
+const T={{ compare.trace|tojson_safe }}, LEN={{ (compare.track_length_m or 0)|tojson_safe }};
+const SECT={{ compare.sectors|map(attribute="name")|list|tojson_safe }}.map((n,i)=>({name:n,start:{{ compare.sectors|map(attribute="start_m")|list|tojson_safe }}[i],end:{{ compare.sectors|map(attribute="end_m")|list|tojson_safe }}[i]}));
+// full lap: gap, speed, throttle, brake, gear on one shared distance axis in metres
 (function(){
-  const pct=T.pct, pc=a=>a?a.map(x=>x==null?null:Math.round(x*100)):[];
+  const dist=T.dist||T.pct.map(p=>p/100*LEN), pc=a=>a?a.map(x=>x==null?null:Math.round(x*100)):[];
   // Chart.js draws the first dataset on top, so this lap comes before the comparison lap in each lane
   const RW=REFW.charAt(0).toUpperCase()+REFW.slice(1);
   const ds=[
-    {label:'Gap',data:xy(pct,T.delta),yAxisID:'yD',borderColor:ME,borderWidth:1.6,pointRadius:0,fill:'origin',backgroundColor:alpha(ME,.14)},
-    {label:'This lap speed',data:xy(pct,T.me_kph),yAxisID:'yS',borderColor:ME,borderWidth:1.6,pointRadius:0},
-    {label:RW+' speed',data:xy(pct,T.ref_kph),yAxisID:'yS',borderColor:REF,borderWidth:1.2,pointRadius:0},
-    {label:'This lap throttle',data:xy(pct,pc(T.me_throttle)),yAxisID:'yT',borderColor:GAIN,borderWidth:1.4,pointRadius:0,fill:'origin',backgroundColor:alpha(GAIN,.14)},
-    {label:RW+' throttle',data:xy(pct,pc(T.ref_throttle)),yAxisID:'yT',borderColor:REF,borderWidth:1.1,pointRadius:0},
-    {label:'This lap brake',data:xy(pct,pc(T.me_brake)),yAxisID:'yB',borderColor:LOSS,borderWidth:1.4,pointRadius:0,fill:'origin',backgroundColor:alpha(LOSS,.16)},
-    {label:RW+' brake',data:xy(pct,pc(T.ref_brake)),yAxisID:'yB',borderColor:REF,borderWidth:1.1,pointRadius:0}];
-  if(T.me_gear){ds.push({label:'This lap gear',data:xy(pct,T.me_gear),yAxisID:'yG',borderColor:ME,borderWidth:1.4,pointRadius:0,stepped:true},
-                         {label:RW+' gear',data:xy(pct,T.ref_gear),yAxisID:'yG',borderColor:REF,borderWidth:1.1,pointRadius:0,stepped:true})}
-  const corners={{ compare.sectors|map(attribute="start_pct")|list|tojson_safe }}, names={{ compare.sectors|map(attribute="name")|list|tojson_safe }};
-  const scales={x:{type:'linear',min:0,max:100,grid:{display:false},ticks:{callback:x=>x+'%',maxTicksLimit:9}},
+    {label:'Gap',data:xy(dist,T.delta),yAxisID:'yD',borderColor:ME,borderWidth:1.6,pointRadius:0,fill:'origin',backgroundColor:alpha(ME,.14)},
+    {label:'This lap speed',data:xy(dist,T.me_kph),yAxisID:'yS',borderColor:ME,borderWidth:1.6,pointRadius:0},
+    {label:RW+' speed',data:xy(dist,T.ref_kph),yAxisID:'yS',borderColor:REF,borderWidth:1.2,pointRadius:0},
+    {label:'This lap throttle',data:xy(dist,pc(T.me_throttle)),yAxisID:'yT',borderColor:GAIN,borderWidth:1.4,pointRadius:0,fill:'origin',backgroundColor:alpha(GAIN,.14)},
+    {label:RW+' throttle',data:xy(dist,pc(T.ref_throttle)),yAxisID:'yT',borderColor:REF,borderWidth:1.1,pointRadius:0},
+    {label:'This lap brake',data:xy(dist,pc(T.me_brake)),yAxisID:'yB',borderColor:LOSS,borderWidth:1.4,pointRadius:0,fill:'origin',backgroundColor:alpha(LOSS,.16)},
+    {label:RW+' brake',data:xy(dist,pc(T.ref_brake)),yAxisID:'yB',borderColor:REF,borderWidth:1.1,pointRadius:0}];
+  if(T.me_gear){ds.push({label:'This lap gear',data:xy(dist,T.me_gear),yAxisID:'yG',borderColor:ME,borderWidth:1.4,pointRadius:0,stepped:true},
+                         {label:RW+' gear',data:xy(dist,T.ref_gear),yAxisID:'yG',borderColor:REF,borderWidth:1.1,pointRadius:0,stepped:true})}
+  const xmax=LEN||Math.max(...dist);
+  const scales={x:{type:'linear',min:0,max:xmax,grid:{display:false},ticks:{callback:x=>Math.round(x)+' m',maxTicksLimit:9}},
     yG:lane(.8,{min:1,max:7,ticks:{stepSize:3},title:{display:true,text:'gear'}}),
     yB:lane(.9,{min:0,max:100,ticks:{maxTicksLimit:2},title:{display:true,text:'brake'}}),
     yT:lane(.9,{min:0,max:100,ticks:{maxTicksLimit:2},title:{display:true,text:'throttle'}}),
     yS:lane(2,{min:Math.floor((Math.min(...T.me_kph,...T.ref_kph)-10)/50)*50,max:Math.ceil((Math.max(...T.me_kph,...T.ref_kph)+5)/50)*50,ticks:{maxTicksLimit:4,includeBounds:false},title:{display:true,text:'km/h'}}),
     yD:lane(1.3,{title:{display:true,text:'gap s (up = behind)'}})};
   if(!T.me_gear) delete scales.yG;
-  new Chart(document.getElementById('lap'),{type:'line',data:{datasets:ds},
-    options:{...base,scales,plugins:{...base.plugins,markers:{lines:corners.map((p,i)=>({x:p*100,color:'#2C3642',label:names[i],solid:true}))},
-      tooltip:{...base.plugins.tooltip,callbacks:{title:c=>c[0].parsed.x+'% of lap',
-        label:c=>{const y=c.parsed.y,id=c.dataset.yAxisID;if(y==null)return'';if(id==='yD')return 'Gap '+(y>=0?'+':'')+y.toFixed(2)+'s'+(y>0.005?' (behind)':(y<-0.005?' (ahead)':''));if(id==='yS')return c.dataset.label+' '+Math.round(y)+' km/h';if(id==='yG')return c.dataset.label+' '+y;return c.dataset.label+' '+y+'%'}}}}}});
+  const lanes=[{axis:'yD',sets:[0],fmt:fmtGap},{axis:'yS',sets:[1,2],fmt:fmtKph},{axis:'yT',sets:[3,4],fmt:fmtPct},{axis:'yB',sets:[5,6],fmt:fmtPct}];
+  if(T.me_gear)lanes.push({axis:'yG',sets:[7,8],fmt:fmtGear});
+  const ch=new Chart(document.getElementById('lap'),{type:'line',data:{datasets:ds},
+    options:{...base,events:[],scales,plugins:{...base.plugins,tooltip:{enabled:false},aarCursor:{lanes},
+      markers:{lines:SECT.map(s=>({x:s.start,color:'#2C3642',label:s.name,solid:true}))}}}});
+  hookCursor(ch);
+  const ro=document.getElementById('readout'), gapAt=d=>{const i=nearestIdx(dist,d);return i<0?null:T.delta[i]};
+  CUR.readout=d=>{const s=SECT.find(x=>d>=x.start&&d<x.end)||SECT[SECT.length-1], g=gapAt(d);
+    ro.innerHTML=`<span class="d">${Math.round(d)} m</span>${s?`<span class="sub">${esc(s.name)} (${Math.round(s.start)} to ${Math.round(s.end)} m)</span>`:''}<span>gap <b class="mono ${g==null?'':(g>0.0049?'bad':(g<-0.0049?'good':''))}">${g==null?'--':fmtGap(g)}</b></span>`};
 })();
 
 const Z={{ compare.zooms[:3]|tojson_safe }};
-// one sector: speed, brake and throttle against distance, x in metres from the sector's start (ticks show track metres)
+// round distance ticks: 100, 250 or 500 m steps on the track's own metres (at most 4 between the ends), the start
+// and end of the sector always; a round tick closer than 15% of the sector to either end is dropped so labels never touch
+function roundTicks(z){const L=z.end_m-z.start_m,step=[100,250,500,1000].find(s=>L/s<=4)||2000,out=[0];
+  for(let a=Math.ceil(z.start_m/step)*step;a<z.end_m;a+=step){const r=a-z.start_m;if(r>L*0.15&&r<L*0.85)out.push(r)}out.push(L);return out}
+function speedAxis(sp){const lo=Math.min(...sp),hi=Math.max(...sp),step=[5,10,20,25,50].find(s=>(hi-lo)/s<=4)||100;
+  return {min:Math.floor(lo/step)*step,max:Math.max(Math.ceil(hi/step)*step,Math.floor(lo/step)*step+3*step),step}}
+// one sector: speed, throttle and brake against distance, x in metres from the sector's start (ticks show track metres)
 function sectorChart(el,z,small){
+  if(!el)return;
   const ds=[
     {label:'This lap speed',data:xy(z.x,z.me_kph),yAxisID:'yS',borderColor:ME,borderWidth:1.8,pointRadius:0},
     {label:REFW+' speed',data:xy(z.x,z.ref_kph),yAxisID:'yS',borderColor:REF,borderWidth:1.2,pointRadius:0},
     {label:'This lap brake',data:xy(z.x,z.me_brake),yAxisID:'yB',borderColor:LOSS,borderWidth:1.5,pointRadius:0,fill:'origin',backgroundColor:alpha(LOSS,.16)},
     {label:REFW+' brake',data:xy(z.x,z.ref_brake),yAxisID:'yB',borderColor:REF,borderWidth:1.1,pointRadius:0}];
-  const sp=z.me_kph.concat(z.ref_kph), smin=Math.floor((Math.min(...sp)-10)/10)*10, smax=Math.ceil((Math.max(...sp)+10)/10)*10;
-  const at=x=>Math.round(z.start_m+x);
-  const scales={x:{type:'linear',min:0,max:Math.max(...z.x),grid:{display:false},ticks:{display:!small,callback:x=>at(x)+' m',maxTicksLimit:6}},
-    yB:lane(1,{min:0,max:100,ticks:{display:!small,maxTicksLimit:2},title:{display:!small,text:'brake'}})};
+  const at=x=>Math.round(z.start_m+x), L=z.end_m-z.start_m, sa=speedAxis(z.me_kph.concat(z.ref_kph));
+  const ticks=small?[0,L]:roundTicks(z);
+  const scales={x:{type:'linear',min:0,max:L,grid:{display:false},afterBuildTicks:s=>{s.ticks=ticks.map(v=>({value:v}))},ticks:{callback:x=>at(x)+' m',autoSkip:false,maxRotation:0}},
+    yB:lane(small?1:1.2,{min:0,max:100,ticks:{display:!small,maxTicksLimit:2},title:{display:!small,text:'brake'}})};
+  const lanes=[{axis:'yS',sets:[0,1],fmt:fmtKph},{axis:'yB',sets:[2,3],fmt:fmtPct}];
   if(!small){ds.push({label:'This lap throttle',data:xy(z.x,z.me_thr),yAxisID:'yT',borderColor:GAIN,borderWidth:1.4,pointRadius:0,fill:'origin',backgroundColor:alpha(GAIN,.14)},
     {label:REFW+' throttle',data:xy(z.x,z.ref_thr),yAxisID:'yT',borderColor:REF,borderWidth:1.1,pointRadius:0});
-    scales.yT=lane(1,{min:0,max:100,ticks:{maxTicksLimit:2},title:{display:true,text:'throttle'}});}
-  scales.yS=lane(2.2,{min:smin,max:smax,ticks:{display:!small,maxTicksLimit:4,includeBounds:false},title:{display:!small,text:'km/h'}});
-  new Chart(el,{type:'line',data:{datasets:ds},options:{...base,scales,
-    plugins:{...base.plugins,
-      tooltip:{...base.plugins.tooltip,callbacks:{title:c=>z.name+', '+at(c[0].parsed.x)+' m',label:c=>c.dataset.label+': '+Math.round(c.parsed.y)+(c.dataset.yAxisID==='yS'?' km/h':'%')}}}}});
+    scales.yT=lane(1,{min:0,max:100,ticks:{maxTicksLimit:2},title:{display:true,text:'throttle'}});lanes.push({axis:'yT',sets:[4,5],fmt:fmtPct});}
+  scales.yS=lane(2,{min:sa.min,max:sa.max,ticks:{display:!small,stepSize:sa.step,includeBounds:true},title:{display:!small,text:'km/h'}});
+  const ch=new Chart(el,{type:'line',data:{datasets:ds},options:{...base,events:[],scales,plugins:{...base.plugins,tooltip:{enabled:false},aarCursor:{lanes}}}});
+  ch.$toLocal=d=>(d>=z.start_m&&d<=z.end_m)?d-z.start_m:null; ch.$toGlobal=x=>z.start_m+x;
+  hookCursor(ch);
 }
 Z.forEach((z,i)=>sectorChart(document.getElementById('zoom'+i),z,false));
-{% if use_tips %}
-{% for item, cid in [(brk.fix, "coachZoom"), (brk.stop, "stopZoom")] if item and item.zoom is not none %}
-sectorChart(document.getElementById('{{ cid }}'),{{ compare.zooms[item.zoom]|tojson_safe }},true);
-{% endfor %}
-{% elif coach and coach.fix and coach_zi is not none %}
+{% if use_tips and brk.hero and brk.hero.zoom is not none %}
+sectorChart(document.getElementById('coachZoom'),{{ compare.zooms[brk.hero.zoom]|tojson_safe }},true);
+{% elif not use_tips and coach and coach.fix and coach_zi is not none %}
 sectorChart(document.getElementById('coachZoom'),{{ compare.zooms[coach_zi]|tojson_safe }},true);
 {% endif %}
 {% endif %}
 
 {% if session %}
-const S={{ session.chart|tojson_safe }};
+const S={{ session.chart|tojson_safe }}, LOW={{ low|tojson_safe }}, TYP={{ (session.typical_lap.lap_time_s if (session.typical_lap and not low) else none)|tojson_safe }};
+// every lap: clean laps joined by a line that breaks at laps left out; laps left out sit at the top as an off scale
+// arrow (or at their time when it is on the scale); warm-up and pit laps are shaded and named
 (function(){
-  const P=S.points.filter(p=>p.reason!=='out lap'), lab={}; P.forEach(p=>lab[p.x]=p.label);    // the out lap is not a lap of the session
-  const basis=P.filter(p=>p.status==='clean'||(p.status==='dirty'&&!P.some(q=>q.status==='clean')));
+  const P=S.points.filter(p=>p.reason!=='out lap'), lab={}; P.forEach(p=>lab[p.x]=p.label.replace('Lap ',''));    // the out lap is not a lap of the session
+  const timed=P.filter(p=>p.t!=null);
+  const basis=timed.filter(p=>p.status==='clean'||(p.status==='dirty'&&!timed.some(q=>q.status==='clean')));
   const best=basis.reduce((a,p)=>p.t<a.t?p:a,basis[0]||{t:0});
-  const okT=basis.map(p=>p.t).concat(P.filter(p=>p.status==='dirty').map(p=>p.t));
+  const okT=basis.map(p=>p.t).concat(timed.filter(p=>p.status==='dirty').map(p=>p.t));
+  if(!okT.length) return;
   const lo=Math.min(S.theoretical,...okT), hiAll=Math.max(...okT);
   const rawMax=Math.min(hiAll, S.best*1.03)+0.25, rawMin=lo-0.3;
   const step=(rawMax-rawMin)>5?1:0.5;                                  // round ticks: every 0.5 s, or every 1 s on a tall chart
   const ymax=Math.ceil(rawMax/step)*step, ymin=Math.floor(rawMin/step)*step;
   const xs=P.map(p=>p.x), x0=Math.min(...xs), x1=Math.max(...xs);     // the axis starts at the first lap shown
   const clampY=t=>Math.min(t,ymax-0.05);
-  const hline={id:'hline',afterDatasetsDraw(ch){const {ctx,chartArea:a,scales:{y}}=ch;const py=y.getPixelForValue(S.theoretical);
-    ctx.save();ctx.fillStyle=GAIN;ctx.font='500 13px '+FONT;ctx.textAlign='right';ctx.fillText('Theoretical '+fmt3(S.theoretical),a.right-4,py-5);ctx.restore();}};
-  new Chart(document.getElementById('sessLaps'),{type:'line',plugins:[hline],data:{datasets:[
-    {label:'clean',clip:10,data:basis.map(p=>({x:p.x,y:p.t,p})),borderColor:ME,borderWidth:1.8,tension:0,spanGaps:false,
-     pointRadius:basis.map(p=>p===best?8:3.5),pointStyle:basis.map(p=>p===best?'star':'circle'),
-     pointBackgroundColor:basis.map(p=>p===best?GAIN:ME),pointBorderColor:basis.map(p=>p===best?GAIN:PANEL),pointBorderWidth:basis.map(p=>p===best?2:1.5)},
-    {label:'dirty',clip:10,type:'scatter',data:P.filter(p=>p.status==='dirty'&&!basis.includes(p)).map(p=>({x:p.x,y:clampY(p.t),p})),pointRadius:5,pointBackgroundColor:'transparent',pointBorderColor:'#6A7380',pointBorderWidth:2},
-    {label:'excluded',clip:10,type:'scatter',data:P.filter(p=>p.status==='excluded').map(p=>({x:p.x,y:ymax-0.05,p})),pointStyle:'triangle',pointRadius:6,pointBackgroundColor:LOSS,pointBorderColor:LOSS},
-    {label:'theo',data:[{x:x0,y:S.theoretical},{x:x1,y:S.theoretical}],borderColor:GAIN,borderWidth:1.3,borderDash:[5,4],pointRadius:0,fill:false}]},
+  const arrow=(()=>{const c=document.createElement('canvas');c.width=c.height=16;const g=c.getContext('2d');g.strokeStyle=LOSS;g.fillStyle=LOSS;g.lineWidth=2.4;
+    g.beginPath();g.moveTo(8,15);g.lineTo(8,5);g.stroke();g.beginPath();g.moveTo(2,8);g.lineTo(8,1);g.lineTo(14,8);g.closePath();g.fill();return c})();
+  const groups=f=>{const out=[];let cur=null;P.forEach(p=>{if(f(p)){if(cur&&p.x===cur[1]+1)cur[1]=p.x;else{cur=[p.x,p.x];out.push(cur)}}});return out};
+  const warm=groups(p=>p.status==='clean'&&!p.settled&&basis.includes(p)), pit=groups(p=>/^pit (in|out)/.test(p.reason));
+  const bands={id:'bands',beforeDatasetsDraw(ch){const {ctx,chartArea:a,scales:{x}}=ch;ctx.save();ctx.font='500 13px '+FONT;ctx.textAlign='center';
+    const draw=(g,fill,txt,col,yy)=>g.forEach(([s,e])=>{const l=Math.max(a.left,x.getPixelForValue(s-0.5)),r=Math.min(a.right,x.getPixelForValue(e+0.5));if(r<=l)return;
+      ctx.fillStyle=fill;ctx.fillRect(l,a.top,r-l,a.bottom-a.top);if(r-l>24){ctx.fillStyle=col;ctx.fillText(txt,(l+r)/2,yy)}});
+    draw(warm,'#12161B','warm-up',SUB,a.top+28);draw(pit,'#0A1A24','pit',REF,a.bottom-8);ctx.restore()}};
+  const hline={id:'hline',afterDatasetsDraw(ch){const {ctx,chartArea:a,scales:{y}}=ch;ctx.save();ctx.font='500 13px '+FONT;
+    let py=y.getPixelForValue(S.theoretical);ctx.fillStyle=GAIN;ctx.textAlign='right';ctx.fillText('Theoretical '+fmt3(S.theoretical),a.right-4,py-5);
+    if(TYP!=null){py=y.getPixelForValue(TYP);if(py>a.top&&py<a.bottom){ctx.fillStyle=SUB;ctx.textAlign='left';ctx.fillText('typical '+fmt3(TYP),a.left+4,py+15)}}ctx.restore();}};
+  const seq=P.filter(p=>basis.includes(p)||p.status==='excluded').map(p=>basis.includes(p)?{x:p.x,y:p.t,p}:{x:p.x,y:null});
+  const exd=P.filter(p=>p.status==='excluded').map(p=>{const off=p.t==null||p.t>ymax-0.05;return {x:p.x,y:off?ymax-0.05:p.t,p,off}});
+  const dsets=[
+    {label:'clean',clip:10,data:seq,borderColor:ME,borderWidth:1.8,tension:0,spanGaps:false,
+     pointRadius:c=>{const p=c.raw&&c.raw.p;return !p?0:(p===best?8:3.5)},pointStyle:c=>(c.raw&&c.raw.p===best)?'star':'circle',
+     pointBackgroundColor:c=>(c.raw&&c.raw.p===best)?GAIN:ME,pointBorderColor:c=>(c.raw&&c.raw.p===best)?GAIN:PANEL,pointBorderWidth:c=>(c.raw&&c.raw.p===best)?2:1.5},
+    {label:'dirty',clip:10,type:'scatter',data:timed.filter(p=>p.status==='dirty'&&!basis.includes(p)).map(p=>({x:p.x,y:clampY(p.t),p})),pointRadius:5,pointBackgroundColor:'transparent',pointBorderColor:'#6A7380',pointBorderWidth:2},
+    {label:'excluded',clip:10,type:'scatter',data:exd,pointStyle:c=>(c.raw&&c.raw.off)?arrow:'triangle',pointRadius:c=>(c.raw&&c.raw.off)?8:5,pointBackgroundColor:SUB,pointBorderColor:SUB},
+    {label:'theo',data:[{x:x0,y:S.theoretical},{x:x1,y:S.theoretical}],borderColor:GAIN,borderWidth:1.3,borderDash:[5,4],pointRadius:0,fill:false}];
+  if(TYP!=null)dsets.push({label:'typ',data:[{x:x0,y:TYP},{x:x1,y:TYP}],borderColor:SUB,borderWidth:1.2,borderDash:[2,3],pointRadius:0,fill:false});
+  const every=xs.length<=40;
+  new Chart(document.getElementById('sessLaps'),{type:'line',plugins:[bands,hline],data:{datasets:dsets},
    options:{...base,interaction:{mode:'nearest',intersect:false},scales:{
-     x:{type:'linear',min:x0,max:x1,grid:{display:false},ticks:{stepSize:1,autoSkip:true,callback:v=>lab[v]||''},title:{display:true,text:S.multi_run?'run and lap':'lap'}},
+     x:{type:'linear',min:x0-0.5,max:x1+0.5,grid:{display:false},afterBuildTicks:s=>{if(every)s.ticks=xs.map(v=>({value:v}))},ticks:{stepSize:1,autoSkip:!every,maxRotation:0,callback:v=>lab[v]||''},title:{display:true,text:S.multi_run?'run and lap':'lap'}},
      y:{min:ymin,max:ymax,grid:{color:GRID},ticks:{stepSize:step,callback:fmt}}},
-    plugins:{...base.plugins,tooltip:{...base.plugins.tooltip,filter:i=>i.dataset.label!=='theo',callbacks:{
+    plugins:{...base.plugins,tooltip:{...base.plugins.tooltip,filter:i=>!!(i.raw&&i.raw.p),callbacks:{
       title:c=>c[0].raw.p?c[0].raw.p.label:'',
-      label:c=>{const p=c.raw.p;if(!p)return'';let s=fmt3(p.t);if(p===best)s+=' (best)';if(p.status!=='clean')s+=', '+p.reason;else if(!p.settled)s+=', warm-up';return s}}}}}});
+      label:c=>{const p=c.raw.p;if(!p)return'';let s=p.t==null?'no time':fmt3(p.t);if(p===best)s+=' (best)';if(p.status!=='clean')s+=', '+p.reason;else if(!p.settled)s+=', warm-up';if(c.raw.off&&p.t!=null)s+=' (off scale)';return s}}}}}});
+  // min:x0,max:x1 with half a lap of room each side so the first and last lap markers are not cut
 })();
 {% endif %}
 

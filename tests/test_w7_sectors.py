@@ -112,27 +112,32 @@ def _poly(m):
     return np.array([[p[0], p[1]] for p in m["pts"]])
 
 
-def test_labels_do_not_overlap_each_other_the_track_or_the_edge():
+def test_map_has_one_badge_per_sector_at_its_midpoint_and_no_label_boxes():
+    # report v14 (W10 part 6.3): numbered badges on the line replace the floating labels
     a, rows, m = _map()
-    assert len(m["labels"]) == 5
-    boxes = [(l["bx"], l["by"], l["bw"], l["bh"]) for l in m["labels"]]
-    for i, p in enumerate(boxes):
-        assert p[0] >= m["x0"] and p[1] >= m["y0"] and p[0] + p[2] <= m["x0"] + m["w"] and p[1] + p[3] <= m["y0"] + m["h"]
-        for q in boxes[i + 1:]:
-            assert not vz.rects_touch(p, q)
-        assert not vz._rect_hits(_poly(m), *p, pad=15)           # clear of the 30 wide road
-    for l in m["labels"]:
-        assert l["text"].startswith(l["name"])
+    assert "labels" not in m and len(m["badges"]) == len(rows) == 5 and len(m["starts"]) == 5
+    for b, r in zip(m["badges"], rows):
+        assert b["name"] == r["name"] and b["lost"] == r["time_lost_s"]
+        assert abs(b["dist_m"] - r["lap_pct"] * a["track_length_m"]) < a["track_length_m"] * 0.002
+        p = m["pts"][vz.nearest_point(m["pts"], b["dist_m"])]
+        assert np.hypot(p[0] - b["x"], p[1] - b["y"]) < 15                # on the line
+    for p in m["pts"]:
+        assert 0 <= p[0] <= m["w"] and 0 <= p[1] <= m["h"]
 
 
-def test_labels_sit_outside_the_line_on_a_loop():
+def test_map_points_carry_rising_distances_to_the_track_length():
     a, rows, m = _map()
-    cx, cy = _poly(m).mean(axis=0)
-    for l in m["labels"]:
-        d_pt = np.hypot(l["x"] - cx, l["y"] - cy)
-        d_box = np.hypot(l["bx"] + l["bw"] / 2 - cx, l["by"] + l["bh"] / 2 - cy)
-        assert d_box > d_pt                                     # outside the loop, away from its middle
-        assert abs(l["lx"] - l["x"]) + abs(l["ly"] - l["y"]) > 10     # a leader line joins them
+    d = [p[3] for p in m["pts"]]
+    assert all(y > x for x, y in zip(d, d[1:]))
+    assert d[-1] == pytest.approx(a["track_length_m"] * 0.999, rel=0.002) and d[0] < a["track_length_m"] * 0.01
+    assert m["track_length_m"] == pytest.approx(a["track_length_m"], abs=0.1)
+
+
+def test_map_distance_round_trip_on_a_synthetic_payload():
+    pts = [[float(i), 0.0, 0.0, i * 10.0] for i in range(50)]
+    assert vz.nearest_point(pts, 123.0) == 12 and vz.nearest_point(pts, 127.0) == 13
+    for i in (0, 7, 49):
+        assert vz.nearest_point(pts, pts[i][3]) == i
 
 
 def test_crowded_labels_are_nudged_apart():
@@ -203,13 +208,52 @@ def test_lap_chart_uses_round_ticks_and_starts_at_the_first_lap_shown():
     assert "p.reason!=='out lap'" in js and "min:x0,max:x1" in js
 
 
-def test_friction_circle_rings_sit_on_1_and_2_g_and_labels_outside_the_data(tmp_path):
-    ex = {"gg": {"lat": [0.1], "lon": [0.1], "peak_brake_g": 1.0, "peak_lat_g": 1.0}, "tyres": None, "bias": None}
-    html = report.render(tmp_path / "r.html", title="t", compare={
-        "me": {"lap_time_s": 100.0}, "ref": {"lap_time_s": 99.0, "driver": "x"}, "summary": {"gap_s": 1.0, "me_coast_m": 1,
-        "ref_coast_m": 1}, "bars": [], "zooms": [], "sectors": [], "corners": [], "trace": {"me_kph": [1], "ref_kph": [1]},
-        "map": None, "stability": None, "extras": ex, "sectors_from_track": True, "ref_kind": "pb"}).read_text(encoding="utf-8")
-    svg = html[html.index("Friction circle"):]
-    svg = svg[:svg.index("</svg>")]
-    assert 'r="45"' in svg and 'r="90"' in svg and "r=\"30\"" not in svg
-    assert ">2 g<" in svg and ">1 g<" not in svg
+def _gg_compare(ex):
+    return {"me": {"lap_time_s": 100.0}, "ref": {"lap_time_s": 99.0, "driver": "x"}, "summary": {"gap_s": 1.0,
+            "me_coast_m": 1, "ref_coast_m": 1}, "bars": [], "zooms": [], "sectors": [], "corners": [],
+            "trace": {"me_kph": [1], "ref_kph": [1]}, "map": None, "stability": None, "extras": ex,
+            "sectors_from_track": True, "ref_kind": "pb"}
+
+
+def test_friction_circle_panel_shows_the_limit_ring_key_and_bias_from_one_payload(tmp_path):
+    import numpy as np
+    t = np.linspace(0, 2 * np.pi, 600)
+    lat, lon = 2.0 * np.sin(t) * 9.81, 2.0 * np.cos(t) * 9.81
+    gg = vz.friction(lat, lon, [(10, 20)])
+    ex = {"gg": gg, "tyres": None, "bias": {"me": 57.0, "ref": 56.0}}
+    html = report.render(tmp_path / "r.html", title="t", compare=_gg_compare(ex),
+                         ref_labels={"short": "Alex"}).read_text(encoding="utf-8")
+    panel = html[html.index('id="friction"'):]
+    panel = panel[:panel.index("</section>")]
+    assert "your limit" in html and "past the limit" in html                 # drawn by the page script
+    assert "you 57.0%" in panel and "Alex 56.0%" in panel
+    assert f"{gg['peak_brake_g']:.2f} g" in panel
+
+
+def test_friction_payload_edge_covers_every_point_and_flags_slides():
+    import numpy as np
+    t = np.linspace(0, 2 * np.pi, 900)
+    r = np.full_like(t, 2.4)
+    lat, lon = r * np.sin(t) * 9.81, r * np.cos(t) * 9.81
+    gg = vz.friction(lat, lon, [(100, 120)])
+    pts = np.hypot(gg["lat"], gg["lon"])
+    assert gg["edge_g"] >= pts.max() - 1e-9 and gg["edge_g"] % 0.5 == 0
+    assert abs(gg["limit_g"] - 2.4) < 0.05
+    assert gg["slide_n"] >= 1 and 2 in gg["flag"]
+    assert gg["peak_lat_g"] <= gg["limit_g"] + 0.05                            # peaks from the same smoothed signal
+    assert len(gg["lat"]) == len(gg["lon"]) == len(gg["flag"])
+
+
+def test_a_kerb_spike_does_not_set_the_friction_circle_scale():
+    import numpy as np
+    t = np.linspace(0, 2 * np.pi, 3000)
+    lat, lon = 2.0 * np.sin(t) * 9.81, 2.0 * np.cos(t) * 9.81
+    lat[1500:1503] = 11.5 * 9.81                                               # one kerb strike, 3 samples
+    gg = vz.friction(lat, lon, [])
+    assert gg["limit_g"] < 2.2 and gg["edge_g"] <= 3.5 and gg["pinned_n"] >= 1
+
+
+def test_a_flat_50_percent_brake_bias_is_a_default_and_hidden():
+    assert vz.brake_bias([49.98] * 50) is None
+    assert vz.brake_bias([56.95] * 50) == 57.0
+    assert vz.brake_bias([]) is None

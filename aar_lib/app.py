@@ -87,7 +87,8 @@ class Core:
                             reports_dir=s["REPORTS_DIR"], db_path=s["DB_PATH"], grid_points=s["GRID_POINTS"],
                             prominence_kph=s["CORNER_PROMINENCE_KPH"], spacing=s["CORNER_MIN_SPACING"],
                             slow_cutoff_pct=s["SLOW_LAP_CUTOFF_PCT"], coach=c, iracing_dir=s["IRACING_DIR"],
-                            cars_dir=str(Path(s["DATA_DIR"]) / "cars"), recent_days=s.get("IBT_RECENT_DAYS"))
+                            cars_dir=str(Path(s["DATA_DIR"]) / "cars"), recent_days=s.get("IBT_RECENT_DAYS"),
+                            min_clean_laps=int(s.get("MIN_CLEAN_LAPS_FOR_STATS", 3)))
 
     def run_pipeline(self, coach: bool = True, inbox: str | None = None) -> list:
         with self.work_lock:
@@ -294,7 +295,11 @@ def insight_payload(s: dict, sid: int) -> dict:
         con.close()
     if not p or not Path(p).exists():
         return {}
-    ins = insights.build(build_session(p, s.get("SLOW_LAP_CUTOFF_PCT", 107)))
+    try:
+        sess = build_session(p, s.get("SLOW_LAP_CUTOFF_PCT", 107))
+    except ValueError:                                  # no valid laps at all
+        return {}
+    ins = insights.build(sess, min_clean_laps=int(s.get("MIN_CLEAN_LAPS_FOR_STATS", 3)))
     return {"headline": ins["headline"], "focus": (ins.get("focus") or {}).get("title")}
 
 

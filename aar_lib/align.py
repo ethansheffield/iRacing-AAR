@@ -68,6 +68,7 @@ def downsample(aligned: dict, points: int = 400) -> dict:
     idx = np.linspace(0, n - 1, points).astype(int)
     return {
         "pct": [round(float(x) * 100, 2) for x in aligned["pct"][idx]],
+        "dist": [round(float(x), 1) for x in aligned["dist_m"][idx]] if "dist_m" in aligned else None,
         "me_kph": [round(float(x), 1) for x in aligned["me_kph"][idx]],
         "ref_kph": [round(float(x), 1) for x in aligned["ref_kph"][idx]],
         "delta": [round(float(x), 3) for x in aligned["delta"][idx]],

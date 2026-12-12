@@ -3,8 +3,9 @@
 Self-hosted after-action reports for iRacing, built on Garage 61 data. Single user.
 
 Reads your iRacing telemetry (.ibt) automatically and builds an HTML debrief per session:
-where you lost time against a reference lap, per-corner braking/apex/exit numbers, consistency,
-trend vs previous sessions on the same car and track, and one fix / one stop / next-session focus.
+where you lost time against a reference lap (track map and every trace on one shared cursor), per-sector and
+per-braking-zone numbers, consistency, trend vs previous sessions on the same car and track, and a ranked set of
+coaching tips led by the one fix for your next session.
 
 ## Status
 
@@ -32,7 +33,7 @@ trend vs previous sessions on the same car and track, and one fix / one stop / n
 | 20. First-lap time investigation | `workers/W8-lap1-investigation.md`, `docs/lap1-investigation.md` | Done. Cause found for all six laps; one-line pit-lane fix in `ibt_import._wrap_time` with `tests/test_w8_wrap_time.py` (pytest 225 passed, doctor 0 fail). Rolling-start lap 1 not changed, proposal in the doc for your decision |
 | 20b. Race start lap out of the stats, iRacing-untimed laps not clean, re-import for the W8 pit-lane fix | `workers/W8b-race-start-lap.md` | Done and applied to the real data (2026-12-11). Race start lap flagged and left out of the stats; laps iRacing timed as -1 are not clean; old .ibt files re-read once by the "Update old sessions" button or `python aar.py reimport` (summary v2, never automatic). Opening a report no longer stores a summary (that made the re-import skip session 101). 11 races that were only a start lap are hidden. pytest 255 passed, doctor 0 fail |
 | 21. Reference lap picker (keep last used per car and track, dropdown of every reference plus your PB, upload; only the open report rebuilds) | `workers/W9-reference-picker.md` | Done, awaiting your check. `refs` now means "chosen default", new `session_ref` table keeps each report's reference, header dropdown + `GET /api/references` and `POST /api/reference`, upload adds to the list and becomes the default, report v13. pytest 250 passed (10 new), doctor 0 fail. Check Daytona (488) in the app as described in the worker file |
-| 22. Remaining visual bugs and new visual work | not written yet | Next: fresh chat with the audit rerun and Ethan's screenshots |
+| 22. Visual fixes and redesigns (header, coach hero, track map with badges, time lost and lap chart tabs, friction circle, shared cursor, sessions page) | `workers/W10-visual-fixes.md`, `tests/test_w10_visual_fixes.py` | Done, awaiting your check. Report v14, one loss colour rule (`report.loss_tone`), `MIN_CLEAN_LAPS_FOR_STATS` (default 3), map badges replace label boxes, 12-hour times. pytest 284 passed (24 new), doctor 0 fail. Two deviations: friction circle edge capped at 1.6x your grip limit (kerb spikes drawn on the edge as "N off scale"); map badges sit on the line by design, so audit `visual.label_on_marks` will flag them. Audit F-P1-01 checked: not a real overlap (the harness measures text inside a closed details). Session 101's 50% brake bias was a flat default and is now hidden. Open: lap 12 on 488 is missing from the export, so no "pit out" line; gap per lap tab colours most race laps as big loss (0.30 s cutoff), cutoff can change on request. Next: check 488, 490 and 101 plus the sessions page at 1366x768, 1920x1080 and your wide window, then the audit rerun |
 
 Run order and parallelism: see `workers/README.md`.
 
@@ -57,7 +58,7 @@ aar_lib/
   pipeline.py          inbox -> SQLite -> reports
   techniques.py        how-to drills and step targets per flag
   stability.py         countersteer / instability detection
-  visuals.py           corner zoom, track map and bar chart payloads
+  visuals.py           sector zoom, track map (with per point distance for the shared cursor), friction circle payloads
   db.py                SQLite schema + queries (phase 3)
   coach.py             rule flags + LLM wording (phase 4)
   insights.py          session-only insights and next-session focus (no reference needed)
@@ -94,8 +95,10 @@ After a session: export from Garage 61 (session export + your best lap + a refer
 car and track, only needed once per combo) into `data/inbox/`, then `python aar.py run`.
 Processed files move to `data/processed/<date>/`. Nothing is deleted.
 
-Name your corners once in `data/tracks/<track>.json` (C1, C2... to whatever you call them).
-Settings live in `config.py` (created from `config.example.py`). Set `OLLAMA_ENABLED = True` to let a local model reword the
+Corner based views are off since W7 (sectors from the track's own splits are shown instead), so corner names in
+`data/tracks/<track>.json` are not shown until a reliable corner data source exists.
+Settings live in `config.py` (created from `config.example.py`). `MIN_CLEAN_LAPS_FOR_STATS` (default 3) sets how many
+clean laps a session needs before Avg best 5, consistency and the typical lap views appear. Set `OLLAMA_ENABLED = True` to let a local model reword the
 coaching lines (numbers are validated against the computed evidence; it falls back to the rule text).
 
 ## Data privacy

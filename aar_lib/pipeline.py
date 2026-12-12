@@ -29,6 +29,7 @@ class Cfg:
     iracing_dir: str | None = None # for livery colors
     cars_dir: str | None = None
     recent_days: float | None = None   # reports for sessions older than this are built when opened, not up front
+    min_clean_laps: int = 3            # MIN_CLEAN_LAPS_FOR_STATS: below it the report shows "--" for spread stats
 
 
 def _move(path: Path, processed_dir: str) -> Path:
@@ -238,7 +239,13 @@ def render_session(con, cfg: Cfg, sid: int, log=print) -> Path | None:
         return None
     ensure_session_meta(con, s, log=log)            # channel probe backfill; cheap, never raises
     exp = session_export_path(con, sid)
-    sess = build_session(exp, cfg.slow_cutoff_pct) if exp and Path(exp).exists() else None
+    sess, sess_empty = None, None
+    if exp and Path(exp).exists():
+        try:
+            sess = build_session(exp, cfg.slow_cutoff_pct)
+        except ValueError as e:                     # no valid lap at all (a race that was only its start lap)
+            sess_empty = str(e)
+            log(f"Session {sid}: {e}")
 
     comp = None
     lap = db.best_own_lap(con, sid)
@@ -279,14 +286,14 @@ def render_session(con, cfg: Cfg, sid: int, log=print) -> Path | None:
     # session-only insights (work with or without any reference)
     ins = None
     if sess:
-        ins = insights.build(sess, {})              # corner names are not listed per sector: corner views are off
+        ins = insights.build(sess, {}, min_clean_laps=cfg.min_clean_laps)   # corner views are off
 
     coach = None
     if cfg.coach is not None and comp and labels["kind"] != "prev_best":
         from . import coach as coach_mod
         coach = coach_mod.build_coach(con, s, sess, comp, trend_section, cfg.coach,
                                       ref_label=None if labels["kind"] == "g61" else labels,
-                                      blocks=labels["kind"] == "g61")
+                                      blocks=labels["kind"] == "g61", min_clean_laps=cfg.min_clean_laps)
         if labels["kind"] != "g61" and ins and ins.get("focus") and not (coach.get("focus") or {}).get("targets"):
             coach["focus"] = ins["focus"] | {"title": "Next session: " + ins["focus"]["title"]}
 
@@ -304,14 +311,15 @@ def render_session(con, cfg: Cfg, sid: int, log=print) -> Path | None:
     track = s["track"] or "Unknown track"
     day = report_day(s)
     name =f"{day}_{slug(car)}_{slug(track)}_{slug(s['session_type'] or 'session')}_{sid}.html"
-    sub = f"{s['session_type'] or 'Session'} · {report.local_label(s['started_at'], '%a %b %d %H:%M')}"
+    sub = f"{s['session_type'] or 'Session'}, {report.local_time12(s['started_at'])}"
     # the upload panel stays available with a Garage 61 reference too (add another lap to the dropdown)
     missing_ref = report.missing_ref_block(car, track, str(Path(cfg.inbox_dir).resolve()),
                                            has_own_ref=bool(comp))
     path = report.render(Path(cfg.reports_dir) / name, title=f"{car} at {track}", subtitle=sub,
                          compare=comp, session=sess, trend=trend_section, coach=coach, accent=accent,
                          missing_ref=missing_ref, insights=ins, typical=typical, ref_labels=labels, session_id=sid,
-                         best_lap_s=s.get("best_lap_s"), tips=tips_res)
+                         best_lap_s=s.get("best_lap_s"), tips=tips_res, min_clean_laps=cfg.min_clean_laps,
+                         session_empty=sess_empty)
     log(f"Report: {path}")
     return path
 
@@ -401,7 +409,7 @@ def build_trend(con, s: dict, n: int = 5, ref_lap_id: str | None = None, cfg: Cf
     sessions = t["sessions"]
     if len(sessions) < 2:
         return {"first": True}
-    labels = [report.local_label(x["started_at"], "%b %d %H:%M") for x in sessions]
+    labels = [report.local_time12(x["started_at"], weekday=False) for x in sessions]
     return {"first": False, "corners": [],          # corner trend is off until a corner data source exists
             "chart": {"labels": labels, "best": [x["best_lap_s"] for x in sessions],
                       "avg5": [x["avg5_s"] for x in sessions],

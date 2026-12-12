@@ -82,7 +82,7 @@ def test_pick_focus_prefers_biggest_corner_and_habit_stop():
     assert focus["fix"]["corner"] == "C5" and focus["fix"]["flag"].id == "overbraking"
     assert focus["stop"]["flag_id"] == "overdriving_entry"
     items = coach.compose(focus)
-    assert "(C3, C4)" in items["stop"]["text"]
+    assert items["stop"]["text"].endswith("Also at: C3, C4.")
 
 
 def test_training_block_lifecycle():

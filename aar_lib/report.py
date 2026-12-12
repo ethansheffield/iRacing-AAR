@@ -15,7 +15,7 @@ G61_APP_URL = "https://garage61.net/app"
 
 # Bump when the template or the report's content changes. Reports with an older stamp are rebuilt the next
 # time they are opened from the app (never all at once).
-REPORT_VERSION = 13
+REPORT_VERSION = 14
 _VERSION_RE = re.compile(rb'<meta name="aar-report-version" content="(\d+)"')
 
 # Plain-language help shown behind the (i) icons in the report and the app. Keep in step with docs/metrics.md.
@@ -77,8 +77,49 @@ NO_DATA_LINE = "No braking analysis this session: {why}."
 FAILED_LINE = "Braking tips could not be built this time ({why}). The rest of the report is unaffected."
 
 
+# One colour rule for time lost, used by every panel and the track map (docs/metrics.md, "Loss colour rule").
+LOSS_ROUND_S = 0.005     # under this either way the value rounds to zero: neutral (grey)
+LOSS_BIG_SHARE = 0.25    # a part holding at least this share of the total loss is big ...
+LOSS_BIG_MIN_S = 0.10    # ... when it is also at least this many seconds
+LOSS_BIG_ALONE_S = 0.30  # with no total to compare with (a single lap's gap), big from this many seconds
+TONES = ("gain", "neutral", "small", "big")
+
+
+def loss_tone(lost_s, total_s=None) -> str:
+    """gain, neutral, small or big for a time loss in seconds (positive = slower). total_s: the loss the part
+    belongs to (the gap at the line for sectors); None judges the value on its own. Any loss above rounding is
+    small or big, never neutral, and the same value against the same total always gives the same tone."""
+    if not _fin(lost_s):
+        return "neutral"
+    v = float(lost_s)
+    if v <= -LOSS_ROUND_S:
+        return "gain"
+    if v < LOSS_ROUND_S:
+        return "neutral"
+    if _fin(total_s) and float(total_s) > 0:
+        return "big" if v >= LOSS_BIG_MIN_S and v >= LOSS_BIG_SHARE * float(total_s) else "small"
+    return "big" if v >= LOSS_BIG_ALONE_S else "small"
+
+
+def local_time12(iso: str | None, weekday: bool = True) -> str:
+    """UTC timestamp as local 12 hour time, the app's format: 'Sun, Jan 18, 2:32 PM' ('Jan 18, 2:32 PM' without
+    the weekday)."""
+    if not iso:
+        return ""
+    try:
+        dt = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone()
+    except ValueError:
+        return str(iso)[:16].replace("T", " ")
+    hour = dt.hour % 12 or 12
+    out = f"{dt.strftime('%b')} {dt.day}, {hour}:{dt.minute:02d} {'AM' if dt.hour < 12 else 'PM'}"
+    return f"{dt.strftime('%a')}, {out}" if weekday else out
+
+
 def _env() -> Environment:
     env = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=select_autoescape(["html", "j2"]))
+    env.globals["loss_tone"] = loss_tone
     env.filters["laptime"] = fmt_laptime
     env.filters["signed"] = lambda v, d=2: "" if v is None else (f"+{v:.{d}f}" if v > 0 else f"{v:.{d}f}")
     env.filters["tojson_safe"] = lambda v: Markup(json.dumps(v).replace("</", "<\\/"))
@@ -186,12 +227,56 @@ def tip_zoom_index(zone_id, summary: dict | None, zooms: list[dict] | None) -> i
     return zoom_index_at(pct, zooms)
 
 
+def _cap(t: str) -> str:
+    return t[:1].upper() + t[1:]
+
+
+def action_only(short: str, label: str) -> str:
+    """'brake 4 m earlier into S5 zone 1' -> 'brake 4 m earlier': the zone is in the pill and the body already."""
+    s, lab = str(short or "").strip(), str(label or "").strip()
+    for joint in (" into ", " at ", " in "):
+        if lab and s.endswith(joint + lab):
+            return s[: -len(joint + lab)].strip()
+    return s
+
+
+def _median(vals) -> float | None:
+    v = sorted(float(x) for x in vals if _fin(x))
+    if not v:
+        return None
+    n = len(v)
+    return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
+
+
+def tip_stats(item: dict, summary: dict | None) -> list[dict]:
+    """Up to three small stat boxes for the hero tip, from the tip's own zone: brake point against the reference,
+    apex (minimum) speed against the reference, and what the tip is worth. Only values that exist."""
+    summary = summary or {}
+    zid = item.get("zone_id")
+    out = []
+    d = (((summary.get("metrics") or {}).get(zid) or {}).get("brake_point") or {}).get("delta")
+    if _fin(d) and abs(float(d)) >= 0.5:
+        out.append({"k": "Brake point vs ref", "v": f"{abs(float(d)):.0f} m {'later' if float(d) > 0 else 'earlier'}"})
+    per_lap = (summary.get("zones") or {}).values()                 # lap key -> that lap's zones (a list)
+    own = _median(z.get("min_speed_kph") for zs in per_lap if isinstance(zs, (list, tuple))
+                  for z in zs if isinstance(z, dict) and z.get("zone_id") == zid)
+    ref = next((z.get("min_speed_kph") for z in summary.get("ref_zones") or [] if z.get("zone_id") == zid), None)
+    if _fin(own) and _fin(ref) and abs(own - float(ref)) >= 0.5:
+        dv = own - float(ref)
+        out.append({"k": "Apex speed", "v": f"{abs(dv):.0f} km/h {'faster' if dv > 0 else 'slower'}"})
+    if _fin(item.get("seconds")) and float(item["seconds"]) > 0:
+        out.append({"k": "Worth", "v": f"+{float(item['seconds']):.2f}s a lap"})
+    return out[:3]
+
+
 def _tip_item(item: dict | None, summary: dict, zooms) -> dict | None:
     if not item:
         return None
     v = dict(item)
     short = _plain(item.get("short") or item.get("label") or "")
-    v["title"] = short[:1].upper() + short[1:]
+    v["title"] = _cap(short)                                    # hero: action and zone
+    v["action"] = _cap(action_only(short, _plain(item.get("label"))))   # small cards: the action only
+    v["stats"] = tip_stats(item, summary)
     v["label"] = _plain(item.get("label"))
     v["zoom"] = tip_zoom_index(item.get("zone_id"), summary, zooms)
     v["details"] = [_plain(x) for x in [*(item.get("reasons") or []), *(item.get("evidence") or [])]]
@@ -215,8 +300,32 @@ def _pair(e: dict, fmt, field: str = "own_median") -> dict:
     return _cell(fmt(own) if _fin(own) else None, fmt(ref) if _fin(ref) else None, why)
 
 
+def ranked_after(result: dict, hero: dict | None, stop: dict | None, summary: dict, zooms, n: int = 2) -> list[dict]:
+    """The tips under the hero, in the existing ranking (tips.rank order of kept root candidates): the STOP pick
+    first when there is one (and it is not the hero), then the next kept candidates by score. Never the hero's
+    zone, never one zone twice. Wording comes from tips.word; the ranking is not changed."""
+    from . import tips as tips_mod
+    out, zones = [], {hero.get("zone_id")} if hero else set()
+    if stop and stop.get("zone_id") not in zones:
+        out.append(stop)
+        zones.add(stop.get("zone_id"))
+    cond = result.get("conditions") or {}
+    for c in result.get("candidates") or []:
+        if len(out) >= n:
+            break
+        if not (c.get("kept") and c.get("root")) or c.get("zone_id") in zones:
+            continue
+        try:
+            item = tips_mod._pick_item(c, cond, "NEXT")
+        except Exception:
+            continue
+        out.append(_tip_item(item, summary, zooms))
+        zones.add(c.get("zone_id"))
+    return out[:n]
+
+
 def _empty_view() -> dict:
-    return {"lines": [], "fix": None, "stop": None, "next": None, "reason": None, "rows": [], "zones_s": None,
+    return {"lines": [], "fix": None, "stop": None, "next": None, "hero": None, "more": [], "reason": None, "rows": [], "zones_s": None,
             "gap_s": None, "ref_label": None, "clean_count": None, "coach_hidden": False,
             "session_clean": None, "left_out": []}
 
@@ -287,6 +396,8 @@ def tips_view(result: dict | None, compare: dict | None = None) -> dict | None:
     v["fix"] = _tip_item(result.get("fix"), summary, zooms)
     v["stop"] = _tip_item(result.get("stop"), summary, zooms)
     v["next"] = _next_from_fix(v["fix"])
+    v["hero"] = v["fix"] or v["stop"]
+    v["more"] = ranked_after(result, v["hero"], v["stop"] if v["fix"] else None, summary, zooms)
     v["reason"] = tips_reason(result)
     v["ref_label"] = _plain((result.get("conditions") or {}).get("ref_label")) or None
     v["clean_count"] = summary.get("clean_count")
@@ -364,6 +475,45 @@ def coach_cards(coach: dict | None, result: dict | None) -> tuple[dict | None, b
     return out, not (out.get("fix") or out.get("stop"))
 
 
+def coach_writer(source: str | None) -> str | None:
+    """'qwen2.5:14b' when a model worded the coach lines ('rules, worded by qwen2.5:14b'); None for the rules."""
+    m = re.search(r"worded by ([^,]+)", str(source or ""))
+    return m.group(1).strip() if m else None
+
+
+_SHORT_REASON = (("start lap", "start"), ("pit in", "pit in"), ("pit out", "pit out"), ("out lap", "out lap"),
+                 ("incomplete", "incomplete"), ("partial", "partial"), ("slower than", "slow"),
+                 ("no lap time", "no time"))
+
+
+def short_reason(reason: str) -> str:
+    r = str(reason or "")
+    return next((s for k, s in _SHORT_REASON if r.startswith(k)), r)
+
+
+def lap_rows(session: dict, min_clean_laps: int = 3) -> dict:
+    """The lap chart's two tabs from session.chart: every lap (the out lap at lap 0 aside) with its status, its gap
+    to the best basis lap and the reason it was left out. kind: best, clean, dirty (grey "off"), excluded (text)."""
+    ch = session.get("chart") or {}
+    pts = [p for p in ch.get("points") or [] if p.get("reason") != "out lap"]
+    has_clean = any(p["status"] == "clean" for p in pts)
+    basis = [p for p in pts if p["status"] == "clean" or (p["status"] == "dirty" and not has_clean)]
+    best = min((p["t"] for p in basis), default=None)
+    rows = []
+    for p in pts:
+        r = {"label": p["label"].replace("Lap ", "L"), "x": p["x"], "t": p["t"], "status": p["status"],
+             "reason": p.get("reason") or "", "short": short_reason(p.get("reason")), "gap": None, "kind": None,
+             "word": p["label"].replace("Lap ", "lap ").replace("Run ", "run ")}
+        if p["status"] == "excluded" or p["t"] is None or best is None:
+            r["kind"] = "excluded"
+        else:
+            r["gap"] = round(p["t"] - best, 3)
+            r["kind"] = "best" if r["gap"] < 0.0005 and p in basis else ("dirty" if p["status"] == "dirty" else "clean")
+        rows.append(r)
+    clean_n = int(((session.get("stats") or {}).get("valid_clean_laps")) or 0)
+    return {"rows": rows, "low": clean_n < int(min_clean_laps)}
+
+
 def coach_zoom_index(coach: dict | None, compare: dict | None) -> int | None:
     """The sector zoom for the old coach FIX card's mini trace: the sector holding its corner."""
     fix = (coach or {}).get("fix") or {}
@@ -377,10 +527,13 @@ def render(out_path: str | Path, *, title: str, subtitle: str = "", compare: dic
            session: dict | None = None, trend: dict | None = None, coach: dict | None = None,
            accent: list[str] | None = None, missing_ref: dict | None = None, insights: dict | None = None,
            typical: dict | None = None, ref_labels: dict | None = None, session_id: int | None = None,
-           best_lap_s: float | None = None, tips: dict | None = None) -> Path:
+           best_lap_s: float | None = None, tips: dict | None = None, min_clean_laps: int = 3,
+           session_empty: str | None = None) -> Path:
     """Write the report. Each section dict is produced by its module; None skips the section. tips: the
     tips.build result (FIX and STOP cards, follow-through lines, Braking panel); a problem turning it into the
-    view shows as one line in the Braking panel and never stops the report."""
+    view shows as one line in the Braking panel and never stops the report. min_clean_laps: below this many clean
+    laps Avg5, sigma and typical-lap numbers show '--' (MIN_CLEAN_LAPS_FOR_STATS). session_empty: why a session
+    export gave no valid lap at all (the report then shows one empty-state line per session panel)."""
     brk = None
     if tips:
         try:
@@ -395,7 +548,9 @@ def render(out_path: str | Path, *, title: str, subtitle: str = "", compare: dic
         title=title, subtitle=subtitle, compare=compare, session=session, trend=trend, coach=coach,
         accent=accent or [], missing_ref=missing_ref, insights=insights, typical=typical,
         ref_labels=ref_labels or {}, glossary=GLOSSARY, version=REPORT_VERSION, session_id=session_id,
-        best_lap_s=best_lap_s, brk=brk, coach_zi=coach_zoom_index(coach, compare),
+        best_lap_s=best_lap_s, brk=brk, coach_zi=coach_zoom_index(coach, compare), min_clean=int(min_clean_laps),
+        session_empty=session_empty, lap_rows=lap_rows(session, min_clean_laps) if session else None,
+        coach_by=coach_writer((coach or {}).get("source")),
     )
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)

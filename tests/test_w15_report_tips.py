@@ -51,8 +51,8 @@ def _panel(html):
     return p[:p.index("</section>")]
 
 
-def test_version_is_11():
-    assert report.REPORT_VERSION == 13
+def test_version_is_14():
+    assert report.REPORT_VERSION == 14
 
 
 def test_report_renders_tips_cards_follow_through_note_and_panel(tmp_path):
@@ -132,26 +132,39 @@ def test_a_broken_tips_result_never_stops_the_report(tmp_path):
     assert "Braking tips could not be built this time" in html
 
 
-def _next_card(html):
-    p = html[html.index('class="p card-next"'):]
+def _hero(html):
+    """The coach hero (report v14): the one thing to work on next session; there is no separate Next session card."""
+    p = html[html.index('id="coach"'):]
     return p[:p.index("</section>")]
 
 
-def test_next_session_card_follows_the_braking_fix(tmp_path):
+def test_hero_is_the_braking_fix_with_its_next_session_target(tmp_path):
     coach = {"focus": {"title": "Next session: Make your best S5 your normal S5", "text": "old focus text"}}
-    card = _next_card(_html(tmp_path, tips=_result(), coach=coach))
-    assert "Next session: Brake 10 m later into Turn 1" in card
-    assert "The one change for next session is at Turn 1, where you lose" in card
-    assert "Brake on at 1000 m from the line" in card
-    assert "Make your best S5" not in card and "old focus text" not in card
+    html = _html(tmp_path, tips=_result(), coach=coach)
+    hero = _hero(html)
+    assert 'class="p card-fix"' in html[html.index('id="coach"') - 40:html.index('id="coach"')]
+    assert "Brake 10 m later into Turn 1" in hero
+    assert "Brake on at 1000 m from the line" in hero
+    assert "Make your best S5" not in html and "old focus text" not in html
+    assert 'card-next' not in html
 
 
-def test_next_session_card_keeps_the_old_pick_without_a_braking_fix(tmp_path):
+def test_without_a_braking_tip_the_old_next_session_pick_becomes_the_hero(tmp_path):
     res = _result()
-    res["fix"] = None
+    res["fix"] = res["stop"] = None
+    res["coach_ran"] = False
     coach = {"focus": {"title": "Next session: Make your best S5 your normal S5", "text": "old focus text"}}
-    card = _next_card(_html(tmp_path, tips=res, coach=coach))
-    assert "Make your best S5 your normal S5" in card
+    assert "Make your best S5 your normal S5" in _hero(_html(tmp_path, tips=res, coach=coach))
+
+
+def test_the_cards_under_the_hero_never_repeat_it(tmp_path):
+    html = _html(tmp_path, tips=_result())
+    row = html[html.index('class="row r-coach"'):html.index('id="summary"')]
+    hero = _hero(html)
+    assert "Turn 1" in hero and "Turn 1" not in row                      # the FIX zone shows once
+    assert "S2 zone 1 (2990 m)" in row                                  # the STOP comes next
+    titles = re.findall(r"<h3[^>]*>(.*?)</h3>", html)
+    assert len(titles) == len(set(titles))
 
 
 def test_no_pick_hides_old_coach_cards_that_fail_the_60_percent_rule(tmp_path):

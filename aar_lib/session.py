@@ -185,21 +185,27 @@ def stint_stats(d: pd.DataFrame, cutoff_pct: float = 107) -> list[dict]:
 
 
 def lap_points(d: pd.DataFrame, cutoff_pct: float = 107) -> dict:
-    """Every timed lap for the lap chart, with x positions that keep gaps (runs are spaced apart)."""
-    c, _ = basis_laps(d, cutoff_pct)
+    """Every lap for the lap chart, with x positions that keep gaps (runs are spaced apart). A lap with no usable
+    time (none recorded, or iRacing's -1) is a point too, with t None, status "excluded" and its reason, so every
+    lap number has a tick and a marker. Works on a session with no valid laps (all points excluded)."""
+    try:
+        c, _ = basis_laps(d, cutoff_pct)
+        flags = settled_flags(c)
+    except ValueError:
+        flags = pd.Series(dtype=bool)
     reasons = _reasons(d, cutoff_pct)
-    flags = settled_flags(c)
     multi = d["Run"].nunique() > 1
     pts, offset = [], 0
     for run, g in d.sort_values(["Run", "Lap"]).groupby("Run"):
         for i, r in g.iterrows():
             t = r["Lap time"]
-            if pd.isna(t) or t <= 0:
-                continue
-            status = "excluded" if reasons[i] else ("clean" if r["Clean"] == 1 else "dirty")
+            timed = not (pd.isna(t) or t <= 0)
+            status = "excluded" if (reasons[i] or not timed) else ("clean" if r["Clean"] == 1 else "dirty")
             lap_no = int(r["Lap"])
-            pts.append({"x": offset + lap_no, "t": round(float(t), 3), "status": status,
-                        "reason": reasons[i] or ("" if status == "clean" else "incident or off track"),
+            why = reasons[i] if timed else ("no lap time" if reasons[i].startswith("partial") or not reasons[i]
+                                            else reasons[i])
+            pts.append({"x": offset + lap_no, "t": round(float(t), 3) if timed else None, "status": status,
+                        "reason": why or ("" if status == "clean" else "incident or off track"),
                         "settled": bool(flags.get(i, False)),
                         "label": (f"R{int(run)} L{lap_no}" if multi else f"Lap {lap_no}")})
         offset += int(g["Lap"].max()) + 2

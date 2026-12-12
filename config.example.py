@@ -41,6 +41,7 @@ GRID_POINTS = 4000
 CORNER_PROMINENCE_KPH = 6
 CORNER_MIN_SPACING = 40
 SLOW_LAP_CUTOFF_PCT = 107        # laps slower than this % of session best are excluded
+MIN_CLEAN_LAPS_FOR_STATS = 3     # below this many clean laps, Avg best 5, consistency and typical-lap numbers show "--"
 
 COACH_ENABLED = True             # FIX / STOP / FOCUS card and training blocks
 OLLAMA_ENABLED = False           # optional: let a local model word the coaching lines

@@ -25,10 +25,20 @@ def _lap_word(p: dict) -> str:
     return lab.replace("Lap ", "lap ")
 
 
-def build(session: dict, sector_corners: dict | None = None) -> dict:
+def low_laps_focus(min_clean_laps: int) -> dict:
+    """The Next session card when a session has too few clean laps to say anything about spread."""
+    n = int(min_clean_laps)
+    return {"title": f"Drive {n} clean laps",
+            "text": f"This session has fewer than {n} clean laps, so there is no average, consistency or typical lap "
+                    f"yet. Drive {n} clean laps in a row for a full report.", "targets": [], "low_laps": True}
+
+
+def build(session: dict, sector_corners: dict | None = None, min_clean_laps: int = 3) -> dict:
     """session: the dict from session.build_session. sector_corners: optional {"S3": ["T5", "T6"]}.
+    min_clean_laps: below this many clean laps there is no consistency item, and the focus asks for clean laps.
     Returns {"headline": str, "items": [{"kind", "title", "text"}], "focus": {...} | None}."""
     st = session["stats"]
+    low = int(st.get("valid_clean_laps") or 0) < int(min_clean_laps)
     pts = session["chart"]["points"]
     basis = [p for p in pts if p["status"] != "excluded" and (p["status"] == "clean" or not st["clean_basis"])]
     settled = [p for p in basis if p["settled"]]
@@ -49,7 +59,7 @@ def build(session: dict, sector_corners: dict | None = None) -> dict:
                           "text": f"On pace from your first clean lap ({_lap_word(first)})."})
 
     # 2. settled consistency
-    if len(settled) >= 3:
+    if len(settled) >= 3 and not low:
         sig = st["settled_sigma_s"]
         verdict = "steady" if sig < 0.2 else ("a bit up and down" if sig < 0.4 else "up and down")
         text = f"Your {len(settled)} settled laps were {verdict}: spread {st['settled_spread_s']:.2f}s, σ {sig:.3f}s."
@@ -102,7 +112,7 @@ def build(session: dict, sector_corners: dict | None = None) -> dict:
         items.append({"kind": "late_best", "title": "Best lap came last",
                       "text": "Your best lap was your last settled lap. You were still getting faster when you stopped."})
 
-    focus = _focus(sectors, sector_corners)
+    focus = low_laps_focus(min_clean_laps) if low else _focus(sectors, sector_corners)
     return {"headline": _headline(st, best_p, losses, settled), "items": items, "focus": focus}
 
 

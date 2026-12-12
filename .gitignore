@@ -11,3 +11,7 @@ config.py
 # Claude working notes (local only)
 /*handoff*.md
 /docs/superpowers/
+
+# local leftovers
+Claude outputs/
+*.zip

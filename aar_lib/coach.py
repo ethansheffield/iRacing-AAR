@@ -271,19 +271,19 @@ def compose(focus: dict) -> dict:
         if how and gear:
             how["steps"] = [f"Stay in gear {gear.evidence['ref_gear']} (one fewer downshift). The car settles and needs less braking."] + how["steps"]
             how["targets"] = [f"Gear {gear.evidence['ref_gear']} at the apex"] + how["targets"]
-        out["fix"] = {"title": f"{f.shown}: {_FIX_TITLES[f.id]}", "text": text, "how": how,
+        out["fix"] = {"title": _FIX_TITLES[f.id], "text": text, "how": how,
                       "evidence": {k: v for k, v in f.evidence.items()}, "flag_id": f.id, "corner": f.corner,
                       "label": f.shown,
                       "time_lost_s": f.evidence.get("time_lost_s")}
     if focus["stop"]:
         fs = focus["stop"]["flags"]
-        names = ", ".join(f.shown for f in fs if f.corner)
+        names = ", ".join(short_place(f.shown) for f in fs if f.corner)
         text, ev = _stop_text(focus["stop"]["flag_id"], fs)
         top = max(fs, key=lambda f: f.severity_s)
         how = techniques.how_to(focus["stop"]["flag_id"], top.evidence)
         if how:
             how["targets"] = [f"{top.shown}: {t}" for t in how["targets"]]
-        out["stop"] = {"title": _STOP_TITLES[focus["stop"]["flag_id"]], "text": f"{text} ({names})", "how": how,
+        out["stop"] = {"title": _STOP_TITLES[focus["stop"]["flag_id"]], "text": f"{text} Also at: {names}." if names else text, "how": how,
                        "evidence": {"corners": names} | ev, "flag_id": focus["stop"]["flag_id"],
                        "corners": [f.corner for f in fs if f.corner]}
     return out
@@ -292,6 +292,12 @@ def compose(focus: dict) -> dict:
 def _rng(vals: list[float]) -> str:
     lo, hi = round(min(vals)), round(max(vals))
     return f"{lo}" if lo == hi else f"{lo} to {hi}"
+
+
+def short_place(label: str) -> str:
+    """'S2 (corner at 1156 m)' -> 'S2 1156 m' for lists; a name the driver typed stays as it is."""
+    m = re.fullmatch(r"(S\d+) \(corner at (\d+) m\)", str(label or "").strip())
+    return f"{m.group(1)} {m.group(2)} m" if m else str(label or "")
 
 
 def _stop_text(fid: str, fs: list[Flag]) -> tuple[str, dict]:
@@ -447,7 +453,7 @@ def _relabel_all(obj, long: str, word: str):
 # ---------- entry point used by the pipeline ----------
 
 def build_coach(con, s: dict, session: dict | None, compare: dict, trend: dict | None, cfg: dict,
-                ref_label: dict | None = None, blocks: bool = True) -> dict:
+                ref_label: dict | None = None, blocks: bool = True, min_clean_laps: int = 3) -> dict:
     """ref_label: set when the reference is your own lap ({"long": "your best lap", "word": "PB"}).
     blocks: training blocks need a fixed reference, so they only run against a Garage 61 reference."""
     flags = all_flags(compare, session)
@@ -469,7 +475,7 @@ def build_coach(con, s: dict, session: dict | None, compare: dict, trend: dict |
                       "text": f"Goal: {block['target_text']}.",
                       "targets": _block_targets(block, flags),
                       "plan": techniques.SESSION_PLAN}
-    elif session:
+    elif session and int(session["stats"].get("valid_clean_laps") or 0) >= int(min_clean_laps):
         st = session["stats"]
         focus_item = {"title": "Consistency", "text": f"Average of best 5 is {st['avg5_s'] - st['best_lap_s']:.2f}s off your best."}
     if ref_label and focus_item:

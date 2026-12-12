@@ -90,7 +90,7 @@ def _cfg() -> pipeline.Cfg:
                         grid_points=GRID_POINTS, prominence_kph=CORNER_PROMINENCE_KPH,
                         spacing=CORNER_MIN_SPACING, slow_cutoff_pct=SLOW_LAP_CUTOFF_PCT, coach=coach,
                         iracing_dir=IRACING_DIR, cars_dir=str(Path(DATA_DIR) / "cars"),
-                        recent_days=IBT_RECENT_DAYS)
+                        recent_days=IBT_RECENT_DAYS, min_clean_laps=MIN_CLEAN_LAPS_FOR_STATS)
 
 
 def cmd_run(a) -> None:

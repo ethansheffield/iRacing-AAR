@@ -16,29 +16,40 @@ MIN_SAMPLES = 4          # about 0.07s at 60 Hz
 BIG_YAW_RAD_S = 0.45     # above this it is a real moment, not a flick
 
 
-def countersteer_events(d: pd.DataFrame) -> list[dict]:
-    need = {"SteeringWheelAngle", "YawRate", "Speed", "LapDistPct"}
+def countersteer_windows(d: pd.DataFrame) -> list[tuple[int, int]]:
+    """Sample index windows [i0, i1) where the driver steers against a slide (the detector behind
+    countersteer_events). The friction circle marks the samples inside them."""
+    need = {"SteeringWheelAngle", "YawRate", "Speed"}
     if d is None or not need.issubset(d.columns):
         return []
     s = d["SteeringWheelAngle"].to_numpy()
     y = d["YawRate"].to_numpy()
     v = d["Speed"].to_numpy()
     m = (v > MIN_SPEED_MS) & (np.abs(s) > MIN_STEER_RAD) & (np.abs(y) > MIN_YAW_RAD_S) & (np.sign(s) != np.sign(y))
-    events, start = [], None
+    out, start = [], None
     for i, flag in enumerate(np.append(m, False)):
         if flag and start is None:
             start = i
         elif not flag and start is not None:
             if i - start >= MIN_SAMPLES:
-                seg = slice(start, i)
-                peak = float(np.abs(y[seg]).max())
-                events.append({
-                    "lap_pct": round(float(d["LapDistPct"].iloc[start]), 4),
-                    "duration_s": round((i - start) / 60, 2),
-                    "peak_yaw": round(peak, 2),
-                    "severity": "moment" if peak >= BIG_YAW_RAD_S else "small",
-                })
+                out.append((start, i))
             start = None
+    return out
+
+
+def countersteer_events(d: pd.DataFrame) -> list[dict]:
+    if d is None or "LapDistPct" not in d.columns:
+        return []
+    y = d["YawRate"].to_numpy() if "YawRate" in d.columns else None
+    events = []
+    for start, i in countersteer_windows(d):
+        peak = float(np.abs(y[start:i]).max())
+        events.append({
+            "lap_pct": round(float(d["LapDistPct"].iloc[start]), 4),
+            "duration_s": round((i - start) / 60, 2),
+            "peak_yaw": round(peak, 2),
+            "severity": "moment" if peak >= BIG_YAW_RAD_S else "small",
+        })
     return events
 
 

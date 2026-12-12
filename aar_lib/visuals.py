@@ -1,4 +1,4 @@
-"""Chart payloads for the report: track map with sector labels, friction circle, tyres. corner_zoom is kept for a
+"""Chart payloads for the report: track map with sector badges, friction circle, tyres. corner_zoom is kept for a
 future corner data source; the report shows sector zooms (sectors.py)."""
 from __future__ import annotations
 
@@ -107,8 +107,10 @@ def place_labels(labels: list[dict], track: np.ndarray, bounds: tuple[float, flo
 
 
 def track_map(aligned: dict, sector_rows: list[dict], me_events: list[dict]) -> dict | None:
-    """SVG-ready track outline in a 0..1000 box, each segment tagged with time gained or lost per 100m, and one label
-    per sector at the sector's midpoint (placed outside the line by place_labels)."""
+    """SVG-ready track outline in a 0..1000 box. Each point is [x, y, seconds lost per 100 m, distance in m] on the
+    same dist_m grid the traces use, so the map and the charts share one cursor. One badge per sector at the
+    sector's midpoint on the line and one dot where each sector starts (report v14: no floating labels; badges and
+    lines are sized in screen pixels by the report's script). place_labels is no longer used here."""
     lat, lon = aligned.get("ref_Lat"), aligned.get("ref_Lon")
     if lat is None or np.isnan(lat).all():
         return None
@@ -128,34 +130,33 @@ def track_map(aligned: dict, sector_rows: list[dict], me_events: list[dict]) -> 
     rate = np.gradient(delta, dist) * 100
     k = max(1, int(60 / (dist[1] - dist[0])))
     rate = np.convolve(rate, np.ones(k) / k, mode="same")
-    pts = [[round(float(sx[i]), 1), round(float(sy[i]), 1), round(float(rate[i]), 3)] for i in idx]
-    line = np.column_stack([sx, sy])
+    pts = [[round(float(sx[i]), 1), round(float(sy[i]), 1), round(float(rate[i]), 3), round(float(dist[i]), 1)]
+           for i in idx]
 
-    cx, cy = float(np.mean(sx)), float(np.mean(sy))
-    labels = []
-    for r in sector_rows:
-        p = int(np.clip(np.searchsorted(aligned["pct"], r["lap_pct"]), 1, n - 2))
-        tx, ty = float(sx[p + 1] - sx[p - 1]), float(sy[p + 1] - sy[p - 1])
-        norm = float(np.hypot(tx, ty)) or 1.0
-        nx, ny = ty / norm, -tx / norm                    # a normal of the track at this point
-        if (float(sx[p]) - cx) * nx + (float(sy[p]) - cy) * ny < 0:
-            nx, ny = -nx, -ny                             # the one pointing away from the middle of the map
-        lost = r["time_lost_s"]
-        labels.append({"name": r["name"], "x": round(float(sx[p]), 1), "y": round(float(sy[p]), 1), "nx": nx, "ny": ny,
-                       "lost": lost, "text": f"{r['name']} {'+' if lost > 0 else ''}{lost:.2f}"})
+    def at(pct: float) -> int:
+        return int(np.clip(np.searchsorted(aligned["pct"], pct), 0, n - 1))
+
+    badges, starts = [], []
+    for k, r in enumerate(sector_rows):
+        p = at(r["lap_pct"])                              # the sector's midpoint, on the line
+        badges.append({"name": r["name"], "n": k + 1, "x": round(float(sx[p]), 1), "y": round(float(sy[p]), 1),
+                       "dist_m": round(float(dist[p]), 1), "lost": r["time_lost_s"]})
+        q = at(r["start_pct"])
+        starts.append({"name": r["name"], "x": round(float(sx[q]), 1), "y": round(float(sy[q]), 1)})
     moments = []
     for e in me_events:
-        i = int(np.clip(np.searchsorted(aligned["pct"], e["lap_pct"]), 0, n - 1))
+        i = at(e["lap_pct"])
         moments.append({"x": round(float(sx[i]), 1), "y": round(float(sy[i]), 1), "severity": e["severity"]})
     start = [round(float(sx[0]), 1), round(float(sy[0]), 1)]
-    obstacles = [(m["x"] - 16, m["y"] - 38, 32, 44) for m in moments] + [(start[0] - 10, start[1] - 22, 20, 44)]
-    labels = place_labels(labels, line, (-LABEL_ROOM, -LABEL_ROOM, w + LABEL_ROOM, h + LABEL_ROOM), obstacles)
-    # the SVG box grows only as far as the labels need, so they always sit outside the line and inside the box
-    xs = [0.0, w] + [b for l in labels for b in (l["bx"], l["bx"] + l["bw"])]
-    ys = [0.0, h] + [b for l in labels for b in (l["by"], l["by"] + l["bh"])]
-    bx0, by0 = min(xs) - 6, min(ys) - 6
-    return {"x0": round(bx0), "y0": round(by0), "w": round(max(xs) + 6 - round(bx0)), "h": round(max(ys) + 6 - round(by0)),
-            "pts": pts, "labels": labels, "moments": moments, "start": start}
+    return {"x0": 0, "y0": 0, "w": round(w), "h": round(h), "pts": pts, "badges": badges, "starts": starts,
+            "moments": moments, "start": start, "track_length_m": round(float(aligned["track_length_m"]), 1)}
+
+
+def nearest_point(pts: list, dist_m: float) -> int:
+    """Index of the map point nearest to a distance along the lap (pts as track_map gives them). The report's
+    script does the same lookup for the shared cursor."""
+    d = np.array([p[3] for p in pts], dtype=float)
+    return int(np.argmin(np.abs(d - float(dist_m))))
 
 
 G = 9.81
@@ -171,17 +172,76 @@ def _num(d, col):
     return v if len(v) else None
 
 
+GG_SMOOTH = 5            # samples (about 0.08 s at 60 Hz): one light filter for the dots, the peaks and the limit
+GG_LIMIT_PCTL = 99       # your grip limit on the lap: this percentile of total g (kerb spikes stay above it)
+GG_MAX_EDGE_X = 1.6      # the outer edge never goes past this times the limit; a spike beyond it is pinned to the edge
+GG_FLAG_POINTS = 200     # at most this many past-the-limit or slide samples are drawn on top of the GG_POINTS sample
+BIAS_DEFAULT = 50.0      # dcBrakeBias flat at this value is the sim's default, not a setting (Porsche 992 Cup: 49.98)
+
+
+def _ceil_half(x: float) -> float:
+    return float(np.ceil(round(x, 6) / 0.5) * 0.5)
+
+
+def friction(lat_ms2, lon_ms2, slide_windows: list[tuple[int, int]] | None = None) -> dict | None:
+    """Friction circle payload for one lap. lat positive = to the left (iRacing; it follows yaw rate and steering),
+    lon positive = accelerating. Dots, peaks and the limit all come from the same lightly filtered signal
+    (GG_SMOOTH samples). limit_g: GG_LIMIT_PCTL percentile of total g. edge_g: the largest drawn point rounded up
+    to 0.5 g (capped at GG_MAX_EDGE_X times the limit, points past it are pinned to the edge). flag per point:
+    0 inside the limit, 1 past the limit, 2 inside a countersteer (slide) window."""
+    lat = np.asarray(lat_ms2, dtype=float) / G
+    lon = np.asarray(lon_ms2, dtype=float) / G
+    n = min(len(lat), len(lon))
+    if n < 3:
+        return None
+    lat, lon = lat[:n], lon[:n]
+    k = min(GG_SMOOTH, n)
+    sm = lambda a: np.convolve(a, np.ones(k) / k, mode="same")
+    lat, lon = sm(lat), sm(lon)
+    tot = np.hypot(lat, lon)
+    limit = float(np.percentile(tot, GG_LIMIT_PCTL))
+    slide = np.zeros(n, dtype=bool)
+    for i0, i1 in slide_windows or []:
+        slide[max(0, i0):min(n, i1)] = True
+    flag = np.where(slide, 2, np.where(tot > limit, 1, 0))
+    idx = set(np.linspace(0, n - 1, min(GG_POINTS, n)).astype(int).tolist())
+    hot = np.flatnonzero(flag > 0)
+    if len(hot) > GG_FLAG_POINTS:
+        hot = hot[np.linspace(0, len(hot) - 1, GG_FLAG_POINTS).astype(int)]
+    idx = sorted(idx | set(hot.tolist()))
+    edge = min(_ceil_half(float(tot[idx].max())), _ceil_half(limit * GG_MAX_EDGE_X))
+    edge = max(edge, _ceil_half(limit), 0.5)
+    return {"lat": [round(float(lat[i]), 2) for i in idx], "lon": [round(float(lon[i]), 2) for i in idx],
+            "flag": [int(flag[i]) for i in idx], "limit_g": round(limit, 2), "edge_g": edge,
+            "pctl": GG_LIMIT_PCTL, "past_n": int(sum(1 for i in idx if flag[i] > 0)),
+            "slide_n": int(sum(1 for i in idx if flag[i] == 2)),
+            "pinned_n": int(sum(1 for i in idx if tot[i] > edge)),
+            "peak_brake_g": round(float(np.percentile(-lon, GG_LIMIT_PCTL)), 2),
+            "peak_lat_g": round(float(np.percentile(np.abs(lat), GG_LIMIT_PCTL)), 2), "left_positive": True}
+
+
+def brake_bias(values) -> float | None:
+    """Median dcBrakeBias, or None when the channel is missing or flat at the sim's default (50%), which means the
+    car has no bias setting recorded rather than a real 50% setting."""
+    if values is None or not len(values):
+        return None
+    v = np.asarray(values, dtype=float)
+    if float(np.ptp(v)) < 0.05 and abs(float(np.median(v)) - BIAS_DEFAULT) < 0.1:
+        return None
+    return round(float(np.median(v)), 1)
+
+
 def lap_extras(me, ref) -> dict:
-    """Friction circle of this lap (lateral and longitudinal g), lap-average tyre temps (inside, middle,
-    outside per corner) and brake bias for both laps. Any part whose channels are missing is None."""
+    """Friction circle of this lap (see friction), lap-average tyre temps (inside, middle, outside per corner) and
+    brake bias for both laps. Any part whose channels are missing is None."""
+    from . import stability
     out: dict = {"gg": None, "tyres": None, "bias": None}
-    lat, lon = _num(me, "LatAccel"), _num(me, "LongAccel")
-    if lat is not None and lon is not None and len(lat) == len(lon):
-        idx = np.linspace(0, len(lat) - 1, min(GG_POINTS, len(lat))).astype(int)
-        out["gg"] = {"lat": [round(float(v) / G, 2) for v in lat[idx]],
-                     "lon": [round(float(v) / G, 2) for v in lon[idx]],
-                     "peak_brake_g": round(float(-np.percentile(lon, 1)) / G, 2),
-                     "peak_lat_g": round(float(np.percentile(np.abs(lat), 99)) / G, 2)}
+    if "LatAccel" in me and "LongAccel" in me:
+        g = me[["LatAccel", "LongAccel"]].astype(float)
+        ok = np.isfinite(g.to_numpy()).all(axis=1)
+        windows = stability.countersteer_windows(me) if ok.all() else []
+        if ok.sum() >= 3:
+            out["gg"] = friction(g["LatAccel"].to_numpy()[ok], g["LongAccel"].to_numpy()[ok], windows)
     tyres = {}
     for pos in TYRE_POS:
         vals = [_num(me, f"{pos}tireTemp[{i}]") for i in range(3)]
@@ -190,7 +250,7 @@ def lap_extras(me, ref) -> dict:
             t = [round(float(v.mean()), 1) for v in vals]
             tyres[pos] = t if pos in ("RF", "RR") else t[::-1]
     out["tyres"] = tyres or None
-    mb, rb = _num(me, "dcBrakeBias"), _num(ref, "dcBrakeBias")
+    mb, rb = brake_bias(_num(me, "dcBrakeBias")), brake_bias(_num(ref, "dcBrakeBias"))
     if mb is not None:
-        out["bias"] = {"me": round(float(np.median(mb)), 1), "ref": round(float(np.median(rb)), 1) if rb is not None else None}
+        out["bias"] = {"me": mb, "ref": rb}
     return out
