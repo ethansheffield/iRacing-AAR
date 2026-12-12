@@ -51,3 +51,13 @@ def test_insights_no_typical_lap_below_min_clean():
     texts = [ins["headline"]] + [it["text"] for it in ins["items"]]
     assert not any("typical lap" in t.lower() or "normal lap" in t.lower() for t in texts), texts
     assert ins["focus"].get("low_laps")
+
+
+# ---- #35
+
+def test_tojson_safe_escapes_html_comment_and_script():
+    out = str(report._env().filters["tojson_safe"]({"n": "<!--<script>&'x"}))
+    assert "<!--" not in out and "<script" not in out.lower() and "<" not in out and "&" not in out
+    import json
+    assert json.loads(out.replace("\\u003c", "<").replace("\\u003e", ">").replace("\\u0026", "&")
+                      .replace("\\u0027", "'")) == {"n": "<!--<script>&'x"}
