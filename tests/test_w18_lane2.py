@@ -286,3 +286,29 @@ def test_load_lap_uses_session_time_when_present(tmp_path):
     d.drop(columns="SessionTime").to_csv(p, index=False)                     # Garage 61 laps: uniform clock
     lap = loaders.load_lap(p, 2.0)
     assert np.allclose(lap["t"], np.arange(n) * 2.0 / n)
+
+
+# ---------------------------------------------------------------- #23 mid-lap drive-through
+
+def test_mid_lap_pit_road_marks_pit_lap(tmp_path):
+    rows = session_rows((40.0, 38.0, 39.0))
+    for r in rows:                                     # drive-through in the middle of lap 2
+        if r["Lap"] == 2 and 0.4 < r["LapDistPct"] < 0.45:
+            r["OnPitRoad"] = True
+    p = tmp_path / "x.ibt"
+    write_ibt(p, rows)
+    f = ibt_import.laps_from_file(p)
+    by = {l["lap"]: l for l in f.laps}
+    assert by[2]["pit_in"] is True and by[2]["pit_out"] is False
+    assert not by[1]["pit_in"] and not by[3]["pit_in"] and not by[3]["pit_out"]
+
+
+def test_out_lap_is_not_also_a_pit_lap(tmp_path):
+    rows = session_rows((40.0, 38.0, 39.0))
+    for r in rows:                                     # pit exit runs past the line: lap 1 starts on pit road
+        if r["Lap"] == 1 and r["LapDistPct"] < 0.05:
+            r["OnPitRoad"] = True
+    p = tmp_path / "x.ibt"
+    write_ibt(p, rows)
+    lap1 = ibt_import.laps_from_file(p).laps[0]
+    assert lap1["pit_out"] is True and lap1["pit_in"] is False

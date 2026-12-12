@@ -8,7 +8,7 @@ Lap rules (no Garage 61 flags exist in an .ibt, so they are derived):
   lap boundary   Lap counter goes up by one while LapDistPct wraps from about 1 to about 0
   lap time       SessionTime at the wrap, interpolated between samples
   out lap        on pit road at the start of the lap      -> 'Pit out'
-  in lap         on pit road at the end of the lap        -> 'Pit in'
+  in lap         on pit road at the end of the lap, or drove onto pit road during it (drive-through) -> 'Pit in'
   start lap      Race only: the first timed lap of the session (rolling or standing start) -> 'Start lap',
                  treated like an out lap (kept in the lap list, left out of every stat)
   clean          never off track (PlayerTrackSurface 0), incident count unchanged, and iRacing did not time
@@ -194,12 +194,16 @@ def _segment_laps(ch: dict, lo: int, hi: int, meta: dict) -> list[dict]:
             secs.append(None if x is None or y is None else round(y - x, 4))
         off = bool(np.any(surf[a:b] == 0)) if surf is not None else False
         incs = bool(inc is not None and inc[b - 1] > inc[a])
+        # in lap: on pit road at the line, or drove onto pit road during the lap (a drive-through that is over
+        # before the line). Leaving pit road at the start of an out lap is not an entry.
+        on = pit[a:b].astype(bool) if pit is not None else None
+        pit_in = on is not None and bool(on[-1] or np.any(~on[:-1] & on[1:]))
         laps.append({
             "lap": int(lap[a]), "lap_time_s": round(lt, 4), "start_idx": a, "end_idx": b,
             "started_at": (meta["start"] + timedelta(seconds=float(st[a] - st[0]))).isoformat() if meta["start"] else None,
             "clean": not off and not incs and not iracing_invalid, "iracing_invalid": iracing_invalid,
             "pit_out": bool(pit is not None and pit[a]), "start_lap": False,
-            "pit_in": bool(pit is not None and pit[b - 1]), "sectors": secs,
+            "pit_in": pit_in, "sectors": secs,
             "track_temp": float(np.mean(ttemp[a:b])) if ttemp is not None else meta["track_temp_c"],
             "air_temp": float(np.mean(atemp[a:b])) if atemp is not None else meta["air_temp_c"],
             "fuel_level": float(fuel[a]) if fuel is not None else None,
