@@ -403,19 +403,47 @@ def upsert_lap(con, meta: dict, *, is_own: bool, source_file: str) -> None:
     con.commit()
 
 
-def link_lap_to_session(con, lap_id: str, lap_time_s: float, tolerance_s: float = 0.005) -> int | None:
-    """Match an own telemetry lap to a session export row by lap time, only within the lap's own combo or a
-    session that has no combo yet (a Garage 61 export names no car or track). A session with no combo takes the
-    lap's car and track; a session with one is never renamed by a time match."""
+def _track_key(name: str | None) -> str:
+    """Track names compared across sources: accents dropped, lowercase, letters and digits only."""
+    import unicodedata
+    text = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode().lower()
+    return "".join(c for c in text if c.isalnum())
+
+
+def link_lap_to_session(con, lap_id: str, lap_time_s: float, tolerance_s: float = 0.005,
+                        lap_date: str | None = None) -> int | None:
+    """Match an own telemetry lap to a session export row by lap time.
+    - same combo: any lap of the session within the tolerance;
+    - session with no combo yet (a Garage 61 export names no car or track): only the session's best lap, and the
+      session takes the lap's car and track;
+    - different combo: only the session's best lap on the same track (names compared by _track_key); the
+      session keeps its names.
+    A time match never renames a session that has a combo. With lap_date (YYYY-MM-DD) the session must also
+    have started within one day of it."""
     lap = con.execute("SELECT car, track, combo FROM laps WHERE lap_id=?", (lap_id,)).fetchone()
     combo = lap["combo"] if lap else None
-    row = con.execute("""SELECT sl.session_id, sl.run, sl.lap_no, s.combo FROM session_laps sl
-                         JOIN sessions s ON s.id = sl.session_id
-                         WHERE sl.lap_time_s > ? AND sl.lap_time_s < ? AND (s.combo IS NULL OR s.combo = ?)
-                         ORDER BY s.combo IS NULL, ABS(sl.lap_time_s - ?) LIMIT 1""",
-                      (lap_time_s - tolerance_s, lap_time_s + tolerance_s, combo, lap_time_s)).fetchone()
-    if not row:
+    rows = con.execute("""SELECT sl.session_id, sl.run, sl.lap_no, sl.lap_time_s, s.combo, s.track, s.best_lap_s
+                          FROM session_laps sl JOIN sessions s ON s.id = sl.session_id
+                          WHERE sl.lap_time_s > ? AND sl.lap_time_s < ?
+                          AND (? IS NULL OR s.started_at IS NULL
+                               OR ABS(julianday(substr(s.started_at, 1, 10)) - julianday(?)) <= 1)""",
+                       (lap_time_s - tolerance_s, lap_time_s + tolerance_s, lap_date, lap_date)).fetchall()
+
+    def rank(r) -> int | None:
+        is_best = r["best_lap_s"] is not None and abs(r["best_lap_s"] - lap_time_s) <= tolerance_s
+        if combo and r["combo"] == combo:
+            return 0
+        if r["combo"] is None:
+            return 1 if is_best else None
+        if lap and is_best and _track_key(r["track"]) and _track_key(r["track"]) == _track_key(lap["track"]):
+            return 2
         return None
+
+    ranked = [(rank(r), abs(r["lap_time_s"] - lap_time_s), r) for r in rows]
+    ranked = sorted((x for x in ranked if x[0] is not None), key=lambda x: x[:2])
+    if not ranked:
+        return None
+    row = ranked[0][2]
     con.execute("UPDATE laps SET session_id=?, run=?, lap_no=? WHERE lap_id=?",
                 (row["session_id"], row["run"], row["lap_no"], lap_id))
     if row["combo"] is None and combo and lap["car"] and lap["track"]:

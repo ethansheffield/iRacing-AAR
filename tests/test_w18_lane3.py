@@ -453,3 +453,61 @@ def test_app_shows_backup_error_text_unchanged(tmp_path, monkeypatch):
     app.run_app(s, sync_fn=None, api_used=None)
     assert shown == [msg]
     assert msg in (tmp_path / "app.log").read_text(encoding="utf-8")
+
+
+# ---------- #8 review: time matching without a lap date ----------
+
+def _session(con, name, best, laps, car=None, track=None, started="2026-12-10T19:00:00+00:00"):
+    from aar_lib.loaders import slug
+    st = _stats(best) | {"started_at": started}
+    return db.upsert_session(con, export_file=name, session_type="Practice", stats=st,
+                             laps=[{"run": 1, "lap": i + 1, "lap_time_s": t} for i, t in enumerate(laps)],
+                             car=car, track=track, combo=f"{slug(car)}__{slug(track)}" if car and track else None)
+
+
+def test_lap_that_is_not_the_session_best_does_not_link_to_a_no_combo_session():
+    con = db.connect(":memory:")
+    sid = _session(con, "g61.csv", 60.900, [60.900, 61.500])
+    db.upsert_lap(con, _own_lap("G1", GR86, OKAYAMA, 61.500), is_own=True, source_file="g.csv")
+    assert db.link_lap_to_session(con, "G1", 61.500) is None
+    assert con.execute("SELECT combo FROM sessions WHERE id=?", (sid,)).fetchone()["combo"] is None
+
+
+def test_lossy_track_lap_links_to_ibt_session_best_without_renaming():
+    """A Garage 61 file name says 'Lime Rock Park _ Classic' and a different car label; the .ibt session keeps
+    its own names."""
+    con = db.connect(":memory:")
+    sid = _session(con, "ibt.csv", 61.502, [61.900, 61.502], car="Mazda MX-5 Cup", track="Lime Rock Park - Classic")
+    db.upsert_lap(con, _own_lap("G1", MAZDA, "Lime Rock Park _ Classic", 61.500), is_own=True, source_file="g.csv")
+    assert db.link_lap_to_session(con, "G1", 61.500) == sid
+    s = con.execute("SELECT car, track FROM sessions WHERE id=?", (sid,)).fetchone()
+    assert (s["car"], s["track"]) == ("Mazda MX-5 Cup", "Lime Rock Park - Classic")
+
+
+def test_different_combo_other_track_never_links_even_on_best():
+    con = db.connect(":memory:")
+    _session(con, "mazda.csv", 61.502, [61.502], car=MAZDA, track=LIME)
+    db.upsert_lap(con, _own_lap("G1", GR86, OKAYAMA, 61.500), is_own=True, source_file="g.csv")
+    assert db.link_lap_to_session(con, "G1", 61.500) is None
+
+
+def test_different_combo_same_track_needs_the_session_best():
+    con = db.connect(":memory:")
+    _session(con, "ibt.csv", 61.000, [61.000, 61.502], car="Mazda MX-5 Cup", track=LIME)
+    db.upsert_lap(con, _own_lap("G1", MAZDA, LIME, 61.500), is_own=True, source_file="g.csv")
+    assert db.link_lap_to_session(con, "G1", 61.500) is None
+
+
+def test_same_combo_still_links_any_lap_of_the_session():
+    con = db.connect(":memory:")
+    sid = _session(con, "m.csv", 61.000, [61.000, 61.502], car=MAZDA, track=LIME)
+    db.upsert_lap(con, _own_lap("M1", MAZDA, LIME, 61.500), is_own=True, source_file="m.csv")
+    assert db.link_lap_to_session(con, "M1", 61.500) == sid
+
+
+def test_lap_date_more_than_a_day_off_does_not_link():
+    con = db.connect(":memory:")
+    sid = _session(con, "g61.csv", 61.502, [61.502], started="2026-12-10T19:00:00+00:00")
+    db.upsert_lap(con, _own_lap("G1", GR86, OKAYAMA, 61.500), is_own=True, source_file="g.csv")
+    assert db.link_lap_to_session(con, "G1", 61.500, lap_date="2026-12-05") is None
+    assert db.link_lap_to_session(con, "G1", 61.500, lap_date="2026-12-11") == sid
