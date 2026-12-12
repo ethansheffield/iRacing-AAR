@@ -26,3 +26,16 @@ def test_watcher_back_on_track_after_garage(tmp_path, monkeypatch):
     assert names[-1] == "stopped"
     assert names[-2] == "driving"
     assert "error" not in names
+
+
+def _no_laps_message(tmp_path, monkeypatch, g61_sync):
+    timeline = [True] * 5 + [False] * 2000
+    states = _run(tmp_path, monkeypatch, timeline, 1500, lambda now: 0, g61_sync=g61_sync)
+    errors = [i["message"] for n, i, _ in states if n == "error"]
+    assert errors, "watcher never reported the no-laps case"
+    return errors[0]
+
+
+def test_no_new_laps_message_without_g61(tmp_path, monkeypatch):
+    assert "Garage 61" not in _no_laps_message(tmp_path, monkeypatch, False)
+    assert "Garage 61 agent" in _no_laps_message(tmp_path, monkeypatch, True)
