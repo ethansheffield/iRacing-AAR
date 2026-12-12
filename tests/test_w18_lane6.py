@@ -393,4 +393,4 @@ def test_release_docs_have_the_signing_steps():
               "aar-X.Y.Z.sig", "archive/refs/tags/vX.Y.Z.zip", "This update is not signed"):
         assert s in section, s
     assert "nothing needs uploading" not in section
-    assert "—" not in section and "–" not in section
+    assert chr(0x2014) not in section and chr(0x2013) not in section     # no em or en dashes
