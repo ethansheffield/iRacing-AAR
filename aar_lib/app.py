@@ -884,7 +884,84 @@ def find_edge() -> str | None:
     return shutil.which("msedge")
 
 
+# ---------------------------------------------------------------- one window per app
+
+URL_FILE = "app.url"     # in the data folder: address of the running copy, so a second launch can show its window
+
+
+def running_copy_url(data_dir: Path, alive=None) -> str | None:
+    """None when no other copy runs. The running copy's local address when it wrote one, else ""."""
+    from .watch import _alive
+    alive = alive or _alive
+    try:
+        pid = int((Path(data_dir) / "watch.lock").read_text().strip() or 0)
+    except (OSError, ValueError):
+        return None
+    if not pid or pid == os.getpid() or not alive(pid):
+        return None
+    try:
+        url = (Path(data_dir) / URL_FILE).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return url if url.startswith("http://127.0.0.1:") else ""
+
+
+def second_launch(data_dir: Path, open_window, note, log, alive=None) -> bool:
+    """True when another copy already runs: show its window (or say so) instead of starting a second app."""
+    url = running_copy_url(data_dir, alive=alive)
+    if url is None:
+        return False
+    if url:
+        log(f"Already running at {url}: opened its window.")
+        open_window(url)
+    else:
+        log("Already running. Close the other window first.")
+        note("iRacing AAR is already running", "Close the other window first, then open it again.")
+    return True
+
+
+def _append_log(log_file: str, msg: str) -> None:
+    try:
+        with open(log_file, "a", encoding="utf-8") as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}  {msg}\n")
+    except OSError:
+        pass
+
+
+def write_url_file(data_dir: Path, url: str) -> None:
+    try:
+        Path(data_dir).mkdir(parents=True, exist_ok=True)
+        (Path(data_dir) / URL_FILE).write_text(url, encoding="utf-8")
+    except OSError:
+        pass
+
+
+def remove_url_file(data_dir: Path, url: str) -> None:
+    f = Path(data_dir) / URL_FILE
+    try:
+        if f.read_text(encoding="utf-8").strip() == url:
+            f.unlink()
+    except OSError:
+        pass
+
+
+def open_window(s: dict, url: str):
+    """Edge app window on the app's own profile; the default browser when Edge is missing. Returns the Edge process."""
+    edge = find_edge()
+    if edge:
+        profile = Path(s["DATA_DIR"]) / "window"
+        return subprocess.Popen([edge, f"--app={url}", f"--user-data-dir={profile}", "--window-size=1240,860",
+                                 "--no-first-run", "--no-default-browser-check", "--disable-features=Translate"])
+    import webbrowser
+    webbrowser.open(url)
+    return None
+
+
 def run_app(s: dict, sync_fn, api_used, version: str = "") -> None:
+    data_dir = Path(s["DATA_DIR"])
+    if second_launch(data_dir, open_window=lambda u: open_window(s, u), note=notify,
+                     log=lambda m: _append_log(s["LOG_FILE"], m)):
+        return
     core = Core(s, sync_fn, s["LOG_FILE"], version=version or VERSION)
     server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(core, {"api_used": api_used, "version": version}))
     url = f"http://127.0.0.1:{server.server_address[1]}/"
@@ -893,16 +970,10 @@ def run_app(s: dict, sync_fn, api_used, version: str = "") -> None:
     threading.Thread(target=core.history_worker, daemon=True).start()
     threading.Thread(target=core.update_worker, daemon=True).start()
     core.log(f"App running at {url}")
+    write_url_file(data_dir, url)
 
-    edge = find_edge()
-    proc = None
-    if edge:
-        profile = Path(s["DATA_DIR"]) / "window"
-        proc = subprocess.Popen([edge, f"--app={url}", f"--user-data-dir={profile}", "--window-size=1240,860",
-                                 "--no-first-run", "--no-default-browser-check", "--disable-features=Translate"])
-    else:
-        import webbrowser
-        webbrowser.open(url)
+    proc = open_window(s, url)
+    if proc is None:
         core.log("Edge not found: opened in your browser. Use the Quit button to stop the app.")
 
     try:
@@ -915,6 +986,7 @@ def run_app(s: dict, sync_fn, api_used, version: str = "") -> None:
         core.stop.set()
     finally:
         server.shutdown()
+        remove_url_file(data_dir, url)
         if proc is not None and proc.poll() is None:
             proc.terminate()
         time.sleep(1.5)                     # let the watcher release its lock
