@@ -394,3 +394,32 @@ def test_release_docs_have_the_signing_steps():
         assert s in section, s
     assert "nothing needs uploading" not in section
     assert chr(0x2014) not in section and chr(0x2013) not in section     # no em or en dashes
+
+
+# ---------------------------------------------------------------- doctor warns while no release key is set
+
+from aar_lib import doctor
+from tests.test_w16_doctor_update import cfg  # noqa: F401,F811  reuse the doctor fixture
+
+KEY_WARN = "Updates are switched off until a release key is set (see Publishing a release in README.md)"
+
+
+def _doctor_rows(cfg, online):
+    return {name: (status, detail) for status, name, detail in doctor.run(cfg, online=online)}
+
+
+@pytest.mark.parametrize("online", [False, True])
+def test_doctor_warns_when_release_key_empty(cfg, monkeypatch, online):
+    monkeypatch.setattr(updater, "RELEASE_PUBLIC_KEY_HEX", "")
+    calls = []
+    monkeypatch.setattr(updater, "check", lambda *a, **k: calls.append(a) or {})
+    assert _doctor_rows(cfg, online)["Updates"] == ("WARN", KEY_WARN)
+    assert calls == []                                    # no GitHub call when nothing could install
+
+
+def test_doctor_no_key_warning_when_key_set_or_updates_off(cfg, monkeypatch):
+    monkeypatch.setattr(updater, "RELEASE_PUBLIC_KEY_HEX", TEST_PUB_HEX)
+    assert "Updates" not in _doctor_rows(cfg, False)
+    monkeypatch.setattr(updater, "RELEASE_PUBLIC_KEY_HEX", "")
+    cfg["UPDATE_CHECK"] = False
+    assert "Updates" not in _doctor_rows(cfg, False)

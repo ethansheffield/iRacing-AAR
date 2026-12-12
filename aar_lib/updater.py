@@ -331,6 +331,11 @@ def fetch_signature(url: str | None, http, public_key_hex: str | None) -> bytes:
     return sig
 
 
+def release_key_set(public_key_hex: str | None) -> bool:
+    """True when public_key_hex is a usable 32 byte ed25519 public key in hex."""
+    return _key_bytes(public_key_hex) is not None
+
+
 def _key_bytes(public_key_hex: str | None) -> bytes | None:
     try:
         key = bytes.fromhex((public_key_hex or "").strip())
