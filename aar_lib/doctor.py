@@ -177,6 +177,25 @@ def run(cfg: dict, online: bool = True) -> list[tuple[str, str, str]]:
             return ("PASS", "chart library reachable") if r.ok else ("WARN", f"chart CDN returned {r.status_code}; charts may not draw")
         out.append(_check("Report charts", charts))
 
+    if online and cfg.get("UPDATE_CHECK", True):
+        def updates():
+            import time
+            import requests
+            from . import updater
+            from .version import VERSION
+            current = cfg.get("VERSION") or VERSION
+            st = updater.check(cfg.get("UPDATE_REPO") or "", current, Path(cfg["DATA_DIR"]) / "update.json",
+                               requests.Session(), time.time(), force=True)
+            err = st.get("error")
+            if err == "no public release found":
+                return "PASS", "no public release yet"
+            if err:
+                return "WARN", f"could not reach GitHub: {err}"
+            if st.get("newer"):
+                return "PASS", f"on {current}, latest {st.get('latest')}" + (" (required)" if st.get("required") else "")
+            return "PASS", f"up to date ({current})"
+        out.append(_check("Updates", updates))
+
     return out
 
 

@@ -5,6 +5,7 @@ reports/
 __pycache__/
 .venv/
 .pytest_cache/
+.update/
 .DS_Store
 config.py
 

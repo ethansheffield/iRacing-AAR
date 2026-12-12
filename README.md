@@ -35,6 +35,7 @@ coaching tips led by the one fix for your next session.
 | 21. Reference lap picker (keep last used per car and track, dropdown of every reference plus your PB, upload; only the open report rebuilds) | `workers/W9-reference-picker.md` | Done, awaiting your check. `refs` now means "chosen default", new `session_ref` table keeps each report's reference, header dropdown + `GET /api/references` and `POST /api/reference`, upload adds to the list and becomes the default, report v13. pytest 250 passed (10 new), doctor 0 fail. Check Daytona (488) in the app as described in the worker file |
 | 22. Visual fixes and redesigns (header, coach hero, track map with badges, time lost and lap chart tabs, friction circle, shared cursor, sessions page) | `workers/W10-visual-fixes.md`, `tests/test_w10_visual_fixes.py` | Done, awaiting your check. Report v14, one loss colour rule (`report.loss_tone`), `MIN_CLEAN_LAPS_FOR_STATS` (default 3), map badges replace label boxes, 12-hour times. pytest 284 passed (24 new), doctor 0 fail. Two deviations: friction circle edge capped at 1.6x your grip limit (kerb spikes drawn on the edge as "N off scale"); map badges sit on the line by design, so audit `visual.label_on_marks` will flag them. Audit F-P1-01 checked: not a real overlap (the harness measures text inside a closed details). Session 101's 50% brake bias was a flat default and is now hidden. Open: lap 12 on 488 is missing from the export, so no "pit out" line; gap per lap tab colours most race laps as big loss (0.30 s cutoff), cutoff can change on request. Next: check 488, 490 and 101 plus the sessions page at 1366x768, 1920x1080 and your wide window, then the audit rerun |
 | 23. Home page flash every 30s (background refresh rebuilt the hero card even with no new sessions) | `aar_lib/templates/app.html` | Done. Background refresh now skips the redraw when `/api/sessions` is unchanged; the hero headline is kept while the insight reloads. Needs your pytest run and a check that the page stays still for a few minutes |
+| 24. Auto updater (GitHub release check, banner, one click update with database and app backup, rollback, required releases) | `docs/superpowers/plans/2026-12-12-auto-update.md` | Built, awaiting your check. `aar_lib/updater.py`, `aar_lib/update_helper.py`, banner in `app.html`, doctor check `Updates`, settings `UPDATE_CHECK` and `UPDATE_REPO`. pytest 401 passed, 1 skipped (8 new for the doctor check). Needs a check on Windows: the update helper's process wait and locked-file handling, and the banner by eye |
 
 Run order and parallelism: see `workers/README.md`.
 
@@ -89,6 +90,7 @@ python aar.py watch                       # background mode
 python aar.py stop
 python aar.py ui                          # status window, closing it stops the app
 python aar.py doctor [--offline]          # health checks
+python aar.py version                     # print the app version
 python -m pytest -q
 ```
 
@@ -101,6 +103,19 @@ Corner based views are off since W7 (sectors from the track's own splits are sho
 Settings live in `config.py` (created from `config.example.py`). `MIN_CLEAN_LAPS_FOR_STATS` (default 3) sets how many
 clean laps a session needs before Avg best 5, consistency and the typical lap views appear. Set `OLLAMA_ENABLED = True` to let a local model reword the
 coaching lines (numbers are validated against the computed evidence; it falls back to the rule text).
+`UPDATE_CHECK` (default True) turns the once a day check for new GitHub releases on or off, and `UPDATE_REPO` (default `ethansheffield/iRacing-AAR`) is the repository it looks at.
+
+## Publishing a release
+
+You run these yourself; nothing needs uploading.
+
+1. Set `VERSION` in `aar_lib/version.py`.
+2. Commit, tag `vX.Y.Z`, push the commit and the tag.
+3. On GitHub, Releases, Draft a new release from that tag, write the notes friends will see, Publish.
+
+For a required release, make the first line of the notes exactly `[required]` (it is removed from the notes friends see). Required releases install the next time the app opens. Use it for database format changes, Garage 61 API changes that would waste requests, or bugs that write bad data. Not for features.
+
+Before sharing a release, test it on a second plain install (unzipped release, run install.bat), because your git copy never updates itself.
 
 ## Data privacy
 
