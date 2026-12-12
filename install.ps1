@@ -14,11 +14,11 @@ Say "  iRacing After Action Report - installer" "Red"
 Say "  Installing into: $App"
 
 # ---------------------------------------------------------------- 1. Python
-Step 1 "Checking for Python 3.11 or newer"
+Step 1 "Checking for Python 3.12 or newer"
 
 function Test-Py($exe, $pre) {
     try {
-        $out = & $exe @pre -c "import sys; print(sys.version_info >= (3, 11))" 2>$null
+        $out = & $exe @pre -c "import sys; print(sys.version_info >= (3, 12))" 2>$null
         return ("$out".Trim() -eq "True")
     } catch { return $false }
 }
@@ -31,7 +31,7 @@ function Find-Python {
     if (Get-Command python -ErrorAction SilentlyContinue) {
         if (Test-Py "python" @()) { return @{ Exe = "python"; Pre = @() } }
     }
-    foreach ($v in "313", "312", "311") {
+    foreach ($v in "314", "313", "312") {
         $p = Join-Path $env:LOCALAPPDATA "Programs\Python\Python$v\python.exe"
         if ((Test-Path $p) -and (Test-Py $p @())) { return @{ Exe = $p; Pre = @() } }
     }
@@ -40,7 +40,7 @@ function Find-Python {
 
 $py = Find-Python
 if (-not $py) {
-    Say "  Python 3.11+ not found." "Yellow"
+    Say "  Python 3.12+ not found." "Yellow"
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         $ans = Read-Host "  Install Python 3.12 for your user now with winget? (Y/n)"
         if ($ans -eq "" -or $ans -match "^[Yy]") {
@@ -103,8 +103,13 @@ function Set-Const($name, $value) {
 }
 
 $driver = Get-Const "MY_DRIVER_NAME"
-$newDriver = Read-Host "  Your name exactly as Garage 61 shows it [$driver]"
-if ($newDriver) { $driver = $newDriver; Set-Const "MY_DRIVER_NAME" $driver }
+do {
+    if ($driver) { $newDriver = Read-Host "  Your name exactly as Garage 61 shows it [$driver]" }
+    else { $newDriver = Read-Host "  Your name exactly as Garage 61 shows it" }
+    $newDriver = $newDriver.Trim()
+    if ($newDriver) { $driver = $newDriver; Set-Const "MY_DRIVER_NAME" $driver }
+    elseif (-not $driver) { Say "  A name is needed so the app can tell your Garage 61 laps from others." "Yellow" }
+} while (-not $driver)
 
 $token = Get-Const "G61_TOKEN"
 $keep = $false
