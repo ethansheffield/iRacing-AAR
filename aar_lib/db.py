@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS lap_corners (
   lap_pct REAL, time_lost_s REAL, min_speed_kph REAL, ref_min_speed_kph REAL,
   brake_diff_m REAL, throttle_late_m REAL, peak_brake REAL, ref_peak_brake REAL,
   coast_m REAL, ref_coast_m REAL, ref_off_track INTEGER,
+  apex_gear INTEGER, ref_apex_gear INTEGER,
   PRIMARY KEY (lap_id, ref_lap_id, corner_name)
 );
 
@@ -203,6 +204,10 @@ def _init_schema(con) -> None:
         con.execute("ALTER TABLE sessions ADD COLUMN source TEXT")
     if "direction" not in {r[1] for r in con.execute("PRAGMA table_info(tips)")}:
         con.execute("ALTER TABLE tips ADD COLUMN direction TEXT")       # tips saved before the direction was kept
+    lc_cols = {r[1] for r in con.execute("PRAGMA table_info(lap_corners)")}
+    for col in ("apex_gear", "ref_apex_gear"):                         # #18: rows saved before keep NULL (unknown)
+        if col not in lc_cols:
+            con.execute(f"ALTER TABLE lap_corners ADD COLUMN {col} INTEGER")
     row = con.execute("SELECT MAX(version) FROM schema_version").fetchone()
     if row[0] is None:
         con.execute("INSERT INTO schema_version VALUES (?)", (SCHEMA_VERSION,))
@@ -429,10 +434,14 @@ def reference_options(con, session: dict) -> dict:
 
 def save_corners(con, lap_id: str, ref_lap_id: str, rows: list[dict]) -> None:
     for r in rows:
-        con.execute("INSERT OR REPLACE INTO lap_corners VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        con.execute("""INSERT OR REPLACE INTO lap_corners (lap_id, ref_lap_id, corner_name, lap_pct, time_lost_s,
+                       min_speed_kph, ref_min_speed_kph, brake_diff_m, throttle_late_m, peak_brake, ref_peak_brake,
+                       coast_m, ref_coast_m, ref_off_track, apex_gear, ref_apex_gear)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (lap_id, ref_lap_id, r["name"], r["lap_pct"], r["time_lost_s"], r["me_min_kph"],
                      r["ref_min_kph"], r["brake_diff_m"], r["throttle_late_m"], r["me_peak_brake"],
-                     r["ref_peak_brake"], r["me_coast_m"], r["ref_coast_m"], int(r["ref_off_track"])))
+                     r["ref_peak_brake"], r["me_coast_m"], r["ref_coast_m"], int(r["ref_off_track"]),
+                     r.get("me_apex_gear"), r.get("ref_apex_gear")))
     con.commit()
 
 

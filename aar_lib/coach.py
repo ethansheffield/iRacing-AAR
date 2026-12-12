@@ -212,7 +212,8 @@ def _prev_corner_flags(con, s: dict) -> set[tuple[str, str]]:
                      "ref_min_kph": c["ref_min_speed_kph"], "brake_diff_m": c["brake_diff_m"],
                      "throttle_late_m": c["throttle_late_m"], "me_peak_brake": c["peak_brake"],
                      "ref_peak_brake": c["ref_peak_brake"], "me_coast_m": c["coast_m"], "ref_coast_m": c["ref_coast_m"],
-                     "ref_off_track": bool(c["ref_off_track"])})
+                     "ref_off_track": bool(c["ref_off_track"]),
+                     "me_apex_gear": c["apex_gear"], "ref_apex_gear": c["ref_apex_gear"]})   # NULL on old rows
     return {(f.id, f.corner) for f in corner_flags(rows, same_rig=_same_rig(con, ref))}
 
 

@@ -161,7 +161,7 @@ shift by under 1%. Time values should match within 0.02s.
 | overbraking | peak brake over 0.10 above ref AND min speed over 5 km/h lower; only when the reference is your own lap (same rig, braking._same_rig), never against another driver's pedal |
 | coasting | corner coast over 30m more than ref |
 | late_throttle | full throttle over 20m later than ref |
-| low_gear | your apex gear lower than the reference's |
+| low_gear | your apex gear lower than the reference's. Both apex gears are kept in lap_corners (apex_gear, ref_apex_gear), so low_gear counts as repeated from the previous session; rows saved before that have no gear and never repeat it |
 | ref_curb_use | ref off-track flag in the corner AND over 0.3s lost |
 | inconsistent_sector | session's highest sector spread (settled laps) AND over 0.2s |
 | lockup (own lap only) | min front wheel speed under 85% of car speed for 0.1s while brake over 0.3 |

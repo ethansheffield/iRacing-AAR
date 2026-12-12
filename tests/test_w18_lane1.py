@@ -149,3 +149,45 @@ def test_stop_card_single_corner_no_also_at():
                                 time_lost_s=0.4),
                       row("C4", brake_diff_m=-7, me_min_kph=86, ref_min_kph=97, throttle_late_m=33, time_lost_s=0.5)])
     assert two["text"].endswith("Also at: C3, C4.")
+
+
+# ---------------------------------------------------------------- #18 low_gear can repeat across sessions
+
+import sqlite3  # noqa: E402
+
+OLD_LAP_CORNERS = """CREATE TABLE lap_corners (
+  lap_id TEXT NOT NULL, ref_lap_id TEXT NOT NULL, corner_name TEXT NOT NULL,
+  lap_pct REAL, time_lost_s REAL, min_speed_kph REAL, ref_min_speed_kph REAL,
+  brake_diff_m REAL, throttle_late_m REAL, peak_brake REAL, ref_peak_brake REAL,
+  coast_m REAL, ref_coast_m REAL, ref_off_track INTEGER,
+  PRIMARY KEY (lap_id, ref_lap_id, corner_name))"""
+
+
+def test_lap_corners_has_gear_and_low_gear_repeats(tmp_path):
+    # an old-schema DB migrates in place and keeps its rows (gear unknown for them)
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute(OLD_LAP_CORNERS)
+    old.execute("INSERT INTO lap_corners VALUES ('L0','R','C1',0.1,0.2,100,101,0,0,0.6,0.6,10,10,0)")
+    old.commit()
+    old.close()
+    con = db.connect(path)
+    cols = {r[1] for r in con.execute("PRAGMA table_info(lap_corners)")}
+    assert {"apex_gear", "ref_apex_gear"} <= cols
+    r = con.execute("SELECT * FROM lap_corners").fetchone()
+    assert r["lap_id"] == "L0" and r["time_lost_s"] == 0.2 and r["apex_gear"] is None
+    con.close()
+
+    # a new DB stores the apex gears, and low_gear from last session counts as repeated
+    con = db.connect(":memory:")
+    for sid, day in ((1, "2026-12-01T10:00:00"), (2, "2026-12-02T10:00:00")):
+        con.execute("INSERT INTO sessions (id, export_file, car, track, combo, started_at, created_at) "
+                    "VALUES (?,?,?,?,?,?,?)", (sid, f"e{sid}.csv", "Car", "Track", "c", day, "x"))
+        con.execute("INSERT INTO laps (lap_id, session_id, is_own, combo, lap_time_s, created_at) "
+                    "VALUES (?,?,1,'c',100,'x')", (f"L{sid}", sid))
+    db.set_session_choice(con, 1, "R")
+    low = row("C2", me_apex_gear=3, ref_apex_gear=4, time_lost_s=0.5)
+    db.save_corners(con, "L1", "R", [low])
+    got = con.execute("SELECT apex_gear, ref_apex_gear FROM lap_corners WHERE lap_id='L1'").fetchone()
+    assert tuple(got) == (3, 4)
+    assert ("low_gear", "C2") in coach._prev_corner_flags(con, db.session(con, 2))

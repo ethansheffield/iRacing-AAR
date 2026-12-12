@@ -94,7 +94,7 @@ def test_training_block_lifecycle():
     # calling again for the same session does not advance it
     assert coach.update_block(con, s, fix, "L1", "R", same_rig=True)["session_no"] == 1
     for sid, lap, peak in ((2, "L2", 0.70), (3, "L3", 0.71)):
-        con.execute("INSERT INTO lap_corners VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        con.execute("INSERT INTO lap_corners VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL)",
                     (lap, "R", "C5", 0.68, 0.5, 160, 167, 0, 0, peak, 0.68, 30, 30, 1))
         coach.update_block(con, {"id": sid, "combo": "x", "started_at": f"2026-12-0{sid}"}, None, lap, "R", same_rig=True)
     assert con.execute("SELECT status FROM focus_blocks").fetchone()[0] == "done"
