@@ -7,7 +7,9 @@ from __future__ import annotations
 import json
 import os
 import re
-from pathlib import Path
+import shutil
+import zipfile
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 CHECK_INTERVAL_S = 24 * 3600
 TIMEOUT_S = 60
@@ -192,3 +194,121 @@ def _fill(state: dict, repo: str, current: str, body, http, now: float) -> None:
         if info["required"] and cur < v <= lv:
             state["required"] = True
             break
+
+
+CHUNK = 64 * 1024
+REQUIRED_FILES = ("aar.py", "aar_lib", "requirements.txt")
+_VERSION_LINE = re.compile(r'^VERSION\s*=\s*["\']([^"\']+)["\']', re.M)
+
+
+def _drop(path: Path) -> None:
+    try:
+        Path(path).unlink()
+    except OSError:
+        pass
+
+
+def download(url: str, dest: Path, http, max_bytes: int = 50 * 1024 * 1024, timeout_s: int = 60) -> Path:
+    """Stream url to dest in 64 KB chunks via dest.part; the partial file never survives a failure."""
+    dest = Path(dest)
+    part = dest.with_suffix(".part")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    resp = None
+    try:
+        resp = http.get(url, timeout=timeout_s, headers={"User-Agent": "iracing-aar"}, stream=True)
+        if resp.status_code != 200:
+            raise UpdateError(f"download failed: GitHub returned HTTP {resp.status_code}")
+        declared = _num(resp.headers.get("Content-Length"))
+        if declared is not None and declared > max_bytes:
+            raise UpdateError("download is larger than the allowed size")
+        written = 0
+        with open(part, "wb") as f:
+            for chunk in resp.iter_content(chunk_size=CHUNK):
+                if not chunk:
+                    continue
+                written += len(chunk)
+                if written > max_bytes:
+                    raise UpdateError("download is larger than the allowed size")
+                f.write(chunk)
+        os.replace(part, dest)
+    except UpdateError:
+        _drop(part)
+        raise
+    except Exception as e:
+        _drop(part)
+        raise UpdateError(f"download failed ({type(e).__name__})") from e
+    finally:
+        close = getattr(resp, "close", None)
+        if close:
+            close()
+    return dest
+
+
+def _safe_parts(name: str) -> tuple[str, ...]:
+    norm = name.replace("\\", "/")
+    if (not norm or PurePosixPath(norm).is_absolute() or PureWindowsPath(norm).is_absolute()
+            or PureWindowsPath(norm).drive):
+        raise UpdateError(f"unsafe path in update: {name}")
+    parts = tuple(p for p in norm.split("/") if p not in ("", "."))
+    if ".." in parts:
+        raise UpdateError(f"unsafe path in update: {name}")
+    return parts
+
+
+def stage(zip_path: Path, staged_dir: Path, expected_version: str) -> Path:
+    """Unpack a release zip into staged_dir (app files at its top level) and verify it."""
+    staged_dir = Path(staged_dir)
+    work = staged_dir.with_name(staged_dir.name + ".extract")
+    for d in (staged_dir, work):
+        shutil.rmtree(d, ignore_errors=True)
+    try:
+        _stage(Path(zip_path), staged_dir, work, expected_version)
+    except UpdateError:
+        shutil.rmtree(staged_dir, ignore_errors=True)
+        raise
+    except Exception as e:
+        shutil.rmtree(staged_dir, ignore_errors=True)
+        raise UpdateError(f"could not unpack the update ({type(e).__name__})") from e
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return staged_dir
+
+
+def _stage(zip_path: Path, staged_dir: Path, work: Path, expected_version: str) -> None:
+    try:
+        zf = zipfile.ZipFile(zip_path)
+    except (zipfile.BadZipFile, OSError) as e:
+        raise UpdateError("the downloaded update is not a valid zip file") from e
+    with zf:
+        infos = zf.infolist()
+        all_parts = [_safe_parts(i.filename) for i in infos]
+        work.mkdir(parents=True)
+        root = work.resolve()
+        for info, parts in zip(infos, all_parts):
+            if not parts:
+                continue
+            target = root.joinpath(*parts).resolve()
+            if target != root and root not in target.parents:
+                raise UpdateError(f"unsafe path in update: {info.filename}")
+            if info.is_dir() or info.filename.endswith("/"):
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info) as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+    top = work
+    children = list(work.iterdir())
+    if len(children) == 1 and children[0].is_dir() and not (work / "aar.py").exists():
+        top = children[0]
+    missing = [n for n in REQUIRED_FILES if not (top / n).exists()]
+    if missing:
+        raise UpdateError("update is missing " + ", ".join(missing))
+    try:
+        m = _VERSION_LINE.search((top / "aar_lib" / "version.py").read_text(encoding="utf-8"))
+    except OSError:
+        m = None
+    if not m:
+        raise UpdateError("update has no readable version in aar_lib/version.py")
+    if m.group(1) != expected_version:
+        raise UpdateError(f"update version {m.group(1)} does not match expected {expected_version}")
+    shutil.move(str(top), str(staged_dir))
