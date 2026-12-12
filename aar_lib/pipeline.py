@@ -531,9 +531,17 @@ def _ibt_paths_for(con, export_file: str) -> list[str]:
     if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ibt_files'").fetchone():
         return []
     tag = Path(export_file).stem.rsplit(" - ", 1)[-1]
-    rows = con.execute("SELECT path, session_key, laps FROM ibt_files WHERE session_key IS NOT NULL "
-                       "ORDER BY (COALESCE(laps, 0) > 0) DESC, name").fetchall()
-    return [r["path"] for r in rows if hashlib.sha1(r["session_key"].encode()).hexdigest()[:10] == tag]
+    sql = "SELECT path, session_key, laps, name FROM ibt_files WHERE session_key IS NOT NULL"
+    if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ibt_segments'").fetchone():
+        # later sessions of a file that ran on across a session change
+        sql += (" UNION ALL SELECT s.path, s.session_key, s.laps, f.name FROM ibt_segments s "
+                "LEFT JOIN ibt_files f ON f.path = s.path")
+    rows = con.execute(f"SELECT * FROM ({sql}) ORDER BY (COALESCE(laps, 0) > 0) DESC, name").fetchall()
+    out: list[str] = []
+    for r in rows:
+        if hashlib.sha1(r["session_key"].encode()).hexdigest()[:10] == tag and r["path"] not in out:
+            out.append(r["path"])
+    return out
 
 
 def ensure_session_meta(con, s: dict, log=print) -> dict | None:
@@ -583,7 +591,9 @@ def _ibt_group_for(con, export_file: str) -> list | None:
     from . import ibt_sync
     ibt_sync._con(con)                                  # older databases lack the summary column
     files = []
-    for r in con.execute("SELECT path, session_key, summary FROM ibt_files WHERE laps > 0 AND session_key IS NOT NULL"):
+    # ibt_segments: later sessions of a file that ran on across a session change
+    for r in con.execute("SELECT path, session_key, summary FROM ibt_files WHERE laps > 0 AND session_key IS NOT NULL "
+                         "UNION ALL SELECT path, session_key, summary FROM ibt_segments WHERE laps > 0"):
         if hashlib.sha1(r["session_key"].encode()).hexdigest()[:10] != tag:
             continue
         fl = ibt_import.summary_from_json(r["path"], r["summary"])
@@ -592,12 +602,13 @@ def _ibt_group_for(con, export_file: str) -> list | None:
             # a summary is stored only by ibt_sync.import_files, which also rebuilds the session export. Saving it
             # here made the one-time re-import skip the file while its session kept the old numbers.
             try:
-                fl = ibt_import.laps_from_file(r["path"])
+                whole = ibt_import.laps_from_file(r["path"])
+                fl = next((g for g in [whole] + whole.segments if g.session_key == r["session_key"]), None)
             except Exception:
                 fl = None
         if fl is not None:
             files.append(fl)
-    return sorted(files, key=lambda f: f.meta["start"] or 0) or None
+    return sorted(files, key=ibt_import.start_sort_key) or None
 
 
 def typical_lap_compare(con, cfg: Cfg, s: dict, sess: dict, best_lap: dict, log=print) -> dict | None:
