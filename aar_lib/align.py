@@ -4,17 +4,16 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from .distance import gps_cumulative_m
+
 EARTH_R_M = 6_371_000.0
 
 _CHANNELS = ["t", "kph", "Brake", "Throttle", "SteeringWheelAngle", "YawRate", "Gear", "Lat", "Lon"]
 
 
 def track_length_m(d: pd.DataFrame) -> float:
-    """Sum of haversine distances between consecutive GPS points."""
-    la = np.radians(d["Lat"].to_numpy())
-    lo = np.radians(d["Lon"].to_numpy())
-    a = np.sin(np.diff(la) / 2) ** 2 + np.cos(la[:-1]) * np.cos(la[1:]) * np.sin(np.diff(lo) / 2) ** 2
-    return float((2 * EARTH_R_M * np.arcsin(np.sqrt(a))).sum())
+    """Sum of haversine distances between consecutive GPS points (NaN steps count as zero)."""
+    return float(gps_cumulative_m(d["Lat"].to_numpy(), d["Lon"].to_numpy())[-1])
 
 
 def _interp(grid: np.ndarray, d: pd.DataFrame, col: str) -> np.ndarray:

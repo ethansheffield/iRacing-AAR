@@ -71,3 +71,18 @@ def test_report_has_no_external_scripts(tmp_path):
     assert not re.search(r"<script[^>]+src=[\"']?https?:", html, re.I)
     assert "cdnjs" not in html
     assert "Chart.js v4.4.1" in html                      # the vendored copy is inlined
+
+
+# ---- #21
+
+def test_align_gps_fallback_ignores_nan():
+    from aar_lib import align
+    lat = np.linspace(33.0, 33.01, 50)
+    lon = np.linspace(-86.0, -85.99, 50)
+    clean = pd.DataFrame({"Lat": lat, "Lon": lon})
+    bad = clean.copy()
+    bad.loc[10, "Lat"] = np.nan
+    assert np.isfinite(align.track_length_m(bad))
+    assert align.track_length_m(bad) == pytest.approx(align.track_length_m(clean), rel=0.05)
+    assert np.isfinite(align.lap_length_m(bad, clean))
+
