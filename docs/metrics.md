@@ -165,7 +165,7 @@ shift by under 1%. Time values should match within 0.02s.
 | ref_curb_use | ref off-track flag in the corner AND over 0.3s lost |
 | inconsistent_sector | session's highest sector spread (settled laps) AND over 0.2s |
 | lockup (own lap only) | min front wheel speed under 85% of car speed for 0.1s while brake over 0.3 |
-| instability | own countersteer moment (steering and yaw rate opposite, peak yaw over 0.45 rad/s, at least 0.07s) at a corner where the reference had none |
+| instability | own countersteer moment (steering and yaw rate opposite, peak yaw over 0.45 rad/s, at least 4 samples at 60 Hz, about 0.07s, scaled to the lap's real sample rate from its t column) at a corner where the reference had none |
 | wheelspin (own lap only) | max rear wheel speed over 108% of car speed for 0.1s while throttle over 0.5 |
 
 FIX = corner with the most time at stake (problems that repeated from the previous session win ties),

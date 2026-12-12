@@ -69,3 +69,45 @@ def test_coach_cards_never_cross_rig_when_coach_not_run():
     built = coach.build_coach(con, dict(s, id=2), None, dict(comp, ref={"lap_id": "ibt-PB"}), None, {}, blocks=False,
                               same_rig=True)
     assert built["fix"]["flag_id"] == "overbraking"
+
+
+# ---------------------------------------------------------------- #13 event durations use the real sample rate
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+from aar_lib import stability  # noqa: E402
+
+
+def _slide_lap(hz: float, n_event: int, n: int = 720) -> pd.DataFrame:
+    """n samples at hz (t in seconds, as loaders.load_lap sets it) with one countersteer of n_event samples."""
+    steer = np.full(n, 0.2)
+    yaw = np.full(n, 0.3)
+    yaw[100:100 + n_event] = -0.6                       # opposite sign, big yaw: a real moment if long enough
+    return pd.DataFrame({"t": np.arange(n) / hz, "LapDistPct": np.linspace(0, 0.999, n), "Speed": np.full(n, 40.0),
+                         "SteeringWheelAngle": steer, "YawRate": yaw})
+
+
+def test_stability_event_duration_at_360hz():
+    # 18 samples at 360 Hz is 0.05 s: under the 4 samples at 60 Hz minimum, so never a 0.3 s "moment"
+    assert stability.countersteer_events(_slide_lap(360, 18)) == []
+    ev = stability.countersteer_events(_slide_lap(360, 36))
+    assert len(ev) == 1 and ev[0]["duration_s"] == 0.1
+    ev = stability.countersteer_events(_slide_lap(60, 18))
+    assert len(ev) == 1 and ev[0]["duration_s"] == 0.3 and ev[0]["severity"] == "moment"
+
+
+def _lockup_lap(hz: float, n_event: int, n: int = 720) -> pd.DataFrame:
+    v = np.full(n, 40.0)
+    front = v.copy()
+    front[100:100 + n_event] = 20.0
+    return pd.DataFrame({"t": np.arange(n) / hz, "LapDistPct": np.linspace(0, 0.999, n), "Speed": v,
+                         "LFspeed": front, "RFspeed": front, "LRspeed": v, "RRspeed": v,
+                         "Brake": np.full(n, 0.8), "Throttle": np.zeros(n)})
+
+
+def test_coach_event_duration_at_360hz():
+    # the coach needs 0.1 s (6 samples at 60 Hz): 18 samples at 360 Hz (0.05 s) is not a lockup
+    assert [f.id for f in coach.wheel_flags(_lockup_lap(360, 18), [])] == []
+    assert [f.id for f in coach.wheel_flags(_lockup_lap(360, 40), [])] == ["lockup"]
+    assert [f.id for f in coach.wheel_flags(_lockup_lap(60, 18), [])] == ["lockup"]

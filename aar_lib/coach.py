@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import techniques
+from . import stability, techniques
 
 # ---------- thresholds (documented in docs/metrics.md) ----------
 OVERDRIVE_BRAKE_LATER_M = 5        # brake_diff_m below minus this
@@ -154,7 +154,7 @@ def wheel_flags(own_df, corners: list[dict]) -> list[Flag]:
 
     out = []
     for kind, mask, verb in (("lockup", lock, "Front lockup"), ("wheelspin", spin, "Rear wheelspin")):
-        for s in _events(mask, MIN_EVENT_SAMPLES):
+        for s in _events(mask, stability.min_samples(MIN_EVENT_SAMPLES, stability.sample_rate_hz(own_df))):
             row = corner_at(pct[s])
             name = row["name"] if row else None
             lab = (row.get("label") or name) if row else None
