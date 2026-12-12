@@ -361,3 +361,30 @@ def test_failed_reread_keeps_stored_result(tmp_path, monkeypatch):
     row = con.execute("SELECT status, last_error, tries, summary FROM ibt_files").fetchone()
     assert row["status"] == "ok" and row["last_error"] is None and not row["tries"] and row["summary"]
     assert ibt_sync.pending(con, str(tmp_path / "ir"), now=later) == []
+
+
+def test_rebuild_fallback_reads_the_matching_segment(tmp_path):
+    from tests.test_w9_ibt import YAML
+    tel = _tel(tmp_path)
+    p = tel / "a.ibt"
+    _practice_then_race(p)
+    con = db.connect(":memory:")
+    inbox = tmp_path / "in"
+    ibt_sync.import_files(con, [p], inbox_dir=str(inbox), driver_name="Me", log=_quiet)
+    marker = '{"v": 1, "session_key": "11-22-0"}'                    # an older summary version on both rows
+    con.execute("UPDATE ibt_files SET summary=?", (marker,))
+    con.execute("UPDATE ibt_segments SET summary=?", (marker,))
+    con.commit()
+    for x in inbox.iterdir():
+        x.unlink()
+    q = tel / "b.ibt"                                                 # back in the car for the same race
+    yaml = YAML.replace("   SessionType: Practice\n", "   SessionType: Practice\n - SessionNum: 1\n   SessionType: Race\n")
+    rows = session_rows((40.5,))
+    for r in rows:
+        r["SessionNum"] = 1
+    write_ibt(q, rows, yaml=yaml)
+    ibt_sync.import_files(con, [q], inbox_dir=str(inbox), driver_name="Me", log=_quiet)
+    rc = pd.read_csv(next(x for x in inbox.iterdir() if "Export" in x.name))
+    assert "Race" in next(x for x in inbox.iterdir() if "Export" in x.name).name
+    assert len(rc) == 3                                               # 2 race laps of a.ibt + 1 of b.ibt
+    assert con.execute("SELECT summary FROM ibt_files WHERE path=?", (str(p),)).fetchone()[0] == marker

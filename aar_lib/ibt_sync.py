@@ -174,8 +174,8 @@ def import_files(con, files: list[Path], *, inbox_dir: str, driver_name: str, lo
     written = 0
     for key in touched:
         group = []
-        rows = con.execute("SELECT path, summary FROM ibt_files WHERE session_key=? AND laps > 0 UNION ALL "
-                           "SELECT path, summary FROM ibt_segments WHERE session_key=? AND laps > 0",
+        rows = con.execute("SELECT path, summary, 'file' AS source FROM ibt_files WHERE session_key=? AND laps > 0 "
+                           "UNION ALL SELECT path, summary, 'segment' FROM ibt_segments WHERE session_key=? AND laps > 0",
                            (key, key)).fetchall()
         for r in rows:
             path = r["path"]
@@ -187,10 +187,13 @@ def import_files(con, files: list[Path], *, inbox_dir: str, driver_name: str, lo
                 fl = ibt_import.summary_from_json(path, r["summary"])
                 if fl is None and Path(path).exists():
                     try:
-                        fl = ibt_import.laps_from_file(path)
-                        con.execute("UPDATE ibt_files SET summary=? WHERE path=?",
-                                    (ibt_import.summary_to_json(fl), path))
-                        con.commit()
+                        whole = ibt_import.laps_from_file(path)
+                        # the part of the file that belongs to this session (a later segment, or the first part)
+                        fl = next((g for g in [whole] + whole.segments if g.session_key == key), None)
+                        if r["source"] == "file" and fl is whole:
+                            con.execute("UPDATE ibt_files SET summary=? WHERE path=?",
+                                        (ibt_import.summary_to_json(whole), path))
+                            con.commit()
                     except Exception:
                         fl = None
                 if fl is not None:
