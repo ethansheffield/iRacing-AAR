@@ -93,6 +93,7 @@ def test_missing_session_files_row_is_repaired_on_next_run(tmp_path):
     sid, before = _export_path(cfg)
     con = db.connect(cfg.db_path)
     con.execute("DELETE FROM session_files")
+    con.execute("DELETE FROM sync_state WHERE key='session_files_repaired'")   # a database from an older build
     con.commit()
     con.close()
     pipeline.run(cfg, log=quiet)
@@ -341,4 +342,51 @@ def test_db_error_after_lap_stored_is_reported_plainly(tmp_path, monkeypatch):
     assert stored
     line = next(m for m in logs if "abc123" in m or lap.name in m)
     assert "stored" in line and "reference" in line and "not retried" in line and "disk I/O error" in line
+
+
+def _count_walks(monkeypatch):
+    import os
+    calls = []
+    real_walk, real_rglob = os.walk, Path.rglob
+    monkeypatch.setattr(os, "walk", lambda *a, **k: calls.append("walk") or real_walk(*a, **k))
+    monkeypatch.setattr(Path, "rglob", lambda self, *a, **k: calls.append("rglob") or real_rglob(self, *a, **k))
+    return calls
+
+
+def test_session_files_repair_runs_once_per_database(tmp_path, monkeypatch):
+    cfg = make_cfg(tmp_path)
+    (Path(cfg.inbox_dir) / EXPORT).write_text(EXPORT_HEAD + EXPORT_BODY)
+    pipeline.run(cfg, log=quiet)
+    con = db.connect(cfg.db_path)
+    con.execute("DELETE FROM session_files")
+    con.execute("DELETE FROM sync_state WHERE key='session_files_repaired'")
+    con.commit()
+    con.close()
+    calls = _count_walks(monkeypatch)
+    pipeline.run(cfg, log=quiet)                                    # first pass: repairs, one walk
+    assert calls.count("walk") == 1 and "rglob" not in calls
+    assert _export_path(cfg)[1]
+    con = db.connect(cfg.db_path)
+    con.execute("DELETE FROM session_files")
+    con.commit()
+    con.close()
+    calls.clear()
+    pipeline.run(cfg, log=quiet)                                    # already done for this database: no walk
+    assert calls == []
+
+
+def test_session_files_repair_skips_walk_when_nothing_missing(tmp_path, monkeypatch):
+    cfg = make_cfg(tmp_path)
+    (Path(cfg.inbox_dir) / EXPORT).write_text(EXPORT_HEAD + EXPORT_BODY)
+    pipeline.run(cfg, log=quiet)
+    con = db.connect(cfg.db_path)
+    con.execute("DELETE FROM sync_state WHERE key='session_files_repaired'")
+    con.commit()
+    con.close()
+    calls = _count_walks(monkeypatch)
+    pipeline.run(cfg, log=quiet)
+    assert calls == []
+    con = db.connect(cfg.db_path)
+    assert con.execute("SELECT value FROM sync_state WHERE key='session_files_repaired'").fetchone()
+    con.close()
 

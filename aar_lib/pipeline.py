@@ -1,7 +1,7 @@
 """`aar.py run`: inbox -> SQLite -> combined session reports."""
 from __future__ import annotations
 
-import glob
+import os
 import re
 import shutil
 import sqlite3
@@ -52,20 +52,27 @@ def _move(path: Path, processed_dir: str, dest: Path | None = None) -> Path:
 
 def _repair_session_files(con, processed_dir: str) -> int:
     """Sessions whose export path was never committed (a kill between the move and the commit in older builds)
-    get it back from processed/. Returns rows repaired."""
+    get it back from processed/. Runs once per database: newer builds commit the path before the move.
+    Returns rows repaired."""
+    con.execute("CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT)")
+    if con.execute("SELECT 1 FROM sync_state WHERE key='session_files_repaired'").fetchone():
+        return 0
     missing = con.execute("""SELECT id, export_file FROM sessions WHERE export_file IS NOT NULL
                              AND id NOT IN (SELECT session_id FROM session_files)""").fetchall()
-    root = Path(processed_dir)
-    if not missing or not root.exists():
-        return 0
     fixed = 0
-    for r in missing:
-        name = Path(r["export_file"])
-        stem = glob.escape(name.stem)
-        hits = sorted(root.rglob(stem + name.suffix)) or sorted(root.rglob(f"{stem}_*{name.suffix}"))
-        if hits:
-            con.execute("INSERT OR REPLACE INTO session_files VALUES (?,?)", (r["id"], str(hits[-1])))
-            fixed += 1
+    if missing and Path(processed_dir).exists():
+        found: dict[str, list[str]] = {}                # one walk of processed/: file name -> paths
+        for folder, _dirs, names in os.walk(processed_dir):
+            for n in names:
+                found.setdefault(n, []).append(os.path.join(folder, n))
+        for r in missing:
+            name = Path(r["export_file"])
+            hits = found.get(name.name) or [p for n, ps in found.items()       # renamed on a clash by _move
+                                             if n.startswith(f"{name.stem}_") and n.endswith(name.suffix) for p in ps]
+            if hits:
+                con.execute("INSERT OR REPLACE INTO session_files VALUES (?,?)", (r["id"], sorted(hits)[-1]))
+                fixed += 1
+    con.execute("INSERT OR REPLACE INTO sync_state VALUES ('session_files_repaired', ?)", (db.now(),))
     con.commit()
     return fixed
 
