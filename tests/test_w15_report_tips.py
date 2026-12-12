@@ -51,8 +51,8 @@ def _panel(html):
     return p[:p.index("</section>")]
 
 
-def test_version_is_14():
-    assert report.REPORT_VERSION == 15
+def test_version_is_16():
+    assert report.REPORT_VERSION == 16
 
 
 def test_report_renders_tips_cards_follow_through_note_and_panel(tmp_path):

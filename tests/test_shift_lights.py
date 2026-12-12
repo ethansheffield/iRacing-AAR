@@ -150,3 +150,14 @@ def test_toast_has_icon():
     assert ('<div class="toast" id="toast"><img src="/assets/aar-32.png" width="32" height="32" alt="">'
             '<span id="toastMsg"></span></div>') in html
     assert "$('toastMsg').innerHTML=msg" in html
+
+
+# ---------------------------------------------------------------- Task 4: report title row
+
+def test_report_title_has_lights(tmp_path):
+    from aar_lib import report
+    assert report.REPORT_VERSION == 16
+    html = report.render(tmp_path / "r.html", title="t").read_text(encoding="utf-8")
+    assert '<span class="brand"><span class="mk sm on" aria-hidden="true">' + LIGHTS4 + "</span>AAR</span>" in html
+    assert ".mk{" in html and "#FFAE00" in html
+    assert "@keyframes" not in html.split("</style>", 1)[0].split(".mk{", 1)[1]   # reports stay still

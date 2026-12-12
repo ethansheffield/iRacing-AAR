@@ -46,7 +46,11 @@ b,strong{font-weight:700}
 /* header */
 header.hd{background:var(--panel);border:1px solid var(--border);padding:12px 16px;display:flex;flex-direction:column;gap:12px}
 .hrow{display:flex;gap:6px 12px;align-items:baseline;flex-wrap:wrap}
-.hrow .brand{font-weight:700;font-size:16px;color:var(--sub)}
+.hrow .brand{font-weight:700;font-size:16px;color:var(--ink);display:inline-flex;align-items:center;gap:8px;letter-spacing:.02em;align-self:center}
+/* shift lights mark, static in reports */
+.mk{display:inline-flex;align-items:center;gap:2px;padding:2px 4px;border-radius:9px;background:#030405;border:1px solid #262E38}
+.mk i{width:6px;height:6px;border-radius:50%;display:block;background:#1A2029}
+.mk.on i:nth-child(1),.mk.on i:nth-child(2){background:#3DF5A0}.mk.on i:nth-child(3){background:#FFAE00}.mk.on i:nth-child(4){background:#FF4A1C}
 .hrow h1{margin:0;font-size:16px;font-weight:700}
 .hrow .meta{font-size:13px;color:var(--sub)}
 .refpick{margin-left:auto;display:inline-flex;align-items:center;gap:8px;padding:5px 10px;border:1px solid var(--border);background:var(--panel2);font-size:13px;white-space:nowrap;max-width:100%}
@@ -302,7 +306,7 @@ footer{padding:10px 4px;font-size:13px;color:var(--sub)}
 {% set best_t = compare.me.lap_time_s if compare else (st.best_lap_s if st else best_lap_s) %}
 <header class="hd">
   <div class="hrow">
-    <span class="brand">AAR</span>
+    <span class="brand"><span class="mk sm on" aria-hidden="true"><i></i><i></i><i></i><i></i></span>AAR</span>
     <h1>{{ title }}</h1>
     <span class="meta">{% if subtitle %}{{ subtitle }}{% endif %}{% if st %}, track {{ "%.0f"|format(st.track_temp_c) }}°C, air {{ "%.0f"|format(st.air_temp_c) }}°C{% endif %}</span>
     {% if compare %}

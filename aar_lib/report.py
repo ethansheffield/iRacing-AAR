@@ -16,7 +16,7 @@ G61_APP_URL = "https://garage61.net/app"
 
 # Bump when the template or the report's content changes. Reports with an older stamp are rebuilt the next
 # time they are opened from the app (never all at once).
-REPORT_VERSION = 15
+REPORT_VERSION = 16
 _VERSION_RE = re.compile(rb'<meta name="aar-report-version" content="(\d+)"')
 
 # Plain-language help shown behind the (i) icons in the report and the app. Keep in step with docs/metrics.md.
