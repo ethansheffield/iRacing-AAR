@@ -158,7 +158,7 @@ shift by under 1%. Time values should match within 0.02s.
 | Flag | Trigger |
 |---|---|
 | overdriving_entry | brakes over 5m later than ref AND min speed over 3 km/h lower AND full throttle over 8m later |
-| overbraking | peak brake over 0.10 above ref AND min speed over 5 km/h lower |
+| overbraking | peak brake over 0.10 above ref AND min speed over 5 km/h lower; only when the reference is your own lap (same rig, braking._same_rig), never against another driver's pedal |
 | coasting | corner coast over 30m more than ref |
 | late_throttle | full throttle over 20m later than ref |
 | low_gear | your apex gear lower than the reference's |
@@ -171,7 +171,8 @@ shift by under 1%. Time values should match within 0.02s.
 FIX = corner with the most time at stake (problems that repeated from the previous session win ties),
 using its highest-priority flag. STOP = the habit flag (overdriving_entry, overbraking, coasting) seen
 in the most other corners. Training block = 3 planned sessions on the FIX metric; done after 2
-sessions in a row that hit the target.
+sessions in a row that hit the target. No overbraking block starts against another rig, and an active overbraking
+block (stored before this rule) ends as expired the first time it would be judged against another rig.
 
 Sample data result: FIX C5 (bus stop) overbraking, with stay-in-4th and ref curb notes folded in; STOP low_gear at C2, C3, C4, C5
 (you are one gear lower than the reference at the apex in each);
