@@ -86,3 +86,77 @@ def test_manifest_digest_changes_on_any_file_change(tmp_path):
                                                               "aar_lib/version.py": files["aar_lib/version.py"]}))
     removed = signing.manifest_digest(_tree(tmp_path / "c4", {"aar.py": files["aar.py"]}))
     assert len({base, changed, added, renamed, removed}) == 5
+
+
+# ---------------------------------------------------------------- 6.2 signing script
+
+import importlib.util
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_sign_release():
+    spec = importlib.util.spec_from_file_location("sign_release", ROOT / "tools" / "sign_release.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+RELEASE_FILES = {
+    "aar.py": "print('hi')\n",
+    "aar_lib/__init__.py": "",
+    "aar_lib/version.py": '"""v"""\nVERSION = "2.2.0"\n',
+    "requirements.txt": "requests==2.34.2\n",
+}
+
+
+def make_release_zip(path: Path, top="ethansheffield-iRacing-AAR-abc123", files=None, extra=None) -> Path:
+    files = dict(RELEASE_FILES if files is None else files, **(extra or {}))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as z:
+        if top:
+            z.writestr(top + "/", "")
+        for member, text in files.items():
+            z.writestr((top + "/" if top else "") + member, text)
+    return path
+
+
+def test_sign_release_roundtrip(tmp_path, capsys):
+    sr = load_sign_release()
+    key = tmp_path / "keys" / "release.key"
+    pub_hex = sr.new_key(key)
+    assert key.is_file() and len(bytes.fromhex(pub_hex)) == 32
+    with pytest.raises(SystemExit):
+        sr.new_key(key)                                   # never overwrites a key
+    assert signing.public_key(bytes.fromhex(key.read_text().strip())).hex() == pub_hex
+
+    z = make_release_zip(tmp_path / "dl" / "iRacing-AAR-2.2.0.zip")
+    sig_path, asset = sr.sign_zip(z, key)
+    assert asset == "aar-2.2.0.sig" and sig_path == z.parent / asset
+
+    sig = bytes.fromhex(sig_path.read_text().strip())
+    unpacked = tmp_path / "unpacked"
+    with zipfile.ZipFile(z) as zf:
+        zf.extractall(unpacked)
+    digest = signing.manifest_digest(unpacked / "ethansheffield-iRacing-AAR-abc123")
+    assert signing.verify(bytes.fromhex(pub_hex), digest, sig) is True
+
+    # the same files under another top folder (GitHub re-zipped) still verify
+    z2 = make_release_zip(tmp_path / "dl2" / "other.zip", top="iRacing-AAR-2.2.0")
+    sig2, _ = sr.sign_zip(z2, key)
+    assert sig2.read_text().strip() == sig_path.read_text().strip()
+
+
+def test_sign_release_main_commands(tmp_path, capsys, monkeypatch):
+    sr = load_sign_release()
+    key = tmp_path / "release.key"
+    z = make_release_zip(tmp_path / "r.zip")
+    monkeypatch.setattr(sr, "KEY_FILE", key)
+    monkeypatch.setattr(sr, "ZIP_FILE", str(z))
+    assert sr.main(["newkey"]) == 0
+    assert signing.public_key(bytes.fromhex(key.read_text().strip())).hex() in capsys.readouterr().out
+    assert sr.main(["sign"]) == 0
+    assert "aar-2.2.0.sig" in capsys.readouterr().out and (tmp_path / "aar-2.2.0.sig").is_file()
+    monkeypatch.setattr(sr, "ZIP_FILE", "")
+    assert sr.main(["sign"]) != 0                         # no zip set: clear message, no crash

@@ -274,7 +274,10 @@ def stage(zip_path: Path, staged_dir: Path, expected_version: str) -> Path:
     return staged_dir
 
 
-def _stage(zip_path: Path, staged_dir: Path, work: Path, expected_version: str) -> None:
+def unpack(zip_path: Path, work: Path) -> Path:
+    """Extract a release zip into the new folder work, refusing unsafe paths. Returns the app folder:
+    work itself, or its single top folder (GitHub zipballs). Raises UpdateError."""
+    work = Path(work)
     try:
         zf = zipfile.ZipFile(zip_path)
     except (zipfile.BadZipFile, OSError) as e:
@@ -300,15 +303,26 @@ def _stage(zip_path: Path, staged_dir: Path, work: Path, expected_version: str) 
     children = list(work.iterdir())
     if len(children) == 1 and children[0].is_dir() and not (work / "aar.py").exists():
         top = children[0]
+    return top
+
+
+def read_version(top: Path) -> str | None:
+    """VERSION in <top>/aar_lib/version.py, or None when missing or unreadable."""
+    try:
+        m = _VERSION_LINE.search((Path(top) / "aar_lib" / "version.py").read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    return m.group(1) if m else None
+
+
+def _stage(zip_path: Path, staged_dir: Path, work: Path, expected_version: str) -> None:
+    top = unpack(zip_path, work)
     missing = [n for n in REQUIRED_FILES if not (top / n).exists()]
     if missing:
         raise UpdateError("update is missing " + ", ".join(missing))
-    try:
-        m = _VERSION_LINE.search((top / "aar_lib" / "version.py").read_text(encoding="utf-8"))
-    except OSError:
-        m = None
-    if not m:
+    version = read_version(top)
+    if not version:
         raise UpdateError("update has no readable version in aar_lib/version.py")
-    if m.group(1) != expected_version:
-        raise UpdateError(f"update version {m.group(1)} does not match expected {expected_version}")
+    if version != expected_version:
+        raise UpdateError(f"update version {version} does not match expected {expected_version}")
     shutil.move(str(top), str(staged_dir))
