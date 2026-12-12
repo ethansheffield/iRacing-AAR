@@ -61,3 +61,13 @@ def test_tojson_safe_escapes_html_comment_and_script():
     import json
     assert json.loads(out.replace("\\u003c", "<").replace("\\u003e", ">").replace("\\u0026", "&")
                       .replace("\\u0027", "'")) == {"n": "<!--<script>&'x"}
+
+
+# ---- #34
+
+def test_report_has_no_external_scripts(tmp_path):
+    from test_w15_report_tips import _html
+    html = _html(tmp_path)
+    assert not re.search(r"<script[^>]+src=[\"']?https?:", html, re.I)
+    assert "cdnjs" not in html
+    assert "Chart.js v4.4.1" in html                      # the vendored copy is inlined

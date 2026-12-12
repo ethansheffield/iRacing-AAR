@@ -118,9 +118,18 @@ def local_time12(iso: str | None, weekday: bool = True) -> str:
     return f"{dt.strftime('%a')}, {out}" if weekday else out
 
 
+_CHARTJS = Path(__file__).parent / "assets" / "vendor" / "chart.umd.js"      # Chart.js 4.4.1, MIT
+
+
+def chartjs_source() -> Markup:
+    """The vendored Chart.js, inlined so reports need no network and no third-party script."""
+    return Markup(_CHARTJS.read_text(encoding="utf-8"))
+
+
 def _env() -> Environment:
     env = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=select_autoescape(["html", "j2"]))
     env.globals["loss_tone"] = loss_tone
+    env.globals["chartjs_source"] = chartjs_source
     env.filters["laptime"] = fmt_laptime
     env.filters["signed"] = lambda v, d=2: "" if v is None else (f"+{v:.{d}f}" if v > 0 else f"{v:.{d}f}")
     env.filters["tojson_safe"] = htmlsafe_json_dumps      # escapes < > & and apostrophe, like the built-in tojson
