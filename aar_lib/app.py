@@ -161,6 +161,8 @@ class Core:
         st.setdefault("apply_error", None)
         latest = st.get("latest")
         st["staged"] = bool(latest) and staged_version(self.app_dir) == latest
+        if st["staged"] and not updater.staged_required(self.app_dir / ".update" / "staged"):
+            st["required"] = False      # "[required]" in the notes only counts when the signature says so
         st["dev_copy"] = (self.app_dir / ".git").exists()
         st["busy"] = "applying" if self._applying else self.update_busy
         last = _read_json(self.update_file).get("last_result")
@@ -667,6 +669,8 @@ def pending_required_install(app_dir: Path, data_dir: Path, current: str, drivin
         return None
     if staged_version(app_dir) != latest:
         return None
+    if not updater.staged_required(Path(app_dir) / ".update" / "staged"):
+        return None           # not signed as required: friends are asked first
     if attempt_marker(app_dir, latest).exists():
         return None           # already launched once for this version: never loop, Update now still works
     last = cache.get("last_result")

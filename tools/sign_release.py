@@ -26,6 +26,9 @@ ZIP_FILE = ""
 # The commit SHA you pushed and tagged for this release (full, or at least its first 7 characters).
 # sign refuses a zip built from any other commit.
 EXPECTED_COMMIT = ""
+# True only for a required release: friends' apps then install it without asking the next time they open.
+# "[required]" in the release notes alone is not enough; the signature must say so too.
+REQUIRED = False
 # ========================================================================
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -94,7 +97,7 @@ def check_commit(zip_path: Path, expected_commit: str) -> str:
     return got
 
 
-def sign_zip(zip_path: Path, key_file: Path, expected_commit: str) -> tuple[Path, str]:
+def sign_zip(zip_path: Path, key_file: Path, expected_commit: str, required: bool = False) -> tuple[Path, str]:
     """Sign the files inside zip_path when it was built from expected_commit and carries this key.
     Writes aar-<version>.sig (hex) next to the zip. Returns (sig file, asset name to upload)."""
     zip_path = Path(zip_path)
@@ -112,7 +115,7 @@ def sign_zip(zip_path: Path, key_file: Path, expected_commit: str) -> tuple[Path
             raise SystemExit(f"Not signed: RELEASE_PUBLIC_KEY_HEX in aar_lib/updater.py of this release is not your "
                              f"key. Paste this into it, commit, tag a new release and sign that zip:\n{mine}")
         digest = signing.manifest_digest(top)
-    sig = signing.sign(seed, digest)
+    sig = signing.sign(seed, signing.release_message(version, bool(required), digest))
     asset = f"aar-{version}.sig"
     out = zip_path.parent / asset
     out.write_text(sig.hex() + "\n", encoding="ascii")
@@ -133,7 +136,8 @@ def main(argv: list[str]) -> int:
                 print("Set ZIP_FILE at the top of tools/sign_release.py to the downloaded release zip first.")
                 return 2
             print(f"Zip commit: {zip_commit(Path(ZIP_FILE)) or 'none (not a GitHub source zip)'}")
-            out, asset = sign_zip(Path(ZIP_FILE), KEY_FILE, EXPECTED_COMMIT)
+            print(f"Required: {'yes' if REQUIRED else 'no'}")
+            out, asset = sign_zip(Path(ZIP_FILE), KEY_FILE, EXPECTED_COMMIT, REQUIRED)
             print(f"Wrote {out}")
             print(f"Upload {asset} to the GitHub release as an asset (drag it onto the release's edit page).")
             return 0

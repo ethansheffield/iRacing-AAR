@@ -439,7 +439,7 @@ def apply_detail(app_dir: Path, data_dir: Path, version_from: str, version_to: s
                         f"the old files are in {backup}")
         return fail(f"{msg}; still on {version_from}" + (_reinstall_old_packages(run, py, log) if pip_ran else ""))
 
-    for leftover in (staged, download, *sorted((app_dir / ".update").glob(ATTEMPT_MARKER_GLOB))):
+    for leftover in (staged, app_dir / ".update" / "staged.required", download, *sorted((app_dir / ".update").glob(ATTEMPT_MARKER_GLOB))):
         try:
             _remove(leftover)
         except OSError as e:

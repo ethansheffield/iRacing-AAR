@@ -290,19 +290,25 @@ def stage(zip_path: Path, staged_dir: Path, expected_version: str, signature: by
           public_key_hex: str | None = None) -> Path:
     """Unpack a release zip into staged_dir (app files at its top level) and verify it.
 
-    signature: from fetch_signature(). It must verify against the unpacked files with public_key_hex
-    before anything is staged; otherwise UpdateError(NOT_SIGNED) and nothing is staged."""
+    signature: from fetch_signature(). It must verify with public_key_hex against the unpacked files,
+    expected_version and a required flag before anything is staged; otherwise UpdateError(NOT_SIGNED) and
+    nothing is staged. The signed required flag is recorded next to staged_dir (see staged_required)."""
     staged_dir = Path(staged_dir)
     work = staged_dir.with_name(staged_dir.name + ".extract")
+    marker = _required_marker(staged_dir)
+    _drop(marker)
     for d in (staged_dir, work):
         shutil.rmtree(d, ignore_errors=True)
     try:
-        _stage(Path(zip_path), staged_dir, work, expected_version, signature, public_key_hex)
+        if _stage(Path(zip_path), staged_dir, work, expected_version, signature, public_key_hex):
+            marker.write_text("1\n", encoding="utf-8")
     except UpdateError:
         shutil.rmtree(staged_dir, ignore_errors=True)
+        _drop(marker)
         raise
     except Exception as e:
         shutil.rmtree(staged_dir, ignore_errors=True)
+        _drop(marker)
         raise UpdateError(f"could not unpack the update ({type(e).__name__})") from e
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -403,11 +409,35 @@ def read_version(top: Path) -> str | None:
     return m.group(1) if m else None
 
 
+def _required_marker(staged_dir: Path) -> Path:
+    return Path(staged_dir).with_name(Path(staged_dir).name + ".required")
+
+
+def staged_required(staged_dir: Path) -> bool:
+    """True when the release staged in staged_dir was signed as required (installs without asking)."""
+    return _required_marker(staged_dir).is_file()
+
+
+def _signed_required(key: bytes | None, version: str, digest: bytes, signature: bytes | None) -> bool | None:
+    """The required flag the signature covers (True or False), or None when it verifies with neither."""
+    if not key or not signature:
+        return None
+    for flag in (True, False):
+        try:
+            msg = signing.release_message(version, flag, digest)
+        except ValueError:
+            return None
+        if signing.verify(key, msg, signature):
+            return flag
+    return None
+
+
 def _stage(zip_path: Path, staged_dir: Path, work: Path, expected_version: str, signature: bytes | None,
-           public_key_hex: str | None) -> None:
+           public_key_hex: str | None) -> bool:
+    """Returns the signed required flag."""
     top = unpack(zip_path, work)
-    key = _key_bytes(public_key_hex)
-    if not key or not signature or not signing.verify(key, signing.manifest_digest(top), signature):
+    required = _signed_required(_key_bytes(public_key_hex), expected_version, signing.manifest_digest(top), signature)
+    if required is None:
         raise UpdateError(NOT_SIGNED)
     missing = [n for n in REQUIRED_FILES if not (top / n).exists()]
     if missing:
@@ -418,3 +448,4 @@ def _stage(zip_path: Path, staged_dir: Path, work: Path, expected_version: str, 
     if version != expected_version:
         raise UpdateError(f"update version {version} does not match expected {expected_version}")
     shutil.move(str(top), str(staged_dir))
+    return required

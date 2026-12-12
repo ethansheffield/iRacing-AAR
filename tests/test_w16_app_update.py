@@ -31,13 +31,13 @@ def zip_bytes(version: str) -> bytes:
     return buf.getvalue()
 
 
-def sig_hex(version: str) -> str:
-    """Signature of zip_bytes(version)'s contents with the test key (same digest as the updater)."""
+def sig_hex(version: str, required: bool = False) -> str:
+    """Signature of zip_bytes(version)'s contents, version and required flag with the test key."""
     files = {"aar.py": b"print('hi')\n", "aar_lib/__init__.py": b"",
              "aar_lib/version.py": f'VERSION = "{version}"\n'.encode(), "requirements.txt": b"requests\n"}
     import hashlib
     lines = b"".join(k.encode() + b"\0" + hashlib.sha256(v).digest() + b"\n" for k, v in sorted(files.items()))
-    return signing.sign(TEST_SEED, hashlib.sha256(lines).digest()).hex()
+    return signing.sign(TEST_SEED, signing.release_message(version, required, hashlib.sha256(lines).digest())).hex()
 
 
 class Resp:
@@ -61,8 +61,10 @@ class Resp:
 class FakeHttp:
     """Routes by URL: releases/latest, the release list, and the zipball."""
 
-    def __init__(self, latest="2.1.0", required=False, zip_status=200, on_call=None, signed=True, sig_for=None):
+    def __init__(self, latest="2.1.0", required=False, zip_status=200, on_call=None, signed=True, sig_for=None,
+                 signed_required=None):
         self.calls = []
+        self.signed_required = required if signed_required is None else signed_required
         self.signed = signed
         self.sig_for = sig_for or latest
         self.latest = latest
@@ -86,7 +88,7 @@ class FakeHttp:
         if "/releases?" in url:
             return Resp(200, [self.release()])
         if url == "https://z/sig":
-            return Resp(200, data=(sig_hex(self.sig_for) + "\n").encode())
+            return Resp(200, data=(sig_hex(self.sig_for, self.signed_required) + "\n").encode())
         if url == "https://z/zip":
             return Resp(self.zip_status, data=zip_bytes(self.latest) if self.zip_status == 200 else b"")
         return Resp(404, {})
@@ -115,7 +117,11 @@ def core(tmp_path):
     return make_core(tmp_path)
 
 
-def put_staged(app_dir: Path, version: str) -> None:
+def put_staged(app_dir: Path, version: str, signed_required: bool = True) -> None:
+    """A staged release; signed_required writes the flag stage() records for a signed required release."""
+    if signed_required:
+        (app_dir / ".update").mkdir(parents=True, exist_ok=True)
+        (app_dir / ".update" / "staged.required").write_text("1\n", encoding="utf-8")
     v = app_dir / ".update" / "staged" / "aar_lib"
     v.mkdir(parents=True, exist_ok=True)
     (v / "version.py").write_text(f'VERSION = "{version}"\n', encoding="utf-8")

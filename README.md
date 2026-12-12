@@ -116,7 +116,9 @@ One time, to make your release key (run in the app folder with its venv, e.g. `.
 1. `python tools/sign_release.py newkey`. It writes your secret key to `KEY_FILE` (set at the top of the script,
    default `%USERPROFILE%\.aar-release-key\release.key`) and prints the public key. It refuses to overwrite an
    existing key. Back the key file up somewhere safe and offline. Never commit it or put it in the app folder.
-   Anyone with it can push code to friends' PCs; if you lose it, friends need a manual reinstall to get a new key.
+   Anyone with it can push code to friends' PCs. If the key is lost or leaked, make a new one and ship it in a
+   release that every friend installs by hand (unzip, run install.bat); their apps will not take an update signed
+   with a new key, and a leaked key must never sign again.
 2. Paste the printed public key into `RELEASE_PUBLIC_KEY_HEX = "..."` near the top of `aar_lib/updater.py` and ship it
    in the next release. Copies older than that release do not check signatures, so they install that one as before;
    from then on every update must be signed. While the constant is empty, every update is refused.
@@ -137,7 +139,9 @@ Each release:
 6. Drag `aar-X.Y.Z.sig` onto the draft release's assets box, then Publish. If you publish without it, friends see
    the not signed message until you upload the file and their next check (daily, or Check for updates).
 
-For a required release, make the first line of the notes exactly `[required]` (it is removed from the notes friends see). Required releases install the next time the app opens. Use it for database format changes, Garage 61 API changes that would waste requests, or bugs that write bad data. Not for features.
+For a required release, make the first line of the notes exactly `[required]` (it is removed from the notes friends see) and set `REQUIRED = True` at the top of `tools/sign_release.py` before step 5 (set it back to `False` afterwards). Both are needed: the notes make the app download it right away, the signature makes it install without asking the next time the app opens. `[required]` without a required signature is only offered with Update now. Use it for database format changes, Garage 61 API changes that would waste requests, or bugs that write bad data. Not for features. Only the newest release's signature counts: a friend who skipped a required release is asked first about a newer one unless that one is signed required too, so sign the next release required as well when it carries the required change.
+
+To pull a bad release, delete the release from GitHub; hiding it (draft or pre release) is not enough, because its `.sig` stays valid and it could be offered again. Then publish a fixed, higher version.
 
 Before sharing a release, test it on a second plain install (unzipped release, run install.bat), because your git copy never updates itself.
 

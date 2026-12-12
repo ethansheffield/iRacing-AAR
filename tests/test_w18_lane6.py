@@ -2,6 +2,7 @@
 
 Offline: fake http and runner, tmp_path folders, no real processes.
 """
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -150,7 +151,7 @@ def test_sign_release_roundtrip(tmp_path, capsys):
     with zipfile.ZipFile(z) as zf:
         zf.extractall(unpacked)
     digest = signing.manifest_digest(unpacked / "ethansheffield-iRacing-AAR-abc123")
-    assert signing.verify(bytes.fromhex(pub_hex), digest, sig) is True
+    assert signing.verify(bytes.fromhex(pub_hex), signing.release_message("2.2.0", False, digest), sig) is True
 
     # the same files under another top folder (GitHub re-zipped) still verify
     z2 = make_release_zip(tmp_path / "dl2" / "other.zip", top="iRacing-AAR-2.2.0", pub=pub_hex)
@@ -457,7 +458,7 @@ def test_release_docs_have_the_signing_steps():
     section = text.split("## Publishing a release", 1)[1].split("\n## ", 1)[0]
     for s in ("tools/sign_release.py newkey", "tools/sign_release.py sign", "RELEASE_PUBLIC_KEY_HEX",
               "aar-X.Y.Z.sig", "archive/refs/tags/vX.Y.Z.zip", "This update is not signed",
-              "EXPECTED_COMMIT"):
+              "EXPECTED_COMMIT", "REQUIRED = True", "delete the release", "lost or leaked"):
         assert s in section, s
     assert "nothing needs uploading" not in section
     assert chr(0x2014) not in section and chr(0x2013) not in section     # no em or en dashes
@@ -558,3 +559,71 @@ def test_update_urls_must_be_https(tmp_path):
     with pytest.raises(UpdateError, match="https"):
         updater.download("https://u/zip", tmp_path / "d.zip", redirected)
     assert not (tmp_path / "d.zip").exists() and not list(tmp_path.glob("*.part"))
+
+
+# ---------------------------------------------------------------- signed version and required flag
+
+def test_release_message_layout():
+    d = bytes(range(32))
+    assert signing.release_message("2.2.0", True, d) == b"aar-release-v1\n2.2.0\n1\n" + d
+    assert signing.release_message("2.2.0", False, d) == b"aar-release-v1\n2.2.0\n0\n" + d
+    with pytest.raises(ValueError):
+        signing.release_message("2.2.0\n1", False, d)          # a version can never smuggle in a flag
+
+
+def test_stage_rejects_signature_for_another_version(tmp_path):
+    z = make_zip(tmp_path)
+    other = sign_for_test(z, version="2.2.1")
+    with pytest.raises(UpdateError, match="not signed"):
+        stage(z, tmp_path / "staged", "2.2.0", signature=other, public_key_hex=TEST_PUB_HEX)
+    assert not (tmp_path / "staged").exists()
+
+
+def test_stage_records_signed_required_flag(tmp_path):
+    z = make_zip(tmp_path)
+    staged = tmp_path / "staged"
+    stage(z, staged, "2.2.0", signature=sign_for_test(z, required=True), public_key_hex=TEST_PUB_HEX)
+    assert updater.staged_required(staged) is True
+    stage(z, staged, "2.2.0", signature=sign_for_test(z, required=False), public_key_hex=TEST_PUB_HEX)
+    assert updater.staged_required(staged) is False
+    stage(z, staged, "2.2.0", signature=sign_for_test(z, required=True), public_key_hex=TEST_PUB_HEX)
+    with pytest.raises(UpdateError):
+        stage(z, staged, "2.2.0", signature=b"\0" * 64, public_key_hex=TEST_PUB_HEX)
+    assert updater.staged_required(staged) is False                  # a failed stage leaves no flag behind
+
+
+def test_required_notes_without_signed_flag_ask_first(tmp_path):
+    c = make_core(tmp_path, http=AppHttp(required=True, signed_required=False))
+    c.run_check()
+    st = c.update
+    assert st["staged"] is True and st["newer"] is True
+    assert st["required"] is False                                   # banner asks first
+    assert pending_required_install(tmp_path, tmp_path / "data", "2.0.0", driving=False) is None
+
+
+def test_signed_required_flag_installs_on_launch(tmp_path):
+    c = make_core(tmp_path, http=AppHttp(required=True))
+    c.run_check()
+    assert c.update["staged"] is True and c.update["required"] is True
+    assert pending_required_install(tmp_path, tmp_path / "data", "2.0.0", driving=False) == "2.1.0"
+
+
+def test_sign_release_signs_version_and_required_flag(tmp_path, capsys, monkeypatch):
+    sr = load_sign_release()
+    assert sr.REQUIRED is False
+    key = tmp_path / "release.key"
+    pub = sr.new_key(key)
+    z = make_release_zip(tmp_path / "dl" / "r.zip", pub=pub)
+    with tempfile.TemporaryDirectory() as tmp:
+        digest = signing.manifest_digest(updater.unpack(z, Path(tmp) / "x"))
+    for required in (False, True):
+        sig = bytes.fromhex(sr.sign_zip(z, key, COMMIT, required=required)[0].read_text().strip())
+        pk = bytes.fromhex(pub)
+        assert signing.verify(pk, signing.release_message("2.2.0", required, digest), sig) is True
+        assert signing.verify(pk, signing.release_message("2.2.0", not required, digest), sig) is False
+    monkeypatch.setattr(sr, "KEY_FILE", key)
+    monkeypatch.setattr(sr, "ZIP_FILE", str(z))
+    monkeypatch.setattr(sr, "EXPECTED_COMMIT", COMMIT)
+    monkeypatch.setattr(sr, "REQUIRED", True)
+    assert sr.main(["sign"]) == 0
+    assert "required: yes" in capsys.readouterr().out.lower()

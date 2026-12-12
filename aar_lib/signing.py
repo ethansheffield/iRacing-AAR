@@ -9,7 +9,11 @@ Library module: every value is an argument.
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
+
+RELEASE_MESSAGE_PREFIX = b"aar-release-v1\n"
+_RELEASE_VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 # Curve constants, RFC 8032 section 5.1.
 _P = 2 ** 255 - 19
@@ -148,6 +152,18 @@ def verify(pub: bytes, msg: bytes, sig: bytes) -> bool:
         return _equal(_mul(s, _G), _add(r, _mul(h, a)))
     except Exception:
         return False
+
+
+def release_message(version: str, required: bool, digest: bytes) -> bytes:
+    """The bytes a release signature covers:
+    b"aar-release-v1\\n" + version (ASCII X.Y.Z) + b"\\n" + (b"1" required, b"0" not) + b"\\n" + 32 byte digest.
+    Raises ValueError for a version that is not X.Y.Z or a digest that is not 32 bytes."""
+    if not isinstance(version, str) or not _RELEASE_VERSION.fullmatch(version):
+        raise ValueError(f"release version must be X.Y.Z, got {version!r}")
+    if not isinstance(digest, (bytes, bytearray)) or len(digest) != 32:
+        raise ValueError("release digest must be 32 bytes")
+    return (RELEASE_MESSAGE_PREFIX + version.encode("ascii") + b"\n" + (b"1" if required else b"0") + b"\n"
+            + bytes(digest))
 
 
 def manifest_digest(root: Path) -> bytes:

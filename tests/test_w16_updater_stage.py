@@ -13,19 +13,22 @@ TEST_SEED = bytes(range(32))
 TEST_PUB_HEX = signing.public_key(TEST_SEED).hex()
 
 
-def sign_for_test(zip_path) -> bytes:
-    """What tools/sign_release.py would produce for this zip; 64 zero bytes when it cannot be unpacked."""
+def sign_for_test(zip_path, version: str | None = None, required: bool = False) -> bytes:
+    """What tools/sign_release.py would produce for this zip (version read from the zip unless given);
+    64 zero bytes when it cannot be unpacked."""
     with tempfile.TemporaryDirectory() as tmp:
         try:
             top = updater.unpack(zip_path, Path(tmp) / "x")
         except UpdateError:
             return b"\0" * 64
-        return signing.sign(TEST_SEED, signing.manifest_digest(top))
+        version = version or updater.read_version(top) or "0.0.0"
+        return signing.sign(TEST_SEED, signing.release_message(version, required, signing.manifest_digest(top)))
 
 
 def stage(zip_path, staged_dir, expected_version):
     """updater.stage with a valid signature, so these older tests keep checking what they checked."""
-    return updater.stage(zip_path, staged_dir, expected_version, signature=sign_for_test(zip_path),
+    return updater.stage(zip_path, staged_dir, expected_version,
+                         signature=sign_for_test(zip_path, version=expected_version),
                          public_key_hex=TEST_PUB_HEX)
 
 
