@@ -278,6 +278,10 @@ def repair_names(con) -> int:
 MIGRATION_BACKUPS_KEEP = 3       # aar-migration-*.db copies kept in <data>/backups (the updater keeps its own)
 
 
+class BackupError(Exception):
+    """The safety copy before a migration could not be written. The text is meant to be shown as is."""
+
+
 def _shape(con) -> dict[str, set[str]]:
     return {t: {c[1] for c in con.execute(f"PRAGMA table_info('{t}')")}
             for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
@@ -303,28 +307,40 @@ def _needs_migration(con) -> bool:
 
 def backup_before_migration(con, path: str | Path, keep: int = MIGRATION_BACKUPS_KEEP) -> Path | None:
     """Copy the database to <its folder>/backups/aar-migration-<time>.db when the schema is about to change.
-    Keeps the newest `keep`. Returns the copy, or None when nothing migrates. Raises if the copy fails, so a
-    migration never runs without one."""
+    Keeps the newest `keep`. Returns the copy, or None when nothing migrates. Raises BackupError if the copy
+    fails, so a migration never runs without one; a backup that cannot be pruned never blocks opening."""
     if not _needs_migration(con):
         return None
     path = Path(path)
     folder = path.parent / "backups"
-    folder.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     dest = folder / f"{path.stem}-migration-{stamp}.db"
     n = 2
     while dest.exists():
         dest = folder / f"{path.stem}-migration-{stamp}-{n}.db"
         n += 1
-    dst = sqlite3.connect(dest)
     try:
-        con.backup(dst)
-    finally:
-        dst.close()
+        folder.mkdir(parents=True, exist_ok=True)
+        dst = sqlite3.connect(dest)
+        try:
+            con.backup(dst)
+        finally:
+            dst.close()
+    except (OSError, sqlite3.Error) as e:
+        try:
+            dest.unlink(missing_ok=True)              # never leave a half written copy that looks like a backup
+        except OSError:
+            pass
+        raise BackupError(f"iRacing AAR needs to make a safety copy of your history before updating it, but could "
+                          f"not write to {folder}. Free some disk space or check that folder, then start the app "
+                          f"again. Your history has not been changed.") from e
     old = sorted(folder.glob(f"{path.stem}-migration-*.db"), key=lambda p: p.name)
     for p in old[:-keep] if keep > 0 else old:
         if p != dest:
-            p.unlink(missing_ok=True)
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass                                   # locked or read only: tried again at the next migration
     return dest
 
 

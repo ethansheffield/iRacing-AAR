@@ -390,3 +390,66 @@ def test_session_files_repair_skips_walk_when_nothing_missing(tmp_path, monkeypa
     assert con.execute("SELECT value FROM sync_state WHERE key='session_files_repaired'").fetchone()
     con.close()
 
+
+def test_backup_prune_error_does_not_block_open(tmp_path, monkeypatch):
+    path = tmp_path / "aar.db"
+    (tmp_path / "backups").mkdir()
+    for i in range(5):
+        (tmp_path / "backups" / f"aar-migration-2026010{i}-000000.db").write_bytes(b"")
+    _old_db(path)
+
+    def locked(self, *a, **k):
+        raise PermissionError("in use by another process")
+    monkeypatch.setattr(Path, "unlink", locked)
+    con = db.connect(path)
+    assert con.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1
+    con.close()
+
+
+def test_backup_write_failure_raises_clear_error_and_leaves_no_partial(tmp_path, monkeypatch):
+    path = tmp_path / "aar.db"
+    _old_db(path)
+
+    class FailingCon:
+        """Wraps the real connection so only backup() fails, after writing part of the copy."""
+        def __init__(self, con):
+            self._con = con
+
+        def backup(self, dst, *a, **k):
+            dst.execute("CREATE TABLE half (x)")
+            dst.commit()
+            raise sqlite3.OperationalError("database or disk is full")
+
+        def __getattr__(self, name):
+            return getattr(self._con, name)
+    real = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda p, *a, **k: real(p, *a, **k) if str(p) != str(path)
+                        else FailingCon(real(p, *a, **k)))
+    with pytest.raises(db.BackupError) as e:
+        db.connect(path)
+    folder = tmp_path / "backups"
+    assert str(e.value) == (f"iRacing AAR needs to make a safety copy of your history before updating it, but could not "
+                            f"write to {folder}. Free some disk space or check that folder, then start the app "
+                            f"again. Your history has not been changed.")
+    assert _backups(tmp_path) == []
+    monkeypatch.setattr(sqlite3, "connect", real)
+    old = real(path)
+    assert old.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 2    # not migrated
+    old.close()
+
+
+def test_app_shows_backup_error_text_unchanged(tmp_path, monkeypatch):
+    from aar_lib import app
+    msg = "iRacing AAR needs to make a safety copy of your history before updating it, but could not write to X."
+    shown = []
+    monkeypatch.setattr(app, "second_launch", lambda *a, **k: False)
+    monkeypatch.setattr(app, "notify", lambda title, body: shown.append(body))
+
+    def fail(p):
+        raise db.BackupError(msg)
+    monkeypatch.setattr(db, "connect", fail)
+    monkeypatch.setattr(app, "Core", lambda *a, **k: pytest.fail("app started without its database"))
+    s = {"DATA_DIR": str(tmp_path), "LOG_FILE": str(tmp_path / "app.log"), "DB_PATH": str(tmp_path / "aar.db")}
+    app.run_app(s, sync_fn=None, api_used=None)
+    assert shown == [msg]
+    assert msg in (tmp_path / "app.log").read_text(encoding="utf-8")
