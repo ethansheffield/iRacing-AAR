@@ -225,7 +225,26 @@ def cmd_ui(a) -> None:
             return 0
 
     settings = _settings()
+    if _required_install_on_launch(settings):
+        return                           # the helper installs the required update and reopens the app
     app.run_app(settings, sync_fn=lambda: _sync(), api_used=api_used, version=VERSION)
+
+
+def _required_install_on_launch(s: dict) -> bool:
+    """A staged required update installs before the window opens (Windows, not a dev copy, not in a session)."""
+    from aar_lib import app
+    if not sys.platform.startswith("win") or (APP_DIR / ".git").exists():
+        return False
+    try:
+        from aar_lib.watch import IRacingState
+        driving = IRacingState(lambda m: None).driving()
+    except Exception:
+        driving = False
+    try:
+        return app.install_on_launch(APP_DIR, Path(s["DATA_DIR"]), VERSION, driving)
+    except Exception as e:
+        print(f"Could not start the required update ({type(e).__name__}: {e}). Opening the app.")
+        return False
 
 
 def cmd_stop(a) -> None:

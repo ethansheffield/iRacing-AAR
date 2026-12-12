@@ -7,6 +7,8 @@
   history      thread: reads recent .ibt files (last IBT_RECENT_DAYS) a few at a time while you are not driving.
                Older files are only read when you ask for them in the session library.
   notifier     Windows toast when a report is ready.
+  updater      thread: checks GitHub releases 30 s after start, then once a day. Required updates download
+               right away; Update now downloads, starts the detached helper and stops the app the normal way.
 
 Nothing here is reachable from other machines: the server binds to 127.0.0.1 only.
 """
@@ -15,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -27,15 +30,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import db, doctor, ibt_sync, livery, pipeline
+from . import db, doctor, ibt_sync, livery, pipeline, updater
+from .version import VERSION
 from .watch import WatchCfg, run_watch
 
 TEMPLATES = Path(__file__).parent / "templates"
 ASSETS = Path(__file__).parent / "assets" / "fonts"
+APP_DIR = Path(__file__).resolve().parent.parent
+HELPER_SRC = Path(__file__).parent / "update_helper.py"
+UPDATE_FIRST_DELAY_S = 30
+_VERSION_LINE = re.compile(r'^VERSION\s*=\s*["\']([^"\']+)["\']', re.M)
 
 
 class Core:
-    def __init__(self, s: dict, sync_fn, log_file: str):
+    def __init__(self, s: dict, sync_fn, log_file: str, app_dir: Path | None = None, version: str = VERSION):
         self.s = s
         self.sync_fn = sync_fn
         self.log_file = log_file
@@ -51,6 +59,16 @@ class Core:
         self.reread_requests = threading.Event()   # set by the "Update old sessions" button
         self.older_requests = threading.Event()    # set when the page asks for a batch of older files
         self.wake = threading.Event()              # wakes the history thread early
+        # auto update
+        self.app_dir = Path(app_dir) if app_dir else APP_DIR
+        self.version = version
+        self.windows = sys.platform.startswith("win")
+        self.http = None                           # one requests.Session, made on first use
+        self.launcher = launch_detached            # replaced in tests so no real process starts
+        self.update_busy: str | None = None        # None, "checking", "downloading" or "applying"
+        self._update_lock = threading.Lock()       # one check, download or apply at a time
+        self.update_state: dict = {}
+        self.reload_update_state()
 
     # ---------- logging and state ----------
     def log(self, msg: str) -> None:
@@ -115,6 +133,130 @@ class Core:
             self.uploads[job] = res
         except Exception as e:
             self.uploads[job] = {"state": "error", "name": name, "error": str(e)}
+
+    # ---------- auto update ----------
+    @property
+    def update_file(self) -> Path:
+        return Path(self.s["DATA_DIR"]) / "update.json"
+
+    def reload_update_state(self) -> None:
+        """Start from the cached check (same version only), so a known update shows before the first check."""
+        cache = _read_json(self.update_file)
+        state = {"current": self.version, "latest": None, "newer": False, "required": False, "notes": "",
+                 "zipball_url": None, "html_url": None, "checked_at": None, "error": None, "retry_at": None}
+        if cache.get("current") == self.version:
+            state.update({k: cache.get(k) for k in updater.STATE_KEYS if k in cache})
+        self.update_state = state
+
+    @property
+    def update(self) -> dict:
+        """State for the banner. Cheap: two small file reads, polled by the page every 30 s."""
+        st = dict(self.update_state)
+        latest = st.get("latest")
+        st["staged"] = bool(latest) and staged_version(self.app_dir) == latest
+        st["dev_copy"] = (self.app_dir / ".git").exists()
+        st["busy"] = self.update_busy
+        last = _read_json(self.update_file).get("last_result")
+        st["last_result"] = last if isinstance(last, dict) else None
+        st["block_reason"] = apply_block_reason(self)
+        return st
+
+    def http_session(self):
+        if self.http is None:
+            import requests
+            self.http = requests.Session()
+        return self.http
+
+    def _update_error(self, msg: str) -> None:
+        self.update_state = dict(self.update_state, error=msg)
+        self.log(f"Update: {msg}")
+
+    def _prepare_update(self) -> None:
+        """Download and stage the latest release unless that version is already staged. Raises UpdateError."""
+        st = self.update_state
+        latest, url = st.get("latest"), st.get("zipball_url")
+        if not latest or not url:
+            raise updater.UpdateError("no update to download")
+        if staged_version(self.app_dir) == latest:
+            return
+        upd = self.app_dir / ".update"
+        self.log(f"Downloading update {latest}")
+        zip_path = updater.download(url, upd / "download.zip", self.http_session())
+        updater.stage(zip_path, upd / "staged", latest)
+        self.log(f"Update {latest} downloaded and checked")
+
+    def run_check(self, force: bool = False) -> None:
+        """One update check (the cache skips the call within 24 h unless forced). A required update not yet
+        staged is downloaded and staged right away. Skipped when another update step is running."""
+        if not self._update_lock.acquire(blocking=False):
+            return
+        try:
+            self.update_busy = "checking"
+            try:
+                st = updater.check(self.s.get("UPDATE_REPO") or "", self.version, self.update_file,
+                                   self.http_session(), time.time(), force=force)
+            except Exception as e:  # check() never raises; belt and braces
+                st = dict(self.update_state, error=f"could not check for updates ({type(e).__name__})")
+            self.update_state = st
+            if st.get("error"):
+                self.log(f"Update check: {st['error']}")
+            elif st.get("newer"):
+                self.log(f"Update {st.get('latest')} available" + (" (required)" if st.get("required") else ""))
+            if st.get("newer") and st.get("required") and staged_version(self.app_dir) != st.get("latest"):
+                self.update_busy = "downloading"
+                try:
+                    self._prepare_update()
+                except updater.UpdateError as e:
+                    self._update_error(str(e))
+                except Exception as e:
+                    self._update_error(f"download failed ({type(e).__name__}: {e})")
+        finally:
+            self.update_busy = None
+            self._update_lock.release()
+
+    def update_worker(self, first_delay: float = UPDATE_FIRST_DELAY_S,
+                      interval: float = updater.CHECK_INTERVAL_S) -> None:
+        """First check first_delay seconds after start, then every interval. No other calls."""
+        if not self.s.get("UPDATE_CHECK", True):
+            return
+        if self.stop.wait(first_delay):
+            return
+        while True:
+            try:
+                self.run_check()
+            except Exception as e:
+                self.log(f"Update check failed: {e}")
+            if self.stop.wait(interval):
+                return
+
+    def apply_update(self) -> str | None:
+        """Update now: returns a reason when refused, else starts download, stage and helper in the background."""
+        reason = apply_block_reason(self)
+        if reason:
+            return reason
+        if not (self.update_state.get("newer") and self.update_state.get("latest")):
+            return "No update to install"
+        threading.Thread(target=self._apply_worker, daemon=True).start()
+        return None
+
+    def _apply_worker(self) -> None:
+        started = False
+        with self._update_lock:
+            self.update_busy = "applying"
+            try:
+                self._prepare_update()
+                err = start_update(self, self.app_dir)
+                if err:
+                    self._update_error(err)
+                else:
+                    started = True
+            except updater.UpdateError as e:
+                self._update_error(str(e))
+            except Exception as e:
+                self._update_error(f"update failed ({type(e).__name__}: {e})")
+            finally:
+                if not started:
+                    self.update_busy = None
 
     @property
     def history_inbox(self) -> str:
@@ -404,6 +546,117 @@ def notify(title: str, body: str) -> None:
         pass
 
 
+# ---------------------------------------------------------------- auto update
+
+def _read_json(path: Path) -> dict:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def staged_version(app_dir: Path) -> str | None:
+    """VERSION in <app>/.update/staged/aar_lib/version.py, or None when nothing is staged."""
+    try:
+        text = (Path(app_dir) / ".update" / "staged" / "aar_lib" / "version.py").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    m = _VERSION_LINE.search(text)
+    return m.group(1).strip() if m else None
+
+
+def apply_block_reason(core: Core) -> str | None:
+    if core.driving:
+        return "You are in a session"
+    if core.work_lock.locked():
+        return "A report is being built"
+    if (core.app_dir / ".git").exists():
+        return "Dev copy: update with git"
+    if not core.windows:
+        return "Updates install on Windows only"
+    return None
+
+
+def helper_command(app_dir: Path, data_dir: Path, pid: int, version_from: str, version_to: str) -> list[str]:
+    """Argument list for the detached helper (never a shell string, so paths with spaces stay whole)."""
+    from .update_helper import venv_python
+    app_dir = Path(app_dir)
+    py = venv_python(app_dir, windowed=True)
+    if os.name == "nt" and py == sys.executable:
+        windowless = Path(sys.executable).with_name("pythonw.exe")
+        if windowless.is_file():
+            py = str(windowless)
+    return [py, str(app_dir / ".update" / "helper.py"), "--app", str(app_dir), "--data", str(data_dir),
+            "--pid", str(pid), "--from", version_from, "--to", version_to]
+
+
+def launch_detached(cmd: list[str], cwd: Path) -> None:
+    """Start cmd so it outlives the app: no console, own process group (own session off Windows)."""
+    kw = dict(cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+              close_fds=True)
+    if os.name == "nt":
+        kw["creationflags"] = (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+                               | subprocess.CREATE_NO_WINDOW)
+    else:
+        kw["start_new_session"] = True
+    subprocess.Popen(list(cmd), **kw)
+
+
+def _launch_helper(app_dir: Path, data_dir: Path, version_from: str, version_to: str, launcher) -> None:
+    upd = Path(app_dir) / ".update"
+    upd.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(HELPER_SRC, upd / "helper.py")   # a copy, so the swap never replaces the running helper
+    launcher(helper_command(app_dir, data_dir, os.getpid(), version_from, version_to), upd)
+
+
+def start_update(core: Core, app_dir: Path, launcher=None) -> str | None:
+    """Copy the helper, start it detached, then stop the app the normal way. Returns an error or None."""
+    app_dir = Path(app_dir)
+    reason = apply_block_reason(core)
+    if reason:
+        return reason
+    latest = core.update_state.get("latest")
+    if not latest or staged_version(app_dir) != latest:
+        return "The update is not downloaded yet"
+    try:
+        _launch_helper(app_dir, Path(core.s["DATA_DIR"]), core.version, latest, launcher or core.launcher)
+    except Exception as e:
+        return f"could not start the update ({type(e).__name__}: {e})"
+    core.log(f"Updating {core.version} to {latest}: the app closes and reopens by itself.")
+    core.stop.set()
+    return None
+
+
+def pending_required_install(app_dir: Path, data_dir: Path, current: str, driving: bool) -> bool:
+    """True when update.json says a required release newer than current is out, exactly that version is
+    staged, no session is active, and the helper has not already failed on that version."""
+    if driving:
+        return False
+    cache = _read_json(Path(data_dir) / "update.json")
+    latest = cache.get("latest")
+    if not cache.get("required") or not isinstance(latest, str):
+        return False
+    lv, cv = updater.parse_version(latest), updater.parse_version(current)
+    if lv is None or cv is None or lv <= cv:
+        return False
+    if staged_version(app_dir) != latest:
+        return False
+    last = cache.get("last_result")
+    if isinstance(last, dict) and last.get("ok") is False and last.get("to") == latest:
+        return False          # it failed and rolled back once: no relaunch loop, Update now still works
+    return True
+
+
+def install_on_launch(app_dir: Path, data_dir: Path, current: str, driving: bool, launcher=launch_detached) -> bool:
+    """Launch time required install: start the helper for this process (it reopens the app). True if started."""
+    if not pending_required_install(app_dir, data_dir, current, driving):
+        return False
+    latest = _read_json(Path(data_dir) / "update.json")["latest"]
+    _launch_helper(Path(app_dir), Path(data_dir), current, latest, launcher)
+    return True
+
+
 # ---------------------------------------------------------------- HTTP
 
 def make_handler(core: Core, extra: dict):
@@ -445,6 +698,8 @@ def make_handler(core: Core, extra: dict):
                                                        "G61_DAILY_REQUEST_BUDGET", "OLLAMA_ENABLED",
                                                        "IBT_RECENT_DAYS")},
                         "token_set": bool(s.get("G61_TOKEN")), "version": extra.get("version")})
+                if p == "/api/update":
+                    return self._send(200, core.update)
                 if p == "/api/sessions":
                     return self._send(200, sessions_payload(s, include_older=parse_qs(u.query).get("all") == ["1"]))
                 if p == "/api/combos":
@@ -509,6 +764,12 @@ def make_handler(core: Core, extra: dict):
                     core.reread_requests.set()
                     core.wake.set()
                     return self._send(200, {"ok": True})
+                if p == "/api/update/check":
+                    threading.Thread(target=core.run_check, kwargs={"force": True}, daemon=True).start()
+                    return self._send(200, {"ok": True})
+                if p == "/api/update/apply":
+                    err = core.apply_update()
+                    return self._send(200, {"ok": False, "error": err} if err else {"ok": True})
                 if p == "/api/quit":
                     core.stop.set()
                     return self._send(200, {"ok": True})
@@ -582,12 +843,13 @@ def find_edge() -> str | None:
 
 
 def run_app(s: dict, sync_fn, api_used, version: str = "") -> None:
-    core = Core(s, sync_fn, s["LOG_FILE"])
+    core = Core(s, sync_fn, s["LOG_FILE"], version=version or VERSION)
     server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(core, {"api_used": api_used, "version": version}))
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     threading.Thread(target=server.serve_forever, daemon=True).start()
     threading.Thread(target=core.watcher, daemon=True).start()
     threading.Thread(target=core.history_worker, daemon=True).start()
+    threading.Thread(target=core.update_worker, daemon=True).start()
     core.log(f"App running at {url}")
 
     edge = find_edge()
