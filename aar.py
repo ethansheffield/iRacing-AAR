@@ -124,7 +124,7 @@ def cmd_report(a) -> None:
 
 
 STATUS: dict = {}
-VERSION = "2.0"          # shared with the status window: live API client, etc.
+from aar_lib.version import VERSION  # noqa: E402  (shared with the status window and the updater)
 
 
 def log(msg: str) -> None:
@@ -198,6 +198,17 @@ def cmd_doctor(a) -> None:
     sys.exit(doctor.print_report(doctor.run(_settings(), online=not a.offline)))
 
 
+def cmd_version(a) -> None:
+    """Import every aar_lib module (smoke test used by the updater), then print the version."""
+    import importlib
+    import pkgutil
+    import aar_lib
+    for m in pkgutil.iter_modules(aar_lib.__path__):
+        if m.name != "__init__":
+            importlib.import_module(f"aar_lib.{m.name}")
+    print(VERSION)
+
+
 def cmd_ui(a) -> None:
     from aar_lib import app
     from aar_lib.sync import requests_today
@@ -257,6 +268,7 @@ def main(argv=None) -> int:
     sub.add_parser("watch", help="background mode").set_defaults(fn=cmd_watch)
     sub.add_parser("stop", help="stop the watcher").set_defaults(fn=cmd_stop)
     sub.add_parser("ui", help="status window (closing it stops the app)").set_defaults(fn=cmd_ui)
+    sub.add_parser("version", help="print the version after importing every module").set_defaults(fn=cmd_version)
     dr = sub.add_parser("doctor", help="health checks")
     dr.add_argument("--offline", action="store_true", help="skip the one Garage 61 API call")
     dr.set_defaults(fn=cmd_doctor)

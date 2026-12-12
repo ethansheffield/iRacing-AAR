@@ -48,4 +48,8 @@ OLLAMA_ENABLED = False           # optional: let a local model word the coaching
 OLLAMA_URL = "http://localhost:11434"
 OLLAMA_MODEL = "qwen2.5:14b"
 OLLAMA_TIMEOUT_S = 60
+
+# Updates
+UPDATE_CHECK = True             # look for new releases on GitHub (at most once a day)
+UPDATE_REPO = "ethansheffield/iRacing-AAR"   # GitHub repo that publishes releases
 # ==================================================
