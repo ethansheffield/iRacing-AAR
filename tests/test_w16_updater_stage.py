@@ -167,32 +167,32 @@ def test_stage_rejects_bad_zip(tmp_path):
 
 def test_download_writes_file_and_no_part_left(tmp_path):
     http = fake_stream(total=3 * 64 * 1024)
-    out = download("http://u", tmp_path / "d.zip", http)
+    out = download("https://u", tmp_path / "d.zip", http)
     assert out == tmp_path / "d.zip" and out.stat().st_size == 3 * 64 * 1024
     assert not (tmp_path / "d.part").exists() and not list(tmp_path.glob("*.part"))
-    assert http.calls == [("http://u", 60, True)]
+    assert http.calls == [("https://u", 60, True)]
 
 
 def test_download_non_200_raises_with_status(tmp_path):
     with pytest.raises(UpdateError, match="404"):
-        download("u", tmp_path / "d.zip", fake_stream(status=404))
+        download("https://u", tmp_path / "d.zip", fake_stream(status=404))
     assert not (tmp_path / "d.zip").exists() and not list(tmp_path.glob("*.part"))
 
 
 def test_download_content_length_over_cap_fails_fast(tmp_path):
     http = fake_stream(total=64 * 1024, content_length=60 * 1024 * 1024)
     with pytest.raises(UpdateError):
-        download("u", tmp_path / "d.zip", http, max_bytes=50 * 1024 * 1024)
+        download("https://u", tmp_path / "d.zip", http, max_bytes=50 * 1024 * 1024)
     assert not (tmp_path / "d.zip").exists() and not list(tmp_path.glob("*.part"))
 
 
 def test_download_over_cap_is_removed(tmp_path):
     with pytest.raises(UpdateError):
-        download("u", tmp_path / "d.zip", fake_stream(60 * 1024 * 1024), max_bytes=50 * 1024 * 1024)
+        download("https://u", tmp_path / "d.zip", fake_stream(60 * 1024 * 1024), max_bytes=50 * 1024 * 1024)
     assert not (tmp_path / "d.zip").exists() and not list(tmp_path.glob("*.part"))
 
 
 def test_download_connection_drop_is_removed(tmp_path):
     with pytest.raises(UpdateError):
-        download("u", tmp_path / "d.zip", fake_stream(raise_after=3))
+        download("https://u", tmp_path / "d.zip", fake_stream(raise_after=3))
     assert not (tmp_path / "d.zip").exists() and not list(tmp_path.glob("*.part"))

@@ -36,6 +36,11 @@ class UpdateError(Exception):
     pass
 
 
+def _https(url) -> str | None:
+    """url when it is an https:// URL, else None. Update downloads never use plain http."""
+    return url if isinstance(url, str) and url.lower().startswith("https://") else None
+
+
 def parse_version(tag: str) -> tuple[int, int, int] | None:
     m = _TAG.match((tag or "").strip())
     if not m:
@@ -63,7 +68,7 @@ def release_info(rel: dict) -> dict | None:
     notes, required = _split_notes(rel.get("body"))
     version = "%d.%d.%d" % v
     return {"version": version, "tag": tag, "notes": notes, "required": required,
-            "zipball_url": rel.get("zipball_url"), "html_url": rel.get("html_url"),
+            "zipball_url": _https(rel.get("zipball_url")), "html_url": rel.get("html_url"),
             "sig_url": _sig_url(rel.get("assets"), version)}
 
 
@@ -71,8 +76,7 @@ def _sig_url(assets, version: str) -> str | None:
     """Download URL of the release asset aar-<version>.sig, or None."""
     for a in assets if isinstance(assets, list) else []:
         if isinstance(a, dict) and a.get("name") == f"aar-{version}.sig":
-            url = a.get("browser_download_url")
-            return url if isinstance(url, str) and url else None
+            return _https(a.get("browser_download_url"))
     return None
 
 
@@ -235,9 +239,14 @@ def download(url: str, dest: Path, http, max_bytes: int = 50 * 1024 * 1024, time
     dest = Path(dest)
     part = dest.with_suffix(".part")
     dest.parent.mkdir(parents=True, exist_ok=True)
+    if not _https(url):
+        raise UpdateError("download refused: the update URL is not https")
     resp = None
     try:
         resp = http.get(url, timeout=timeout_s, headers={"User-Agent": "iracing-aar"}, stream=True)
+        final = getattr(resp, "url", None)
+        if isinstance(final, str) and not _https(final):
+            raise UpdateError("download refused: redirected to a URL that is not https")
         if resp.status_code != 200:
             raise UpdateError(f"download failed: GitHub returned HTTP {resp.status_code}")
         declared = _num(resp.headers.get("Content-Length"))
@@ -303,11 +312,14 @@ def stage(zip_path: Path, staged_dir: Path, expected_version: str, signature: by
 def fetch_signature(url: str | None, http, public_key_hex: str | None) -> bytes:
     """Download the release's .sig asset (hex, at most MAX_SIG_BYTES) before any zip download.
     No key, no asset or a file that is not a signature raise UpdateError(NOT_SIGNED)."""
-    if not _key_bytes(public_key_hex) or not url:
+    if not _key_bytes(public_key_hex) or not _https(url):
         raise UpdateError(NOT_SIGNED)
     resp = None
     try:
         resp = http.get(url, timeout=TIMEOUT_S, headers={"User-Agent": "iracing-aar"}, stream=True)
+        final = getattr(resp, "url", None)
+        if isinstance(final, str) and not _https(final):
+            raise UpdateError(NOT_SIGNED)
         if resp.status_code != 200:
             raise UpdateError(f"signature download failed: GitHub returned HTTP {resp.status_code}")
         data = b""

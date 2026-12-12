@@ -464,3 +464,30 @@ def test_stage_rejects_colon_in_path(tmp_path, member):
     with pytest.raises(UpdateError, match="unsafe path"):
         stage(z, tmp_path / "staged", "2.2.0", signature=b"\0" * 64, public_key_hex=TEST_PUB_HEX)
     assert not (tmp_path / "staged").exists()
+
+
+def test_update_urls_must_be_https(tmp_path):
+    from tests.test_w16_updater_stage import FakeHttp as StreamHttp, FakeResp as StreamResp, fake_stream
+    rel = {"tag_name": "v2.2.0", "body": "x", "zipball_url": "http://api.github.com/z", "html_url": "h",
+           "assets": [{"name": "aar-2.2.0.sig", "browser_download_url": "http://a/sig"}]}
+    info = updater.release_info(rel)
+    assert info["zipball_url"] is None and info["sig_url"] is None
+    ok = updater.release_info(dict(rel, zipball_url="https://api.github.com/z",
+                                   assets=[{"name": "aar-2.2.0.sig", "browser_download_url": "https://a/sig"}]))
+    assert ok["zipball_url"] == "https://api.github.com/z" and ok["sig_url"] == "https://a/sig"
+
+    http = StreamHttp(StreamResp(200, {}, [signing.sign(TEST_SEED, b"m").hex().encode()]))
+    with pytest.raises(UpdateError, match="not signed"):
+        updater.fetch_signature("http://a/sig", http, TEST_PUB_HEX)
+    assert http.calls == []
+
+    plain = fake_stream(total=64 * 1024)
+    with pytest.raises(UpdateError, match="https"):
+        updater.download("http://u/zip", tmp_path / "d.zip", plain)
+    assert plain.calls == [] and not (tmp_path / "d.zip").exists()
+
+    redirected = fake_stream(total=64 * 1024)
+    redirected.resp.url = "http://evil/zip"                   # https request redirected to plain http
+    with pytest.raises(UpdateError, match="https"):
+        updater.download("https://u/zip", tmp_path / "d.zip", redirected)
+    assert not (tmp_path / "d.zip").exists() and not list(tmp_path.glob("*.part"))
