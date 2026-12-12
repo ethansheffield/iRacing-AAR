@@ -14,6 +14,13 @@ def _tip(**kw):
     return t
 
 
+def chk_line_no_gain(chk, outcome):
+    assert chk["outcome"] == outcome, chk
+    assert "gained" not in chk["line"] and " s a lap" not in chk["line"], chk["line"]
+    assert "reference changed, time gain not compared" in chk["line"], chk["line"]
+    return True
+
+
 def test_check_tip_reference_changed_judges_on_progress_only():
     cond = dict(OWN, ref_id="ibt-NEWPB")
     # the issue repro: target hit, loss now 0.25 s against a faster new PB; must not be retired
@@ -22,6 +29,9 @@ def test_check_tip_reference_changed_judges_on_progress_only():
     # a slower new reference (loss dropped a lot) does not pass a tip that barely moved
     chk = tips.check_tip(_tip(), _now(101.0, 0.0), [], cond, old_value=100.0)
     assert chk["outcome"] == "not_yet"
+    # no seconds figure from a loss measured against the old reference
+    assert chk_line_no_gain(tips.check_tip(_tip(), _now(110.0, 0.0), [], cond, old_value=100.0), "done")
+    assert chk_line_no_gain(tips.check_tip(_tip(), _now(104.0, 0.0), [], cond, old_value=100.0), "moving")
     # same reference: the loss gate still retires a tip that moved without gaining
     chk = tips.check_tip(_tip(), _now(110.0, 0.25), [], dict(OWN, ref_id="ibt-OLDPB"), old_value=100.0)
     assert chk["outcome"] == "retired"

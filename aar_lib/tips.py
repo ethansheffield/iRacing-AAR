@@ -174,6 +174,11 @@ FOLLOW = {
               "Keep going.",
     "not_yet": "Last time: {short}. It hasn't moved yet, so it's still the one thing to work on.",
     "retired": "Last time: {short}. You tried it and it didn't gain time here, so that tip is retired.",
+    # the reference lap changed since the tip: the stored loss was against the old one, so no seconds figure (#3)
+    "done_ref": "Last time: {short}. You hit the target (reference changed, time gain not compared). "
+                "Keep doing it.",
+    "moving_ref": "Last time: {short}. This session you moved {moved} toward the target (reference changed, time "
+                  "gain not compared). Keep going.",
     "not_judged": "Last time: {short}. This session can't judge it ({why}), so the tip stays open.",
 }
 # Why a follow-through check is not judged (the tip stays open and is carried to the next session)
@@ -1211,9 +1216,11 @@ def check_tip(tip: dict, summary: dict, coach_cands: list[dict] | None, cond: di
     if moved and not ref_changed and gained is not None and gained < LOSS_DROP_S:
         return dict(base, outcome="retired", status="retired", line=fill(FOLLOW["retired"], data))
     if within or progress >= DONE_PROGRESS:
-        return dict(base, outcome="done", status="done", line=fill(FOLLOW["done"], data))
+        return dict(base, outcome="done", status="done",
+                    line=fill(FOLLOW["done_ref" if ref_changed else "done"], data))
     if progress >= MOVING_PROGRESS:
-        return dict(base, outcome="moving", status="moving", repeat=True, line=fill(FOLLOW["moving"], data))
+        return dict(base, outcome="moving", status="moving", repeat=True,
+                    line=fill(FOLLOW["moving_ref" if ref_changed else "moving"], data))
     return dict(base, outcome="not_yet", status="open", repeat=True, line=fill(FOLLOW["not_yet"], data))
 
 
