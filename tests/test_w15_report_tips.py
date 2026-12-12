@@ -52,7 +52,7 @@ def _panel(html):
 
 
 def test_version_is_14():
-    assert report.REPORT_VERSION == 14
+    assert report.REPORT_VERSION == 15
 
 
 def test_report_renders_tips_cards_follow_through_note_and_panel(tmp_path):
