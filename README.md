@@ -38,6 +38,7 @@ coaching tips led by the one fix for your next session.
 | 24. Auto updater (GitHub release check, banner, one click update with database and app backup, rollback, required releases) | `docs/superpowers/plans/2026-12-12-auto-update.md` | Built, awaiting your check. `aar_lib/updater.py`, `aar_lib/update_helper.py`, banner in `app.html`, doctor check `Updates`, settings `UPDATE_CHECK` and `UPDATE_REPO`. Whole branch review fixes done (stale watch.lock no longer blocks an install, second instance skips the launch install, one launch install attempt per version, rollback recovery self heals, required releases not downloaded on dev copies or off Windows, absolute helper paths). pytest 420 passed, 1 skipped. Needs a check on Windows: the update helper's process wait and locked-file handling, and the banner by eye |
 | 25. Second launch while the app runs opened a dead window ("127.0.0.1 refused to connect") | `tests/test_w17_second_launch.py` | Done. The running copy writes its address to `app.url` in the data folder; opening the shortcut again shows that copy's window instead of starting a second app. If the running copy is older and wrote no address, a Windows notification says it is already running. pytest 430 passed, 1 skipped (10 new). Needs a check on Windows: open the shortcut twice |
 | 26. Issue backlog Batch 1: 33 audit issues in six lanes (tips and coach #3 #10 #13 #16 #17 #18; .ibt import #5 #6 #7 #11 #12 #20 #23 #24; pipeline and DB safety #8 #27 #28 #29 #30; watcher and sync #4 #9 #26; report text and small fixes #14 #15 #19 #21 #22 #34 #35; signed updates #31 #33) plus #37 | `docs/superpowers/plans/2026-12-12-issue-batch-1.md`, `tests/test_w18_*.py` | Done, merged. Each fix has a test that failed first; every lane had its own review and fixes. Report v15. Database backed up to `data/backups` before any schema change. Updates now need a signed release: until you make a key and paste it into `RELEASE_PUBLIC_KEY_HEX` (see Publishing a release) every update is refused and doctor warns. Requirements pinned with ==. Summary version 3: .ibt files are read again so the pit, split session and SessionTime fixes reach old sessions (recent days on their own, older ones with Update old sessions or `aar.py reimport`); deleted .ibt files keep their older summary. Merged to main 2026-12-12. pytest 574 passed, 1 skipped. Checked on Windows 2026-12-12: pytest passes, doctor 12 pass, 3 warn, 0 fail (Updates WARN expected until a release key is set); re-read of old .ibt files in progress |
+| 27. One command release (`tools/release.py X.Y.Z`: checks, tests, notes, commit, tag, push, signed draft, publish on y, resumes after a failure) and GitHub Actions tests | `tools/release.py`, `tests/test_release.py`, `.github/workflows/tests.yml` | Built, awaiting your check. New setting `GITHUB_RELEASE_TOKEN` in config.example.py; see Publishing a release for the one time setup. Every git and GitHub call is faked in the tests; the command has not run against GitHub yet. Actions run pytest on Linux (Python 3.13) for every push and pull request, plus Windows for `v*` tags |
 
 Run order and parallelism: see `workers/README.md`.
 
@@ -109,22 +110,79 @@ coaching lines (numbers are validated against the computed evidence; it falls ba
 
 ## Publishing a release
 
-You run these yourself. Every release needs a signature file uploaded with it: the app only installs updates
-signed with your release key, and refuses anything else with "This update is not signed, so it was not installed."
+Every release needs a signature file uploaded with it: the app only installs updates signed with your release key,
+and refuses anything else with "This update is not signed, so it was not installed." `tools/release.py` does the
+whole release in one command, signature included. Run everything below in your git copy of the app, with its venv.
 
-One time, to make your release key (run in the app folder with its venv, e.g. `.venv\Scripts\python`):
+### One time setup
 
-1. `python tools/sign_release.py newkey`. It writes your secret key to `KEY_FILE` (set at the top of the script,
-   default `%USERPROFILE%\.aar-release-key\release.key`) and prints the public key. It refuses to overwrite an
-   existing key. Back the key file up somewhere safe and offline. Never commit it or put it in the app folder.
-   Anyone with it can push code to friends' PCs. If the key is lost or leaked, make a new one and ship it in a
-   release that every friend installs by hand (unzip, run install.bat); their apps will not take an update signed
-   with a new key, and a leaked key must never sign again.
-2. Paste the printed public key into `RELEASE_PUBLIC_KEY_HEX = "..."` near the top of `aar_lib/updater.py` and ship it
-   in the next release. Copies older than that release do not check signatures, so they install that one as before;
-   from then on every update must be signed. While the constant is empty, every update is refused.
+1. Make your release key: `.\.venv\Scripts\python.exe tools/sign_release.py newkey`. It writes your secret key to
+   `KEY_FILE` (set at the top of `tools/sign_release.py`, default `%USERPROFILE%\.aar-release-key\release.key`) and
+   prints the public key. It refuses to overwrite an existing key. Back the key file up somewhere safe and offline.
+   Never commit it or put it in the app folder. Anyone with it can push code to friends' PCs.
+   If the key is lost or leaked, make a new one and ship it in a release that every friend installs by hand (unzip, run install.bat);
+   their apps will not take an update signed with a new key, and a leaked key must never sign again.
+2. Paste the printed public key into `RELEASE_PUBLIC_KEY_HEX = "..."` near the top of `aar_lib/updater.py`, commit
+   and push it to main. It ships with the next release. Copies older than that release do not check signatures, so
+   they install that one as before; from then on every update must be signed. While the constant is empty, every
+   update is refused and the release command stops.
+3. Make a GitHub token for the release command. On GitHub: your picture, Settings, Developer settings, Personal
+   access tokens, Fine-grained tokens, Generate new token. Repository access: Only select repositories, pick
+   `iRacing-AAR`. Repository permissions: Contents, Read and write (Metadata read only is added by itself). Pick an
+   expiry you are fine renewing.
+4. Put it in your own settings file, `Documents\iRacing AAR\config.py` (not the one in the app folder):
+   `GITHUB_RELEASE_TOKEN = "github_pat_..."`. If your config.py is older and has no such line, add it. This file is
+   outside the repo and config.py is gitignored, so it is never committed. Never paste the token anywhere else. The
+   release command never prints it.
 
-Each release:
+### Each release
+
+```
+.\.venv\Scripts\python.exe tools\release.py 2.2.0
+```
+
+Use the new version number (three numbers, newer than `VERSION` in `aar_lib/version.py`). It does, in order:
+
+1. Checks: version is `X.Y.Z` and newer; you are on main; the working tree is clean; main equals origin/main after
+   `git fetch` (it stops if you are behind or diverged); your release key matches `RELEASE_PUBLIC_KEY_HEX`; the
+   token is set. Any failure stops it with a plain message and nothing changed.
+2. Sets `VERSION` in `aar_lib/version.py`, runs `pytest` and `aar.py doctor --offline`. If either fails, it puts
+   `version.py` back and stops.
+3. Opens Notepad for the release notes friends will see. Write them, save, close Notepad and press Enter in the
+   terminal. Empty notes stop the release. Then it asks `Required update? y/N`.
+4. Commits `aar_lib/version.py` as "Release vX.Y.Z", tags `vX.Y.Z`, pushes main and the tag.
+5. Creates a draft release on GitHub with your notes, downloads the tag's source zip, checks it was built from the
+   commit it just pushed, signs it and uploads `aar-X.Y.Z.sig` to the draft. The zip is deleted afterwards.
+6. Shows a summary (version, commit, required, notes, draft link) and asks `Publish now? y/N`. Only `y` publishes.
+   Anything else leaves the draft; publish it later with
+   `.\.venv\Scripts\python.exe tools\release.py 2.2.0 --publish` or by clicking Publish release on the draft.
+
+A required release (answer `y` at step 3) puts `[required]` as the first line of the notes (removed from the notes
+friends see) and signs it as required. Both are needed: the notes make the app download it right away, the
+signature makes it install without asking the next time the app opens. Use it for database format changes, Garage
+61 API changes that would waste requests, or bugs that write bad data. Not for features. Only the newest release's
+signature counts: a friend who skipped a required release is asked first about a newer one unless that one is
+signed required too, so make the next release required as well when it carries the required change.
+
+If it stops partway (network, a failed push, GitHub error), fix what it says and run the same command again. It
+finds what is already done (the release commit, the tag at that commit locally or on GitHub, the draft, an uploaded
+`.sig`) and continues from there without doing any step twice. It never moves or deletes a tag: if `vX.Y.Z` already
+points to a different commit it stops and you sort that out by hand.
+
+Settings for the command (branch, remote, timeouts) are constants at the top of `tools/release.py`. The repo comes
+from `UPDATE_REPO` in your config.py.
+
+### Tests on GitHub
+
+Every push and pull request runs `pytest` on GitHub Actions (Linux, Python 3.13), and a release tag (`v*`) also runs
+it on Windows. See the Actions tab of the repository (https://github.com/ethansheffield/iRacing-AAR/actions), or the
+check mark or cross next to a commit or tag on GitHub. The workflow is `.github/workflows/tests.yml`; it has read
+only access and no secrets, and does not run doctor (there is no iRacing folder there). The release command does
+not wait for it, so glance at the tag's run before you publish.
+
+### If the release command stops
+
+You can always finish a release by hand:
 
 1. Set `VERSION` in `aar_lib/version.py`. It must be three numbers (`X.Y.Z`, for example `1.4.0`) and exactly match the tag without the `v` (tag `v1.4.0` means `VERSION = "1.4.0"`). The updater reads the tag as `X.Y.Z` and refuses a download whose `VERSION` differs, so with a mismatch friends never get the release.
 2. Commit, tag `vX.Y.Z`, push the commit and the tag.
@@ -140,7 +198,8 @@ Each release:
 6. Drag `aar-X.Y.Z.sig` onto the draft release's assets box, then Publish. If you publish without it, friends see
    the not signed message until you upload the file and their next check (daily, or Check for updates).
 
-For a required release, make the first line of the notes exactly `[required]` (it is removed from the notes friends see) and set `REQUIRED = True` at the top of `tools/sign_release.py` before step 5 (set it back to `False` afterwards). Both are needed: the notes make the app download it right away, the signature makes it install without asking the next time the app opens. `[required]` without a required signature is only offered with Update now. Use it for database format changes, Garage 61 API changes that would waste requests, or bugs that write bad data. Not for features. Only the newest release's signature counts: a friend who skipped a required release is asked first about a newer one unless that one is signed required too, so sign the next release required as well when it carries the required change.
+For a required release by hand, make the first line of the notes exactly `[required]` and set `REQUIRED = True` at
+the top of `tools/sign_release.py` before step 5 (set it back to `False` afterwards).
 
 To pull a bad release, delete the release from GitHub; hiding it (draft or pre release) is not enough, because its `.sig` stays valid and it could be offered again. Then publish a fixed, higher version.
 
