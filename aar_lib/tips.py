@@ -475,7 +475,8 @@ def _coach_lap_flags(con, s, ref_row, summary, out, *, tracks_dir, track_length_
             if ref_events is None:
                 ref_events = st.attach_corners(st.countersteer_events(ref), rows)
             stab = {"me": st.attach_corners(st.countersteer_events(me), rows), "ref": ref_events}
-            flags = coach.corner_flags(rows) + coach.wheel_flags(me, rows) + coach.stability_flags(stab)
+            flags = coach.corner_flags(rows, same_rig=bk._same_rig(con, ref_row)) + coach.wheel_flags(me, rows) + \
+                coach.stability_flags(stab)
             out["laps"][key] = {"flags": flags, "compared": compared}
             if spans:
                 tops.append(_top_in(aligned["dist_m"], aligned["me_kph"], spans))

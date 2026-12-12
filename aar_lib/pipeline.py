@@ -290,10 +290,12 @@ def render_session(con, cfg: Cfg, sid: int, log=print) -> Path | None:
 
     coach = None
     if cfg.coach is not None and comp and labels["kind"] != "prev_best":
+        from . import braking as bk
         from . import coach as coach_mod
         coach = coach_mod.build_coach(con, s, sess, comp, trend_section, cfg.coach,
                                       ref_label=None if labels["kind"] == "g61" else labels,
-                                      blocks=labels["kind"] == "g61", min_clean_laps=cfg.min_clean_laps)
+                                      blocks=labels["kind"] == "g61", min_clean_laps=cfg.min_clean_laps,
+                                      same_rig=bk._same_rig(con, ref))
         if labels["kind"] != "g61" and ins and ins.get("focus") and not (coach.get("focus") or {}).get("targets"):
             coach["focus"] = ins["focus"] | {"title": "Next session: " + ins["focus"]["title"]}
 
@@ -570,7 +572,7 @@ def typical_lap_compare(con, cfg: Cfg, s: dict, sess: dict, best_lap: dict, log=
                          **_compare_kwargs(cfg))
     from . import coach as coach_mod
     rows = comp["sectors"]
-    flags = sorted(coach_mod.corner_flags(comp["corners"]), key=lambda f: -f.severity_s)
+    flags = sorted(coach_mod.corner_flags(comp["corners"], same_rig=True), key=lambda f: -f.severity_s)  # own laps
     notes, seen = [], set()
     for f in flags:
         if f.corner in seen or f.severity_s < 0.05:

@@ -13,7 +13,7 @@ def row(name="C1", **kw):
 
 
 def ids(rows):
-    return {f.id for f in coach.corner_flags(rows)}
+    return {f.id for f in coach.corner_flags(rows, same_rig=True)}
 
 
 def test_clean_corner_fires_nothing():
@@ -78,7 +78,7 @@ def test_pick_focus_prefers_biggest_corner_and_habit_stop():
             row("C4", brake_diff_m=-7, me_min_kph=86, ref_min_kph=97, throttle_late_m=33, time_lost_s=0.52),
             row("C5", me_peak_brake=0.87, ref_peak_brake=0.68, me_min_kph=134, ref_min_kph=167, time_lost_s=1.91,
                 me_coast_m=94, ref_coast_m=34, ref_off_track=True)]
-    focus = coach.pick_focus(coach.corner_flags(rows), set())
+    focus = coach.pick_focus(coach.corner_flags(rows, same_rig=True), set())
     assert focus["fix"]["corner"] == "C5" and focus["fix"]["flag"].id == "overbraking"
     assert focus["stop"]["flag_id"] == "overdriving_entry"
     items = coach.compose(focus)
@@ -89,14 +89,14 @@ def test_training_block_lifecycle():
     con = db.connect(":memory:")
     s = {"id": 1, "combo": "x", "started_at": "2026-12-01"}
     fix = {"flag_id": "overbraking", "corner": "C5", "evidence": {"time_lost_s": 1.9}}
-    b = coach.update_block(con, s, fix, "L1", "R")
+    b = coach.update_block(con, s, fix, "L1", "R", same_rig=True)
     assert b["session_no"] == 1
     # calling again for the same session does not advance it
-    assert coach.update_block(con, s, fix, "L1", "R")["session_no"] == 1
+    assert coach.update_block(con, s, fix, "L1", "R", same_rig=True)["session_no"] == 1
     for sid, lap, peak in ((2, "L2", 0.70), (3, "L3", 0.71)):
         con.execute("INSERT INTO lap_corners VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (lap, "R", "C5", 0.68, 0.5, 160, 167, 0, 0, peak, 0.68, 30, 30, 1))
-        coach.update_block(con, {"id": sid, "combo": "x", "started_at": f"2026-12-0{sid}"}, None, lap, "R")
+        coach.update_block(con, {"id": sid, "combo": "x", "started_at": f"2026-12-0{sid}"}, None, lap, "R", same_rig=True)
     assert con.execute("SELECT status FROM focus_blocks").fetchone()[0] == "done"
 
 
