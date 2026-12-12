@@ -627,3 +627,9 @@ def test_sign_release_signs_version_and_required_flag(tmp_path, capsys, monkeypa
     monkeypatch.setattr(sr, "REQUIRED", True)
     assert sr.main(["sign"]) == 0
     assert "required: yes" in capsys.readouterr().out.lower()
+
+
+def test_helper_success_clears_signed_required_flag(app, staged, data):
+    _write(app / ".update" / "staged.required", "1\n")
+    ok, _ = _apply(app, data)
+    assert ok is True and not (app / ".update" / "staged.required").exists()
