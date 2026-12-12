@@ -130,6 +130,15 @@ def laps_from_file(path: str | Path) -> FileLaps:
 def _laps_from_ibt(t: ibt_mod.IBT, path: str | Path) -> FileLaps:
     meta = file_meta(t)
     fallback = "file-" + hashlib.sha1(Path(path).name.encode()).hexdigest()[:10]
+    stamp = None
+    if meta["start"] is None:
+        # no start time (zeroed header): the file time, taken now and kept in the summary, names the export,
+        # so the name stays the same after the file is deleted
+        try:
+            stamp = datetime.fromtimestamp(Path(path).stat().st_mtime, tz=timezone.utc).strftime("%Y-%m-%d-%H-%M-%S")
+        except OSError:
+            stamp = None
+        meta["export_stamp"] = stamp
     out = FileLaps(str(path), meta["session_key"] or fallback, meta)
     try:                                       # variable table and YAML only; a failed probe never stops the import
         from . import channels
@@ -157,6 +166,8 @@ def _laps_from_ibt(t: ibt_mod.IBT, path: str | Path) -> FileLaps:
             seg = out
         else:
             m = file_meta(t, int(sn[lo]))
+            if stamp is not None:
+                m["export_stamp"] = stamp
             seg = FileLaps(str(path), m["session_key"] or f"{fallback}-{int(sn[lo])}", m)
             out.segments.append(seg)
         seg.laps = _segment_laps(ch, lo, hi, seg.meta, elapsed)
@@ -302,9 +313,12 @@ def start_sort_key(f: FileLaps) -> tuple:
 
 
 def _export_stamp(files: list[FileLaps]) -> str:
-    """Timestamp for the export filename: the first file's start, else its file time (UTC), so the name
-    always parses. A file that is gone falls back to the epoch."""
+    """Timestamp for the export filename: the first file's start, else its file time (UTC) as stored when it
+    was first read, else its file time now, so the name always parses. A file that is gone falls back to the
+    epoch."""
     start = files[0].meta.get("start")
+    if start is None and files[0].meta.get("export_stamp"):
+        return files[0].meta["export_stamp"]
     if start is None:
         try:
             start = datetime.fromtimestamp(Path(files[0].path).stat().st_mtime, tz=timezone.utc)

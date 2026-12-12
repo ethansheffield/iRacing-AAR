@@ -416,3 +416,30 @@ def test_pit_road_flicker_is_not_a_pit_lap(tmp_path):
     write_ibt(p, rows)
     by = {l["lap"]: l for l in ibt_import.laps_from_file(p).laps}
     assert by[2]["pit_in"] is False
+
+
+def _no_start(path):
+    import struct
+    b = bytearray(path.read_bytes())
+    struct.pack_into("<q", b, 112, 0)                  # zeroed disk header: no start time
+    path.write_bytes(bytes(b))
+
+
+def test_export_name_stable_after_file_without_start_is_deleted(tmp_path):
+    tel = _tel(tmp_path)
+    p, q = tel / "a.ibt", tel / "b.ibt"
+    write_ibt(p, session_rows((40.0, 38.0)))
+    write_ibt(q, session_rows((39.0,)))
+    _no_start(p)
+    _no_start(q)
+    _old(p, 7200)
+    con = db.connect(":memory:")
+    inbox = tmp_path / "in"
+    ibt_sync.import_files(con, [p], inbox_dir=str(inbox), driver_name="Me", log=_quiet)
+    first = next(x.name for x in inbox.iterdir() if "Export" in x.name)
+    for x in inbox.iterdir():
+        x.unlink()
+    p.unlink()
+    ibt_sync.import_files(con, [q], inbox_dir=str(inbox), driver_name="Me", log=_quiet)
+    again = next(x.name for x in inbox.iterdir() if "Export" in x.name)
+    assert again == first
