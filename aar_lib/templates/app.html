@@ -66,8 +66,11 @@ th{font-weight:500;color:var(--sub);font-size:13px;text-align:left;padding:0 8px
 td{padding:8px;border-bottom:1px solid #161B22}
 th.r,td.r{text-align:right}
 th .info{vertical-align:-2px}
-#sessTable{width:auto;min-width:min(100%,720px);max-width:min(100%,1180px)}
+/* library fills the panel; Car and Track take the spare width, the other columns shrink to their content so the numbers stay together */
+#sessTable{width:100%}
 #sessTable td{white-space:nowrap}#sessTable td.wrap{white-space:normal;min-width:140px}
+#sessTable th,#sessTable td{width:1%}#sessTable th.grow,#sessTable td.wrap,#sessTable tr.day td{width:auto}
+#v-sessions .filters select{flex:1 1 180px;max-width:360px}
 .spark text{font:13px var(--mono)}
 tr.click{cursor:pointer}tr.click:hover td{background:var(--panel2)}
 tr.day td{color:var(--sub);font-size:13px;padding:14px 8px 6px;border-bottom:1px solid var(--border);font-weight:500}
@@ -141,7 +144,7 @@ tr.det td{background:#0A0D11;padding:12px 16px}
         <select id="fType" aria-label="Filter by session type"></select>
         <span class="count" id="sCount"></span>
       </div>
-      <table id="sessTable"><thead><tr><th>Time</th><th class="cCar">Car</th><th>Track</th><th>Type</th><th class="r">Laps</th><th class="r">Best</th><th class="r">vs PB <span class="info" tabindex="0" data-g="vs_pb">i</span></th><th class="r">σ <span class="info" tabindex="0" data-g="sigma">i</span></th><th class="r">Track °C <span class="info" tabindex="0" data-g="temp">i</span></th></tr></thead><tbody id="sessions"></tbody></table>
+      <table id="sessTable"><thead><tr><th>Time</th><th class="cCar grow">Car</th><th class="grow">Track</th><th>Type</th><th class="r">Laps</th><th class="r">Best</th><th class="r">vs PB <span class="info" tabindex="0" data-g="vs_pb">i</span></th><th class="r">σ <span class="info" tabindex="0" data-g="sigma">i</span></th><th class="r">Track °C <span class="info" tabindex="0" data-g="temp">i</span></th></tr></thead><tbody id="sessions"></tbody></table>
       <p class="muted" id="empty" style="display:none">No sessions yet. Drive, leave the session, and it shows up here. Sessions from the last few days load automatically; older ones load from Telemetry import.</p>
       <div id="older" style="display:none;margin:12px 0 2px"><button class="btn" id="olderShow" onclick="toggleOlder()"></button></div>
       </section>
