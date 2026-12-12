@@ -283,7 +283,7 @@ class Core:
         wcfg = WatchCfg(sync_delay_s=s["SYNC_DELAY_AFTER_SESSION_S"] if s.get("G61_SYNC_OWN_SESSIONS") else 25,
                         retry_minutes=s["SYNC_RETRY_MINUTES"], poll_minutes=s["POLL_MINUTES"], auto_open=False,
                         lock_file=s["LOCK_FILE"], stop_file=s["STOP_FILE"],
-                        g61_sync=bool(s.get("G61_SYNC_OWN_SESSIONS")))
+                        g61_sync=bool(s.get("G61_TOKEN") and s.get("G61_SYNC_OWN_SESSIONS")))
         try:
             run_watch(wcfg, do_sync=self.sync_fn, do_run=self.run_pipeline, inbox_dir=s["INBOX_DIR"],
                       log=self.log, stop_event=self.stop, sync_now=self.sync_now, on_state=self.on_state)
