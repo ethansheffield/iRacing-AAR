@@ -149,3 +149,63 @@ def test_foreign_keys_survive_rewrite(tmp_path):
     check("o/r", "2.0.0", p, fake_http(latest="latest.json"), now=1000.0 + 48 * 3600)
     data = json.loads(p.read_text())
     assert data["last_result"] == {"ok": True} and data["latest"] == "2.2.0"
+
+
+class ListFails(FakeHttp):
+    def __init__(self, status=None, exc=None, headers=None):
+        super().__init__(latest="latest.json", lst="list.json")
+        self.list_status, self.exc, self.list_headers = status, exc, headers
+
+    def get(self, url, timeout=None, headers=None, stream=False):
+        if "/releases?" in url:
+            self.calls.append(url)
+            if self.exc:
+                raise self.exc
+            return FakeResp(self.list_status, [], self.list_headers)
+        return super().get(url, timeout, headers, stream)
+
+
+def test_list_call_rate_limited_is_an_error_not_quiet(tmp_path):
+    p = tmp_path / "u.json"
+    st = check("o/r", "2.0.0", p, ListFails(429, headers={"Retry-After": "60"}), now=100.0)
+    assert st["error"] and st["retry_at"] == 160.0
+    assert st["newer"] is False and st["required"] is False
+    http = fake_http(latest="latest.json")
+    check("o/r", "2.0.0", p, http, now=130.0)
+    assert http.calls == []  # retry_at blocks the call
+    check("o/r", "2.0.0", p, http, now=200.0)
+    assert http.calls  # not cached as quiet
+
+
+def test_list_call_http_error_is_an_error(tmp_path):
+    st = check("o/r", "2.0.0", tmp_path / "u.json", ListFails(500), now=1.0)
+    assert st["error"] == "GitHub returned HTTP 500" and st["newer"] is False
+
+
+def test_list_call_exception_shows_no_partial_result(tmp_path):
+    p = tmp_path / "u.json"
+    st = check("o/r", "2.0.0", p, ListFails(exc=OSError("down")), now=1.0)
+    assert st["error"] and st["newer"] is False and st["required"] is False
+    assert json.loads(p.read_text())["newer"] is False
+
+
+def test_failure_keeps_last_good_fields(tmp_path):
+    p = tmp_path / "u.json"
+    check("o/r", "2.0.0", p, fake_http(latest="latest.json", lst="list.json"), now=1.0)
+    st = check("o/r", "2.0.0", p, fake_http(status=500), now=1.0 + 48 * 3600)
+    assert st["error"] and st["newer"] and st["latest"] == "2.2.0" and st["required"]
+    assert st["checked_at"] == 1.0 + 48 * 3600
+    st = check("o/r", "2.0.0", p, ListFails(exc=OSError("x")), now=1.0 + 96 * 3600)
+    assert st["newer"] and st["latest"] == "2.2.0"
+
+
+def test_failure_ignores_good_fields_for_other_current(tmp_path):
+    p = tmp_path / "u.json"
+    check("o/r", "2.0.0", p, fake_http(latest="latest.json"), now=1.0)
+    st = check("o/r", "2.1.0", p, fake_http(status=500), now=2.0)
+    assert st["newer"] is False and st["latest"] is None
+
+
+def test_rate_limit_without_headers_waits_an_hour(tmp_path):
+    st = check("o/r", "2.0.0", tmp_path / "u.json", fake_http(status=403), now=100.0)
+    assert st["retry_at"] == 3700.0

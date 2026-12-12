@@ -13,6 +13,8 @@ CHECK_INTERVAL_S = 24 * 3600
 TIMEOUT_S = 60
 API = "https://api.github.com/repos/{repo}"
 MARKER = "[required]"
+DEFAULT_RETRY_S = 3600
+GOOD_KEYS = ("latest", "newer", "required", "notes", "zipball_url", "html_url")
 QUIET_ERRORS = (None, "no public release found")
 _TAG = re.compile(r"^v?(\d+)\.(\d+)(?:\.(\d+))?$")
 STATE_KEYS = ("current", "latest", "newer", "required", "notes", "zipball_url", "html_url",
@@ -79,11 +81,26 @@ def _state_of(cache: dict) -> dict:
     return {k: cache.get(k) for k in STATE_KEYS}
 
 
-def _retry_at(headers, now: float) -> float | None:
+def _retry_at(headers, now: float) -> float:
     ra = _num(headers.get("Retry-After"))
     if ra is not None:
         return now + ra
-    return _num(headers.get("X-RateLimit-Reset"))
+    reset = _num(headers.get("X-RateLimit-Reset"))
+    return reset if reset is not None else now + DEFAULT_RETRY_S
+
+
+class _Failed(Exception):
+    def __init__(self, error: str, retry_at: float | None = None):
+        super().__init__(error)
+        self.error = error
+        self.retry_at = retry_at
+
+
+def _raise_for(resp, now: float):
+    status = resp.status_code
+    if status in (403, 429):
+        raise _Failed("rate limited by GitHub", _retry_at(resp.headers, now))
+    raise _Failed(f"GitHub returned HTTP {status}")
 
 
 def _empty(current: str, now: float) -> dict:
@@ -106,21 +123,12 @@ def check(repo: str, current: str, cache_path: Path, http, now: float, force: bo
             and 0 <= now - checked < CHECK_INTERVAL_S and cache.get("error") in QUIET_ERRORS):
         return _state_of(cache)
 
-    state = _empty(current, now)
     try:
-        resp = _get(http, API.format(repo=repo) + "/releases/latest", current)
-        status = resp.status_code
-        if status == 404:
-            state["error"] = "no public release found"
-        elif status in (403, 429):
-            state["error"] = "rate limited by GitHub"
-            state["retry_at"] = _retry_at(resp.headers, now)
-        elif status != 200:
-            state["error"] = f"GitHub returned HTTP {status}"
-        else:
-            _fill(state, repo, current, resp.json(), http)
+        state = _fetch(repo, current, http, now)
+    except _Failed as f:
+        state = _failure(cache, current, now, f.error, f.retry_at)
     except Exception as e:  # network, bad JSON: never crash the app
-        state["error"] = f"could not check for updates ({type(e).__name__})"
+        state = _failure(cache, current, now, f"could not check for updates ({type(e).__name__})", None)
 
     merged = dict(cache)
     merged.update(state)
@@ -128,7 +136,34 @@ def check(repo: str, current: str, cache_path: Path, http, now: float, force: bo
     return state
 
 
-def _fill(state: dict, repo: str, current: str, body, http) -> None:
+def _failure(cache: dict, current: str, now: float, error: str, retry_at: float | None) -> dict:
+    """A failed check keeps the last good fields (same current) and never shows a partial result."""
+    state = _empty(current, now)
+    if cache.get("current") == current:
+        for k in GOOD_KEYS:
+            if k in cache:
+                state[k] = cache[k]
+        state["newer"] = bool(state["newer"])
+        state["required"] = bool(state["required"])
+        state["notes"] = state["notes"] or ""
+    state["error"] = error
+    state["retry_at"] = retry_at
+    return state
+
+
+def _fetch(repo: str, current: str, http, now: float) -> dict:
+    state = _empty(current, now)
+    resp = _get(http, API.format(repo=repo) + "/releases/latest", current)
+    if resp.status_code == 404:
+        state["error"] = "no public release found"
+    elif resp.status_code != 200:
+        _raise_for(resp, now)
+    else:
+        _fill(state, repo, current, resp.json(), http, now)
+    return state
+
+
+def _fill(state: dict, repo: str, current: str, body, http, now: float) -> None:
     latest = release_info(body)
     cur = parse_version(current)
     if latest is None:
@@ -146,7 +181,7 @@ def _fill(state: dict, repo: str, current: str, body, http) -> None:
         return
     resp = _get(http, API.format(repo=repo) + "/releases?per_page=20", current)
     if resp.status_code != 200:
-        return
+        _raise_for(resp, now)
     for rel in resp.json() or []:
         if not isinstance(rel, dict) or rel.get("draft") or rel.get("prerelease"):
             continue
