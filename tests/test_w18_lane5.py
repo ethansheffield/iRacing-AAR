@@ -18,3 +18,23 @@ def test_peak_target_rounds_down():
     assert techniques._peak_target(90, 90) == 90
 
 
+
+# ---- #19
+
+def _curb_text():
+    item = techniques.LIBRARY["ref_curb_use"]
+    return " ".join([item["why"], *item["steps"]])
+
+
+def test_technique_text_own_pb_reference():
+    text = _curb_text()
+    assert not re.search(r"\bhis\b|\bhe\b|\bhim\b", text, re.I)
+    assert "ghost lap (Garage 61" not in text
+
+
+def test_technique_text_g61_reference_neutral():
+    text = _curb_text()
+    assert not re.search(r"\b(his|he|him|she|her)\b", text, re.I)
+    assert "Load the reference lap's ghost in Garage 61" in text
+
+

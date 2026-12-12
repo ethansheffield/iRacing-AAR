@@ -75,10 +75,10 @@ LIBRARY = {
         "targets": lambda e: [f"Full throttle about {max(e['throttle_late_m'] // 2, 5)}m sooner than now"],
     },
     "ref_curb_use": {
-        "why": "The reference goes over the curbs or uses track limits here, so part of his speed is line, not braking.",
+        "why": "The reference goes over the curbs or uses track limits here, so part of its speed is line, not braking.",
         "steps": [
-            "Load his ghost (Garage 61 ghost lap) and follow it through this corner only, at your own pace.",
-            "Copy the line first: where he turns in, which curbs he uses.",
+            "Load the reference lap's ghost in Garage 61 and follow it through this corner only, at your own pace.",
+            "Copy the line first: where the reference turns in and which curbs it uses.",
             "Only then work on braking with the drills above.",
         ],
         "targets": lambda e: ["Match the reference line through this corner before changing braking"],
