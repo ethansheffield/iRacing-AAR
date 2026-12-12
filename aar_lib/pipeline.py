@@ -454,9 +454,17 @@ def _ibt_paths_for(con, export_file: str) -> list[str]:
     if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ibt_files'").fetchone():
         return []
     tag = Path(export_file).stem.rsplit(" - ", 1)[-1]
-    rows = con.execute("SELECT path, session_key, laps FROM ibt_files WHERE session_key IS NOT NULL "
-                       "ORDER BY (COALESCE(laps, 0) > 0) DESC, name").fetchall()
-    return [r["path"] for r in rows if hashlib.sha1(r["session_key"].encode()).hexdigest()[:10] == tag]
+    sql = "SELECT path, session_key, laps, name FROM ibt_files WHERE session_key IS NOT NULL"
+    if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ibt_segments'").fetchone():
+        # later sessions of a file that ran on across a session change
+        sql += (" UNION ALL SELECT s.path, s.session_key, s.laps, f.name FROM ibt_segments s "
+                "LEFT JOIN ibt_files f ON f.path = s.path")
+    rows = con.execute(f"SELECT * FROM ({sql}) ORDER BY (COALESCE(laps, 0) > 0) DESC, name").fetchall()
+    out: list[str] = []
+    for r in rows:
+        if hashlib.sha1(r["session_key"].encode()).hexdigest()[:10] == tag and r["path"] not in out:
+            out.append(r["path"])
+    return out
 
 
 def ensure_session_meta(con, s: dict, log=print) -> dict | None:

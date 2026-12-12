@@ -312,3 +312,16 @@ def test_out_lap_is_not_also_a_pit_lap(tmp_path):
     write_ibt(p, rows)
     lap1 = ibt_import.laps_from_file(p).laps[0]
     assert lap1["pit_out"] is True and lap1["pit_in"] is False
+
+
+def test_ibt_paths_for_finds_file_of_later_segment(tmp_path):
+    tel = _tel(tmp_path)
+    p = tel / "x.ibt"
+    _practice_then_race(p)
+    con = db.connect(":memory:")
+    inbox = tmp_path / "in"
+    ibt_sync.import_files(con, [p], inbox_dir=str(inbox), driver_name="Me", log=_quiet)
+    race = next(x for x in inbox.iterdir() if "Export" in x.name and "Race" in x.name)
+    prac = next(x for x in inbox.iterdir() if "Export" in x.name and "Practice" in x.name)
+    assert pipeline._ibt_paths_for(con, race.name) == [str(p)]
+    assert pipeline._ibt_paths_for(con, prac.name) == [str(p)]
