@@ -38,7 +38,7 @@ def run(cfg: dict, online: bool = True) -> list[tuple[str, str, str]]:
 
     def packages():
         missing = []
-        for mod in ("pandas", "numpy", "scipy", "jinja2", "requests"):
+        for mod in ("pandas", "numpy", "scipy", "jinja2", "requests", "yaml"):
             try:
                 importlib.import_module(mod)
             except ImportError:
