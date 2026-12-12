@@ -243,3 +243,37 @@ def test_coach_overbraking_kept_for_own_garage61_lap():
     why = {c["id"]: c.get("why") for c in _pick(s, cands, cond=dict(G61, ref_kind=other["ref_kind"]))["candidates"]}
     assert why.get("coach:overbraking") == tips.COACH_PEDAL_SKIP
 
+
+
+def test_migration_ignores_a_column_another_connection_added(tmp_path):
+    path = tmp_path / "race.db"
+    old = sqlite3.connect(path)
+    old.execute(OLD_LAP_CORNERS)
+    old.commit()
+    con = db.connect(path)
+    # another connection read the old columns, then this one added them: the ALTERs must not raise
+    stale = sqlite3.connect(path)
+    stale.row_factory = sqlite3.Row
+
+    class Stale:
+        """A connection whose PRAGMA table_info still shows the columns from before the other process migrated."""
+        def __init__(self, c):
+            self.c = c
+
+        def execute(self, sql, *a):
+            if sql.startswith("PRAGMA table_info(lap_corners)"):
+                return iter([(0, n) for n in ("lap_id", "ref_lap_id", "corner_name")])
+            if sql.startswith("PRAGMA table_info(sessions)"):
+                return iter([(0, "id")])
+            if sql.startswith("PRAGMA table_info(tips)"):
+                return iter([(0, "id")])
+            return self.c.execute(sql, *a)
+
+        def __getattr__(self, n):
+            return getattr(self.c, n)
+
+    db._init_schema(Stale(stale))                         # would raise "duplicate column name" before the fix
+    db._init_schema(Stale(stale))
+    assert {"apex_gear", "ref_apex_gear"} <= {r[1] for r in stale.execute("PRAGMA table_info(lap_corners)")}
+    con.close()
+    stale.close()

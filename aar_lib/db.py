@@ -186,6 +186,15 @@ _READY: set[str] = set()          # database files whose schema is already set u
 _READY_LOCK = threading.Lock()
 
 
+def _add_column(con, sql: str) -> None:
+    """Run one ALTER TABLE ... ADD COLUMN; another process that migrated first (duplicate column) is fine."""
+    try:
+        con.execute(sql)
+    except sqlite3.OperationalError as e:
+        if "duplicate column" not in str(e).lower():
+            raise
+
+
 def _init_schema(con) -> None:
     # brake_zones holds derived data only (rebuilt from the .ibt on demand). An early version keyed zones on the
     # corner name; drop it so the table is recreated with permanent zone ids. A table missing any current column
@@ -199,15 +208,15 @@ def _init_schema(con) -> None:
         _backfill_session_ref(con)
     cols = {r[1] for r in con.execute("PRAGMA table_info(sessions)")}
     if "hidden" not in cols:
-        con.execute("ALTER TABLE sessions ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+        _add_column(con, "ALTER TABLE sessions ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
     if "source" not in cols:
-        con.execute("ALTER TABLE sessions ADD COLUMN source TEXT")
+        _add_column(con, "ALTER TABLE sessions ADD COLUMN source TEXT")
     if "direction" not in {r[1] for r in con.execute("PRAGMA table_info(tips)")}:
-        con.execute("ALTER TABLE tips ADD COLUMN direction TEXT")       # tips saved before the direction was kept
+        _add_column(con, "ALTER TABLE tips ADD COLUMN direction TEXT")       # tips saved before the direction was kept
     lc_cols = {r[1] for r in con.execute("PRAGMA table_info(lap_corners)")}
     for col in ("apex_gear", "ref_apex_gear"):                         # #18: rows saved before keep NULL (unknown)
         if col not in lc_cols:
-            con.execute(f"ALTER TABLE lap_corners ADD COLUMN {col} INTEGER")
+            _add_column(con, f"ALTER TABLE lap_corners ADD COLUMN {col} INTEGER")
     row = con.execute("SELECT MAX(version) FROM schema_version").fetchone()
     if row[0] is None:
         con.execute("INSERT INTO schema_version VALUES (?)", (SCHEMA_VERSION,))
