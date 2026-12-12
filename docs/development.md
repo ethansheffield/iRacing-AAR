@@ -41,7 +41,7 @@ Run order and parallelism: see `workers/README.md`.
 
 ## Stack
 
-- Python 3.11+, pandas, numpy, scipy, jinja2
+- Python 3.12+ (numpy 2.5 needs it), pandas, numpy, scipy, jinja2
 - SQLite (single file at `data/aar.db`)
 - Static HTML report per session, Chart.js from CDN
 - Optional: Ollama for the written coaching lines

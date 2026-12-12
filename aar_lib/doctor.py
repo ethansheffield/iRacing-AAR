@@ -33,8 +33,8 @@ def run(cfg: dict, online: bool = True) -> list[tuple[str, str, str]]:
 
     def python_version():
         v = sys.version_info
-        ok = v >= (3, 11)
-        return ("PASS" if ok else "FAIL"), f"{v.major}.{v.minor}.{v.micro}" + ("" if ok else " (need 3.11 or newer)")
+        ok = v >= (3, 12)
+        return ("PASS" if ok else "FAIL"), f"{v.major}.{v.minor}.{v.micro}" + ("" if ok else " (need 3.12 or newer)")
     out.append(_check("Python", python_version))
 
     def packages():

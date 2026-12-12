@@ -25,3 +25,10 @@ def test_example_config_ships_no_driver_name():  # issue 36
 def test_installer_insists_on_a_driver_name():  # issue 36
     ps = (ROOT / "install.ps1").read_text(encoding="utf-8")
     assert "while (-not $driver)" in ps
+
+
+def test_python_minimum_matches_pinned_numpy():  # numpy 2.5 needs 3.12
+    ps = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    doc = (ROOT / "aar_lib" / "doctor.py").read_text(encoding="utf-8")
+    assert "sys.version_info >= (3, 12)" in ps and "(3, 11)" not in ps
+    assert "v >= (3, 12)" in doc
