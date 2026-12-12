@@ -15,6 +15,8 @@ import pytest
 
 from aar_lib import app
 from aar_lib.app import Core, apply_block_reason, helper_command, pending_required_install, start_update
+from aar_lib import signing
+from tests.test_w16_updater_stage import TEST_PUB_HEX, TEST_SEED
 
 URL_LATEST = "https://api.github.com/repos/o/r/releases/latest"
 
@@ -27,6 +29,15 @@ def zip_bytes(version: str) -> bytes:
         z.writestr("o-r-abc/aar_lib/version.py", f'VERSION = "{version}"\n')
         z.writestr("o-r-abc/requirements.txt", "requests\n")
     return buf.getvalue()
+
+
+def sig_hex(version: str, required: bool = False) -> str:
+    """Signature of zip_bytes(version)'s contents, version and required flag with the test key."""
+    files = {"aar.py": b"print('hi')\n", "aar_lib/__init__.py": b"",
+             "aar_lib/version.py": f'VERSION = "{version}"\n'.encode(), "requirements.txt": b"requests\n"}
+    import hashlib
+    lines = b"".join(k.encode() + b"\0" + hashlib.sha256(v).digest() + b"\n" for k, v in sorted(files.items()))
+    return signing.sign(TEST_SEED, signing.release_message(version, required, hashlib.sha256(lines).digest())).hex()
 
 
 class Resp:
@@ -50,8 +61,12 @@ class Resp:
 class FakeHttp:
     """Routes by URL: releases/latest, the release list, and the zipball."""
 
-    def __init__(self, latest="2.1.0", required=False, zip_status=200, on_call=None):
+    def __init__(self, latest="2.1.0", required=False, zip_status=200, on_call=None, signed=True, sig_for=None,
+                 signed_required=None):
         self.calls = []
+        self.signed_required = required if signed_required is None else signed_required
+        self.signed = signed
+        self.sig_for = sig_for or latest
         self.latest = latest
         self.required = required
         self.zip_status = zip_status
@@ -60,7 +75,9 @@ class FakeHttp:
     def release(self):
         body = ("[required]\n" if self.required else "") + "Fixes"
         return {"tag_name": f"v{self.latest}", "body": body, "zipball_url": "https://z/zip",
-                "html_url": "https://h/rel", "draft": False, "prerelease": False}
+                "html_url": "https://h/rel", "draft": False, "prerelease": False,
+                "assets": ([{"name": f"aar-{self.latest}.sig", "browser_download_url": "https://z/sig"}]
+                           if self.signed else [])}
 
     def get(self, url, timeout=None, headers=None, stream=False):
         self.calls.append(url)
@@ -70,6 +87,8 @@ class FakeHttp:
             return Resp(200, self.release())
         if "/releases?" in url:
             return Resp(200, [self.release()])
+        if url == "https://z/sig":
+            return Resp(200, data=(sig_hex(self.sig_for, self.signed_required) + "\n").encode())
         if url == "https://z/zip":
             return Resp(self.zip_status, data=zip_bytes(self.latest) if self.zip_status == 200 else b"")
         return Resp(404, {})
@@ -86,6 +105,7 @@ def make_core(tmp_path, check=True, http=None, windows=True, version="2.0.0"):
     c = Core(settings(tmp_path, check), sync_fn=lambda: None, log_file=str(tmp_path / "data" / "aar.log"),
              app_dir=tmp_path, version=version)
     c.http = http or FakeHttp()
+    c.release_key = TEST_PUB_HEX
     c.windows = windows
     c.launched = []
     c.launcher = lambda cmd, cwd: c.launched.append((cmd, cwd))
@@ -97,7 +117,11 @@ def core(tmp_path):
     return make_core(tmp_path)
 
 
-def put_staged(app_dir: Path, version: str) -> None:
+def put_staged(app_dir: Path, version: str, signed_required: bool = True) -> None:
+    """A staged release; signed_required writes the flag stage() records for a signed required release."""
+    if signed_required:
+        (app_dir / ".update").mkdir(parents=True, exist_ok=True)
+        (app_dir / ".update" / "staged.required").write_text("1\n", encoding="utf-8")
     v = app_dir / ".update" / "staged" / "aar_lib"
     v.mkdir(parents=True, exist_ok=True)
     (v / "version.py").write_text(f'VERSION = "{version}"\n', encoding="utf-8")

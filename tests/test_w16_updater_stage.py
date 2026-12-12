@@ -3,7 +3,33 @@ from pathlib import Path
 
 import pytest
 
-from aar_lib.updater import UpdateError, download, stage
+import tempfile
+
+from aar_lib import signing, updater
+from aar_lib.updater import UpdateError, download
+
+# Test release key (lane 6, #33): stage() refuses anything not signed by the key it is given.
+TEST_SEED = bytes(range(32))
+TEST_PUB_HEX = signing.public_key(TEST_SEED).hex()
+
+
+def sign_for_test(zip_path, version: str | None = None, required: bool = False) -> bytes:
+    """What tools/sign_release.py would produce for this zip (version read from the zip unless given);
+    64 zero bytes when it cannot be unpacked."""
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            top = updater.unpack(zip_path, Path(tmp) / "x")
+        except UpdateError:
+            return b"\0" * 64
+        version = version or updater.read_version(top) or "0.0.0"
+        return signing.sign(TEST_SEED, signing.release_message(version, required, signing.manifest_digest(top)))
+
+
+def stage(zip_path, staged_dir, expected_version):
+    """updater.stage with a valid signature, so these older tests keep checking what they checked."""
+    return updater.stage(zip_path, staged_dir, expected_version,
+                         signature=sign_for_test(zip_path, version=expected_version),
+                         public_key_hex=TEST_PUB_HEX)
 
 
 def make_zip(tmp_path, top="repo-abc", version="2.2.0", skip=(), extra=None, name="r.zip"):
@@ -144,32 +170,32 @@ def test_stage_rejects_bad_zip(tmp_path):
 
 def test_download_writes_file_and_no_part_left(tmp_path):
     http = fake_stream(total=3 * 64 * 1024)
-    out = download("http://u", tmp_path / "d.zip", http)
+    out = download("https://u", tmp_path / "d.zip", http)
     assert out == tmp_path / "d.zip" and out.stat().st_size == 3 * 64 * 1024
     assert not (tmp_path / "d.part").exists() and not list(tmp_path.glob("*.part"))
-    assert http.calls == [("http://u", 60, True)]
+    assert http.calls == [("https://u", 60, True)]
 
 
 def test_download_non_200_raises_with_status(tmp_path):
     with pytest.raises(UpdateError, match="404"):
-        download("u", tmp_path / "d.zip", fake_stream(status=404))
+        download("https://u", tmp_path / "d.zip", fake_stream(status=404))
     assert not (tmp_path / "d.zip").exists() and not list(tmp_path.glob("*.part"))
 
 
 def test_download_content_length_over_cap_fails_fast(tmp_path):
     http = fake_stream(total=64 * 1024, content_length=60 * 1024 * 1024)
     with pytest.raises(UpdateError):
-        download("u", tmp_path / "d.zip", http, max_bytes=50 * 1024 * 1024)
+        download("https://u", tmp_path / "d.zip", http, max_bytes=50 * 1024 * 1024)
     assert not (tmp_path / "d.zip").exists() and not list(tmp_path.glob("*.part"))
 
 
 def test_download_over_cap_is_removed(tmp_path):
     with pytest.raises(UpdateError):
-        download("u", tmp_path / "d.zip", fake_stream(60 * 1024 * 1024), max_bytes=50 * 1024 * 1024)
+        download("https://u", tmp_path / "d.zip", fake_stream(60 * 1024 * 1024), max_bytes=50 * 1024 * 1024)
     assert not (tmp_path / "d.zip").exists() and not list(tmp_path.glob("*.part"))
 
 
 def test_download_connection_drop_is_removed(tmp_path):
     with pytest.raises(UpdateError):
-        download("u", tmp_path / "d.zip", fake_stream(raise_after=3))
+        download("https://u", tmp_path / "d.zip", fake_stream(raise_after=3))
     assert not (tmp_path / "d.zip").exists() and not list(tmp_path.glob("*.part"))
