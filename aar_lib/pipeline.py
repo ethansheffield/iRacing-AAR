@@ -249,10 +249,10 @@ def _ingest_lap(con, cfg: Cfg, m: dict, touched_sessions: set, combos_with_new_r
             sid = tagged["id"]
             con.execute("UPDATE laps SET session_id=? WHERE lap_id=?", (sid, m["lap_id"]))
             con.commit()
-        if sid is None:
-            sid = db.link_lap_to_session(con, m["lap_id"], m["lap_time_s"])
-        if sid:
             db.set_session_combo(con, sid, m["car"], m["track"], m["combo"])
+        if sid is None:
+            sid = db.link_lap_to_session(con, m["lap_id"], m["lap_time_s"])   # same combo only, never renames
+        if sid:
             touched_sessions.add(sid)
         log(f"Own lap {m['lap_time_s']:.3f}s{' linked to session ' + str(sid) if sid else ' (no session match)'}")
     else:

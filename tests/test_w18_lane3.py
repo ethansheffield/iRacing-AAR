@@ -140,3 +140,68 @@ def test_pipeline_run_closes_connection_on_error(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         pipeline.run(cfg, log=quiet)
     assert opened and all(_closed(c) for c in opened)
+
+
+# ---------- #8 ----------
+
+def _stats(best):
+    return {"best_lap_s": best, "theoretical_best_s": best, "avg5_s": best, "consistency_sigma_s": 0.1,
+            "started_at": "2026-12-10T19:00:00+00:00"}
+
+
+def _own_lap(lap_id, car, track, t):
+    from aar_lib.loaders import slug
+    return {"lap_id": lap_id, "driver": "Me", "car": car, "track": track,
+            "combo": f"{slug(car)}__{slug(track)}", "lap_time_s": t}
+
+
+MAZDA, LIME = "Global Mazda MX-5 Cup", "Lime Rock Park"
+GR86, OKAYAMA = "Toyota GR86", "Okayama International Circuit"
+
+
+def test_link_lap_requires_same_combo():
+    """The issue probe: a GR86 Okayama 61.500 lap must not attach to a Mazda Lime Rock session holding 61.502."""
+    con = db.connect(":memory:")
+    from aar_lib.loaders import slug
+    mazda = _own_lap("M1", MAZDA, LIME, 61.502)
+    sid = db.upsert_session(con, export_file="mazda.csv", session_type="Practice", stats=_stats(61.502),
+                            laps=[{"run": 1, "lap": 1, "lap_time_s": 61.502}],
+                            car=MAZDA, track=LIME, combo=mazda["combo"])
+    gr = _own_lap("G1", GR86, OKAYAMA, 61.500)
+    db.upsert_lap(con, gr, is_own=True, source_file="g.csv")
+    assert db.link_lap_to_session(con, "G1", 61.500) is None
+    s = con.execute("SELECT car, track, combo FROM sessions WHERE id=?", (sid,)).fetchone()
+    assert (s["car"], s["track"], s["combo"]) == (MAZDA, LIME, f"{slug(MAZDA)}__{slug(LIME)}")
+
+    db.upsert_lap(con, mazda | {"lap_id": "M2", "lap_time_s": 61.500}, is_own=True, source_file="m.csv")
+    assert db.link_lap_to_session(con, "M2", 61.500) == sid              # same combo still links
+
+
+def test_link_lap_fills_a_session_with_no_combo_yet():
+    """A Garage 61 export carries no car or track; the first own lap that matches it names it (G61-only sessions)."""
+    con = db.connect(":memory:")
+    sid = db.upsert_session(con, export_file="g61.csv", session_type="Practice", stats=_stats(61.502),
+                            laps=[{"run": 1, "lap": 1, "lap_time_s": 61.502}])
+    db.upsert_lap(con, _own_lap("G1", GR86, OKAYAMA, 61.500), is_own=True, source_file="g.csv")
+    assert db.link_lap_to_session(con, "G1", 61.500) == sid
+    s = con.execute("SELECT car, track FROM sessions WHERE id=?", (sid,)).fetchone()
+    assert (s["car"], s["track"]) == (GR86, OKAYAMA)
+
+
+def test_pipeline_time_match_keeps_session_combo(tmp_path):
+    """Dropping an own lap CSV whose time matches another combo's session leaves that session's car and track."""
+    cfg = make_cfg(tmp_path)
+    con = db.connect(cfg.db_path)
+    mazda = _own_lap("M1", MAZDA, LIME, 61.502)
+    sid = db.upsert_session(con, export_file="mazda.csv", session_type="Practice", stats=_stats(61.502),
+                            laps=[{"run": 1, "lap": 1, "lap_time_s": 61.502}],
+                            car=MAZDA, track=LIME, combo=mazda["combo"])
+    con.close()
+    (Path(cfg.inbox_dir) / f"Garage 61 - Me - {GR86} - {OKAYAMA} - 01.01.500 - g1lap.csv").write_text("x\n")
+    pipeline.run(cfg, log=quiet)
+    con = db.connect(cfg.db_path)
+    s = con.execute("SELECT car, track FROM sessions WHERE id=?", (sid,)).fetchone()
+    lap = con.execute("SELECT session_id FROM laps WHERE lap_id='g1lap'").fetchone()
+    con.close()
+    assert (s["car"], s["track"]) == (MAZDA, LIME)
+    assert lap["session_id"] is None

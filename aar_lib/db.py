@@ -334,14 +334,23 @@ def upsert_lap(con, meta: dict, *, is_own: bool, source_file: str) -> None:
 
 
 def link_lap_to_session(con, lap_id: str, lap_time_s: float, tolerance_s: float = 0.005) -> int | None:
-    """Match an own telemetry lap to a session export row by lap time."""
-    row = con.execute("""SELECT session_id, run, lap_no FROM session_laps
-                         WHERE lap_time_s > ? AND lap_time_s < ? ORDER BY ABS(lap_time_s - ?) LIMIT 1""",
-                      (lap_time_s - tolerance_s, lap_time_s + tolerance_s, lap_time_s)).fetchone()
+    """Match an own telemetry lap to a session export row by lap time, only within the lap's own combo or a
+    session that has no combo yet (a Garage 61 export names no car or track). A session with no combo takes the
+    lap's car and track; a session with one is never renamed by a time match."""
+    lap = con.execute("SELECT car, track, combo FROM laps WHERE lap_id=?", (lap_id,)).fetchone()
+    combo = lap["combo"] if lap else None
+    row = con.execute("""SELECT sl.session_id, sl.run, sl.lap_no, s.combo FROM session_laps sl
+                         JOIN sessions s ON s.id = sl.session_id
+                         WHERE sl.lap_time_s > ? AND sl.lap_time_s < ? AND (s.combo IS NULL OR s.combo = ?)
+                         ORDER BY s.combo IS NULL, ABS(sl.lap_time_s - ?) LIMIT 1""",
+                      (lap_time_s - tolerance_s, lap_time_s + tolerance_s, combo, lap_time_s)).fetchone()
     if not row:
         return None
     con.execute("UPDATE laps SET session_id=?, run=?, lap_no=? WHERE lap_id=?",
                 (row["session_id"], row["run"], row["lap_no"], lap_id))
+    if row["combo"] is None and combo and lap["car"] and lap["track"]:
+        con.execute("UPDATE sessions SET car=?, track=?, combo=? WHERE id=? AND combo IS NULL",
+                    (lap["car"], lap["track"], combo, row["session_id"]))
     con.commit()
     return row["session_id"]
 
