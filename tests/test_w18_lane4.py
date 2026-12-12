@@ -1,5 +1,9 @@
-from aar_lib import watch
-from tests.test_w5_sync_watch import FakeIR
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from aar_lib import db, g61_api, sync, watch
+from tests.test_w5_sync_watch import FakeHTTP, FakeIR, FakeResp
 
 
 def _run(tmp_path, monkeypatch, timeline, loops, do_sync, **cfgkw):
@@ -39,3 +43,41 @@ def _no_laps_message(tmp_path, monkeypatch, g61_sync):
 def test_no_new_laps_message_without_g61(tmp_path, monkeypatch):
     assert "Garage 61" not in _no_laps_message(tmp_path, monkeypatch, False)
     assert "Garage 61 agent" in _no_laps_message(tmp_path, monkeypatch, True)
+
+
+class _EventsHTTP(FakeHTTP):
+    """/events honors the `after` parameter like the real API, so a narrower lookback hides events."""
+
+    def get(self, url, params=None, timeout=None):
+        if url.endswith("/events"):
+            self.calls.append("/events")
+            after = datetime.fromisoformat(params["after"].replace("Z", "+00:00"))
+            items = [e for e in self.events if datetime.fromisoformat(e["startedAt"]) > after]
+            return FakeResp(200, {"items": items, "total": len(items)})
+        return super().get(url, params, timeout)
+
+
+def test_partial_sync_relists_skipped_events(tmp_path, monkeypatch):
+    monkeypatch.setattr(g61_api.time, "sleep", lambda s: None)
+    base = datetime.now(timezone.utc) - timedelta(days=3)
+    events = [{"id": f"E{i:02d}", "lapCount": 1, "startedAt": (base + timedelta(minutes=i)).isoformat()}
+              for i in range(40)]
+    routes = {"/me": FakeResp(200, {"id": "me", "firstName": "E", "lastName": "S"})}
+    routes.update({f"/events/{e['id']}": FakeResp(200, {"id": e["id"], "laps": [], "sessions": []}) for e in events})
+    http = _EventsHTTP(routes)
+    http.events = events
+    monkeypatch.setattr(sync, "G61", lambda *a, **k: g61_api.G61(
+        "tok", session=http, log=lambda *x: None, max_requests=k.get("max_requests"), spend=k.get("spend")))
+    con = db.connect(":memory:")
+
+    def run(cap):
+        return sync.sync(con, token="t", inbox_dir=str(tmp_path), base_url="x", days=7, max_requests=cap,
+                         log=lambda *a: None)
+
+    with pytest.raises(g61_api.G61Error):
+        run(25)                                     # me + list + 23 events, then the cap stops it
+    assert len(http.calls) - http.calls.count("/me") - http.calls.count("/events") == 23
+    http.calls.clear()
+    run(50)
+    detail = [c for c in http.calls if c.startswith("/events/")]
+    assert detail == [f"/events/E{i:02d}" for i in range(23, 40)]       # the 17 skipped events, nothing repeated
