@@ -325,3 +325,39 @@ def test_ibt_paths_for_finds_file_of_later_segment(tmp_path):
     prac = next(x for x in inbox.iterdir() if "Export" in x.name and "Practice" in x.name)
     assert pipeline._ibt_paths_for(con, race.name) == [str(p)]
     assert pipeline._ibt_paths_for(con, prac.name) == [str(p)]
+
+
+# ---------------------------------------------------------------- review: a failed re-read keeps the good result
+
+def test_failed_reread_keeps_stored_result(tmp_path, monkeypatch):
+    import time
+    tel = _tel(tmp_path)
+    p = tel / "x.ibt"
+    _practice_then_race(p)
+    _old(p, 7200)
+    con = db.connect(":memory:")
+    inbox = tmp_path / "in"
+    ibt_sync.import_files(con, [p], inbox_dir=str(inbox), driver_name="Me", log=_quiet)
+    race = next(x for x in inbox.iterdir() if "Export" in x.name and "Race" in x.name)
+    before = dict(con.execute("SELECT session_key, laps, summary, status FROM ibt_files").fetchone())
+    segs = [tuple(r) for r in con.execute("SELECT * FROM ibt_segments")]
+    _old(p, 3600)                                         # touched by OneDrive, then locked while we read it
+    real = ibt_import.laps_from_file
+
+    def locked(path):
+        raise PermissionError("locked")
+    monkeypatch.setattr(ibt_import, "laps_from_file", locked)
+    ibt_sync.import_files(con, [p], inbox_dir=str(inbox), driver_name="Me", log=_quiet)
+    row = con.execute("SELECT session_key, laps, summary, status, last_error, tries FROM ibt_files").fetchone()
+    assert {k: row[k] for k in before} == before
+    assert "locked" in row["last_error"] and row["tries"] == 1
+    assert [tuple(r) for r in con.execute("SELECT * FROM ibt_segments")] == segs
+    assert [len(g.laps) for g in pipeline._ibt_group_for(con, race.name)] == [2]
+    later = time.time() + ibt_sync.ERROR_RETRY_S + 1
+    assert ibt_sync.pending(con, str(tmp_path / "ir"), now=later) == [p]               # retried after the backoff
+    assert ibt_sync.pending(con, str(tmp_path / "ir")) == []                           # not before
+    monkeypatch.setattr(ibt_import, "laps_from_file", real)
+    ibt_sync.import_files(con, [p], inbox_dir=str(inbox), driver_name="Me", log=_quiet)
+    row = con.execute("SELECT status, last_error, tries, summary FROM ibt_files").fetchone()
+    assert row["status"] == "ok" and row["last_error"] is None and not row["tries"] and row["summary"]
+    assert ibt_sync.pending(con, str(tmp_path / "ir"), now=later) == []

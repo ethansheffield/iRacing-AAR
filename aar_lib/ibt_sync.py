@@ -7,6 +7,7 @@ Both group files by session and write export + best-lap files into the inbox for
 """
 from __future__ import annotations
 
+import sqlite3
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,7 +18,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS car_info (car TEXT PRIMARY KEY, car_path TEXT, user_id INTEGER);
 CREATE TABLE IF NOT EXISTS ibt_files (
   path TEXT PRIMARY KEY, name TEXT, size INTEGER, mtime REAL,
-  session_key TEXT, laps INTEGER, status TEXT, error TEXT, imported_at TEXT, summary TEXT, tries INTEGER
+  session_key TEXT, laps INTEGER, status TEXT, error TEXT, imported_at TEXT, summary TEXT, tries INTEGER,
+  last_error TEXT
 );
 -- later sessions of a file that runs on across a session change (ibt_files holds the first one)
 CREATE TABLE IF NOT EXISTS ibt_segments (
@@ -32,10 +34,14 @@ ERROR_MAX_TRIES = 3       # ... up to this many reads in all; after that it is l
 def _con(con):
     con.executescript(SCHEMA)
     cols = {r[1] for r in con.execute("PRAGMA table_info(ibt_files)")}
-    if "summary" not in cols:
-        con.execute("ALTER TABLE ibt_files ADD COLUMN summary TEXT")      # older databases
-    if "tries" not in cols:
-        con.execute("ALTER TABLE ibt_files ADD COLUMN tries INTEGER")     # older databases: NULL counts as one try
+    # older databases; NULL tries counts as one try. last_error: a re-read of a file whose good result is kept
+    for name, kind in (("summary", "TEXT"), ("tries", "INTEGER"), ("last_error", "TEXT")):
+        if name not in cols:
+            try:
+                con.execute(f"ALTER TABLE ibt_files ADD COLUMN {name} {kind}")
+            except sqlite3.OperationalError as e:      # another connection added it first
+                if "duplicate column" not in str(e).lower():
+                    raise
     return con
 
 
@@ -48,7 +54,8 @@ def _attempted(text) -> float:
 
 def _retry_due(con, now: float) -> set[str]:
     """Files that failed to read, fewer than ERROR_MAX_TRIES times, whose backoff has passed: read them again."""
-    rows = con.execute("SELECT path, imported_at FROM ibt_files WHERE status='error' AND COALESCE(tries, 1) < ?",
+    rows = con.execute("SELECT path, imported_at FROM ibt_files WHERE (status='error' OR last_error IS NOT NULL) "
+                       "AND COALESCE(tries, 1) < ?",
                        (ERROR_MAX_TRIES,)).fetchall()
     return {r["path"] for r in rows if now - _attempted(r["imported_at"]) >= ERROR_RETRY_S}
 
@@ -108,7 +115,8 @@ def import_files(con, files: list[Path], *, inbox_dir: str, driver_name: str, lo
         st = p.stat()
         summary = None
         segments: list = []
-        prev = con.execute("SELECT status, size, mtime, tries FROM ibt_files WHERE path=?", (str(p),)).fetchone()
+        prev = con.execute("SELECT status, size, mtime, tries, last_error, summary FROM ibt_files WHERE path=?",
+                           (str(p),)).fetchone()
         try:
             fl = ibt_import.laps_from_file(p)
             segments = [g for g in fl.segments if g.laps]
@@ -134,12 +142,24 @@ def import_files(con, files: list[Path], *, inbox_dir: str, driver_name: str, lo
             log(f"Could not read {p.name}: {err}")
         tries = None
         if status == "error":                                  # failed reads of the same unchanged file, counted
-            same = prev is not None and prev["status"] == "error" and prev["size"] == st.st_size \
-                and abs((prev["mtime"] or 0) - st.st_mtime) < 1
+            failed_before = prev is not None and (prev["status"] == "error" or prev["last_error"] is not None)
+            same = failed_before and prev["size"] == st.st_size and abs((prev["mtime"] or 0) - st.st_mtime) < 1
             tries = (prev["tries"] or 1) + 1 if same else 1
+            if prev is not None and prev["status"] == "ok" and \
+                    ibt_import.summary_from_json(str(p), prev["summary"]) is not None:
+                # A re-read of a file that read fine before failed (locked, half synced): keep its stored result
+                # and segments, record the error, and try again after the backoff.
+                con.execute("UPDATE ibt_files SET size=?, mtime=?, last_error=?, tries=?, imported_at=? WHERE path=?",
+                            (st.st_size, st.st_mtime, err, tries,
+                             datetime.now(timezone.utc).isoformat(timespec="seconds"), str(p)))
+                con.commit()
+                if pause_s:
+                    time.sleep(pause_s)
+                continue
         con.execute("""INSERT OR REPLACE INTO ibt_files
-                       (path, name, size, mtime, session_key, laps, status, error, imported_at, summary, tries)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                       (path, name, size, mtime, session_key, laps, status, error, imported_at, summary, tries,
+                        last_error)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL)""",
                     (str(p), p.name, st.st_size, st.st_mtime, key, n, status, err,
                      datetime.now(timezone.utc).isoformat(timespec="seconds"), summary, tries))
         con.execute("DELETE FROM ibt_segments WHERE path=?", (str(p),))
