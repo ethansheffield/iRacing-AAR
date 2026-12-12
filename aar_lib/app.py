@@ -39,6 +39,7 @@ ASSETS = Path(__file__).parent / "assets" / "fonts"
 APP_DIR = Path(__file__).resolve().parent.parent
 HELPER_SRC = Path(__file__).parent / "update_helper.py"
 UPDATE_FIRST_DELAY_S = 30
+ALREADY_APPLYING = "An update is already being installed"
 _VERSION_LINE = re.compile(r'^VERSION\s*=\s*["\']([^"\']+)["\']', re.M)
 
 
@@ -67,6 +68,8 @@ class Core:
         self.launcher = launch_detached            # replaced in tests so no real process starts
         self.update_busy: str | None = None        # None, "checking", "downloading" or "applying"
         self._update_lock = threading.Lock()       # one check, download or apply at a time
+        self._apply_guard = threading.Lock()       # makes the "already applying" test and set atomic
+        self._applying = False                     # set by Update now until the attempt fails
         self.update_state: dict = {}
         self.reload_update_state()
 
@@ -143,7 +146,8 @@ class Core:
         """Start from the cached check (same version only), so a known update shows before the first check."""
         cache = _read_json(self.update_file)
         state = {"current": self.version, "latest": None, "newer": False, "required": False, "notes": "",
-                 "zipball_url": None, "html_url": None, "checked_at": None, "error": None, "retry_at": None}
+                 "zipball_url": None, "html_url": None, "checked_at": None, "error": None, "retry_at": None,
+                 "apply_error": None}
         if cache.get("current") == self.version:
             state.update({k: cache.get(k) for k in updater.STATE_KEYS if k in cache})
         self.update_state = state
@@ -152,10 +156,11 @@ class Core:
     def update(self) -> dict:
         """State for the banner. Cheap: two small file reads, polled by the page every 30 s."""
         st = dict(self.update_state)
+        st.setdefault("apply_error", None)
         latest = st.get("latest")
         st["staged"] = bool(latest) and staged_version(self.app_dir) == latest
         st["dev_copy"] = (self.app_dir / ".git").exists()
-        st["busy"] = self.update_busy
+        st["busy"] = "applying" if self._applying else self.update_busy
         last = _read_json(self.update_file).get("last_result")
         st["last_result"] = last if isinstance(last, dict) else None
         st["block_reason"] = apply_block_reason(self)
@@ -167,8 +172,9 @@ class Core:
             self.http = requests.Session()
         return self.http
 
-    def _update_error(self, msg: str) -> None:
-        self.update_state = dict(self.update_state, error=msg)
+    def _update_error(self, msg: str, key: str = "error") -> None:
+        """key "error" for the check and the required background download, "apply_error" for Update now."""
+        self.update_state = dict(self.update_state, **{key: msg})
         self.log(f"Update: {msg}")
 
     def _prepare_update(self) -> None:
@@ -192,6 +198,7 @@ class Core:
             return
         try:
             self.update_busy = "checking"
+            self.update_state = dict(self.update_state, apply_error=None)
             try:
                 st = updater.check(self.s.get("UPDATE_REPO") or "", self.version, self.update_file,
                                    self.http_session(), time.time(), force=force)
@@ -231,32 +238,38 @@ class Core:
 
     def apply_update(self) -> str | None:
         """Update now: returns a reason when refused, else starts download, stage and helper in the background."""
-        reason = apply_block_reason(self)
-        if reason:
-            return reason
-        if not (self.update_state.get("newer") and self.update_state.get("latest")):
-            return "No update to install"
+        with self._apply_guard:
+            if self._applying or self.stop.is_set():
+                return ALREADY_APPLYING
+            reason = apply_block_reason(self)
+            if reason:
+                return reason
+            if not (self.update_state.get("newer") and self.update_state.get("latest")):
+                return "No update to install"
+            self._applying = True
+            self.update_state = dict(self.update_state, apply_error=None)
         threading.Thread(target=self._apply_worker, daemon=True).start()
         return None
 
     def _apply_worker(self) -> None:
+        """Download and stage if needed, then start the helper. Any failure or refusal goes to apply_error."""
         started = False
-        with self._update_lock:
-            self.update_busy = "applying"
-            try:
+        try:
+            with self._update_lock:
                 self._prepare_update()
                 err = start_update(self, self.app_dir)
                 if err:
-                    self._update_error(err)
+                    self._update_error(err, "apply_error")
                 else:
                     started = True
-            except updater.UpdateError as e:
-                self._update_error(str(e))
-            except Exception as e:
-                self._update_error(f"update failed ({type(e).__name__}: {e})")
-            finally:
-                if not started:
-                    self.update_busy = None
+        except updater.UpdateError as e:
+            self._update_error(str(e), "apply_error")
+        except Exception as e:
+            self._update_error(f"update failed ({type(e).__name__}: {e})", "apply_error")
+        finally:
+            if not started:
+                with self._apply_guard:
+                    self._applying = False
 
     @property
     def history_inbox(self) -> str:
@@ -613,6 +626,8 @@ def _launch_helper(app_dir: Path, data_dir: Path, version_from: str, version_to:
 def start_update(core: Core, app_dir: Path, launcher=None) -> str | None:
     """Copy the helper, start it detached, then stop the app the normal way. Returns an error or None."""
     app_dir = Path(app_dir)
+    if core.stop.is_set():
+        return ALREADY_APPLYING
     reason = apply_block_reason(core)
     if reason:
         return reason
@@ -628,32 +643,36 @@ def start_update(core: Core, app_dir: Path, launcher=None) -> str | None:
     return None
 
 
-def pending_required_install(app_dir: Path, data_dir: Path, current: str, driving: bool) -> bool:
-    """True when update.json says a required release newer than current is out, exactly that version is
-    staged, no session is active, and the helper has not already failed on that version."""
+def pending_required_install(app_dir: Path, data_dir: Path, current: str, driving: bool) -> str | None:
+    """The version to install when update.json says a required release newer than current is out, exactly
+    that version is staged, no session is active, and the helper has not already failed on it. Else None."""
     if driving:
-        return False
+        return None
     cache = _read_json(Path(data_dir) / "update.json")
     latest = cache.get("latest")
     if not cache.get("required") or not isinstance(latest, str):
-        return False
+        return None
     lv, cv = updater.parse_version(latest), updater.parse_version(current)
     if lv is None or cv is None or lv <= cv:
-        return False
+        return None
     if staged_version(app_dir) != latest:
-        return False
+        return None
     last = cache.get("last_result")
     if isinstance(last, dict) and last.get("ok") is False and last.get("to") == latest:
-        return False          # it failed and rolled back once: no relaunch loop, Update now still works
-    return True
+        return None           # it failed and rolled back once: no relaunch loop, Update now still works
+    return latest
 
 
-def install_on_launch(app_dir: Path, data_dir: Path, current: str, driving: bool, launcher=launch_detached) -> bool:
-    """Launch time required install: start the helper for this process (it reopens the app). True if started."""
-    if not pending_required_install(app_dir, data_dir, current, driving):
+def install_on_launch(app_dir: Path, data_dir: Path, current: str, driving: bool, update_check: bool = True,
+                      launcher=launch_detached) -> bool:
+    """Launch time required install: start the helper for this process (it reopens the app). True if started.
+    Nothing installs by itself when the friend turned update checks off (update_check False)."""
+    if not update_check:
         return False
-    latest = _read_json(Path(data_dir) / "update.json")["latest"]
-    _launch_helper(Path(app_dir), Path(data_dir), current, latest, launcher)
+    version_to = pending_required_install(app_dir, data_dir, current, driving)
+    if version_to is None:
+        return False
+    _launch_helper(Path(app_dir), Path(data_dir), current, version_to, launcher)
     return True
 
 

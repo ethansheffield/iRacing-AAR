@@ -231,9 +231,11 @@ def cmd_ui(a) -> None:
 
 
 def _required_install_on_launch(s: dict) -> bool:
-    """A staged required update installs before the window opens (Windows, not a dev copy, not in a session)."""
+    """A staged required update installs before the window opens (UPDATE_CHECK on, Windows, not a dev copy,
+    not in a session)."""
     from aar_lib import app
-    if not sys.platform.startswith("win") or (APP_DIR / ".git").exists():
+    update_check = bool(s.get("UPDATE_CHECK", True))
+    if not update_check or not sys.platform.startswith("win") or (APP_DIR / ".git").exists():
         return False
     try:
         from aar_lib.watch import IRacingState
@@ -241,7 +243,7 @@ def _required_install_on_launch(s: dict) -> bool:
     except Exception:
         driving = False
     try:
-        return app.install_on_launch(APP_DIR, Path(s["DATA_DIR"]), VERSION, driving)
+        return app.install_on_launch(APP_DIR, Path(s["DATA_DIR"]), VERSION, driving, update_check=update_check)
     except Exception as e:
         print(f"Could not start the required update ({type(e).__name__}: {e}). Opening the app.")
         return False

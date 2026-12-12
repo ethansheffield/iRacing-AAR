@@ -249,8 +249,9 @@ def test_api_update_apply_failure_goes_to_state(tmp_path):
     c = make_core(tmp_path, http=FakeHttp(zip_status=500))
     c.run_check()
     assert c.apply_update() is None
-    assert wait_for(lambda: c.update_busy is None and c.update["error"])
-    assert "HTTP 500" in c.update["error"] and c.launched == [] and not c.stop.is_set()
+    assert wait_for(lambda: c.update["busy"] is None and c.update["apply_error"])
+    st = c.update
+    assert "HTTP 500" in st["apply_error"] and not st["error"] and c.launched == [] and not c.stop.is_set()
 
 
 # ---------------------------------------------------------------- check thread
@@ -306,30 +307,30 @@ def test_required_already_staged_is_not_downloaded_again(tmp_path):
 def test_required_staged_installs_on_launch(tmp_path):
     put_cache(tmp_path / "data")
     put_staged(tmp_path, "2.1.0")
-    assert pending_required_install(tmp_path, tmp_path / "data", "2.0.0", driving=False) is True
-    assert pending_required_install(tmp_path, tmp_path / "data", "2.0.0", driving=True) is False
+    assert pending_required_install(tmp_path, tmp_path / "data", "2.0.0", driving=False) == "2.1.0"
+    assert pending_required_install(tmp_path, tmp_path / "data", "2.0.0", driving=True) is None
 
 
 def test_launch_install_needs_required_newer_and_matching_stage(tmp_path):
     data = tmp_path / "data"
-    assert pending_required_install(tmp_path, data, "2.0.0", driving=False) is False   # no update.json
+    assert pending_required_install(tmp_path, data, "2.0.0", driving=False) is None   # no update.json
     put_cache(data)
-    assert pending_required_install(tmp_path, data, "2.0.0", driving=False) is False   # nothing staged
+    assert pending_required_install(tmp_path, data, "2.0.0", driving=False) is None   # nothing staged
     put_staged(tmp_path, "2.0.5")
-    assert pending_required_install(tmp_path, data, "2.0.0", driving=False) is False   # other version
+    assert pending_required_install(tmp_path, data, "2.0.0", driving=False) is None   # other version
     put_staged(tmp_path, "2.1.0")
-    assert pending_required_install(tmp_path, data, "2.1.0", driving=False) is False   # not newer
+    assert pending_required_install(tmp_path, data, "2.1.0", driving=False) is None   # not newer
     put_cache(data, required=False)
-    assert pending_required_install(tmp_path, data, "2.0.0", driving=False) is False   # not required
+    assert pending_required_install(tmp_path, data, "2.0.0", driving=False) is None   # not required
     (data / "update.json").write_text("{half", encoding="utf-8")
-    assert pending_required_install(tmp_path, data, "2.0.0", driving=False) is False   # corrupt file
+    assert pending_required_install(tmp_path, data, "2.0.0", driving=False) is None   # corrupt file
 
 
 def test_launch_install_not_retried_after_failed_attempt(tmp_path):
     put_staged(tmp_path, "2.1.0")
     put_cache(tmp_path / "data", last_result={"ok": False, "from": "2.0.0", "to": "2.1.0",
                                                "error": "smoke test failed", "at": 1.0})
-    assert pending_required_install(tmp_path, tmp_path / "data", "2.0.0", driving=False) is False
+    assert pending_required_install(tmp_path, tmp_path / "data", "2.0.0", driving=False) is None
 
 
 def test_install_on_launch_starts_helper_for_this_process(tmp_path):
@@ -345,3 +346,70 @@ def test_install_on_launch_starts_helper_for_this_process(tmp_path):
     assert app.install_on_launch(tmp_path, tmp_path / "data", "2.0.0", True,
                                  launcher=lambda cmd, cwd: launched.append(cmd)) is False
     assert len(launched) == 1
+
+
+def test_install_on_launch_respects_update_check_off(tmp_path):
+    put_cache(tmp_path / "data")
+    put_staged(tmp_path, "2.1.0")
+    launched = []
+    assert app.install_on_launch(tmp_path, tmp_path / "data", "2.0.0", False, update_check=False,
+                                 launcher=lambda cmd, cwd: launched.append(cmd)) is False
+    assert launched == [] and not (tmp_path / ".update" / "helper.py").exists()
+
+
+# ---------------------------------------------------------------- one apply at a time
+
+def test_double_apply_starts_one_helper(tmp_path):
+    put_staged(tmp_path, "2.1.0")
+    c = make_core(tmp_path)
+    c.run_check()
+    gate = threading.Event()
+    calls = []
+
+    def slow_launcher(cmd, cwd):
+        gate.wait(5)
+        calls.append(cmd)
+    c.launcher = slow_launcher
+    assert c.apply_update() is None
+    assert c.update["busy"] == "applying"
+    assert c.apply_update() == "An update is already being installed"     # double click
+    gate.set()
+    assert wait_for(lambda: c.stop.is_set())
+    assert c.apply_update() == "An update is already being installed"     # after the helper started
+    time.sleep(0.1)
+    assert len(calls) == 1
+
+
+def test_start_update_refused_after_stop(core, tmp_path):
+    put_staged(tmp_path, "2.1.0")
+    core.update_state = dict(core.update_state, latest="2.1.0", newer=True)
+    core.stop.set()
+    assert start_update(core, tmp_path) == "An update is already being installed"
+    assert core.launched == []
+
+
+def test_refusal_in_apply_thread_goes_to_apply_error_and_clears(tmp_path):
+    c = make_core(tmp_path)
+    c.run_check()
+
+    def start_driving(url):
+        if url == "https://z/zip":
+            c.state = {"name": "driving"}                 # a session starts during the download
+    c.http.on_call = start_driving
+    assert c.apply_update() is None
+    assert wait_for(lambda: c.update["busy"] is None and c.update["apply_error"])
+    st = c.update
+    assert st["apply_error"] == "You are in a session" and st["error"] is None and c.launched == []
+    c.http.on_call = None
+    c.state = {"name": "idle"}
+    c.run_check(force=True)
+    assert c.update["apply_error"] is None
+    c.update_state = dict(c.update_state, apply_error="old")
+    assert c.apply_update() is None
+    assert c.update_state["apply_error"] is None or c.stop.is_set()
+    assert wait_for(lambda: c.stop.is_set()) and c.update["apply_error"] is None
+
+
+def test_api_update_exposes_apply_error(core, client):
+    core.update_state = dict(core.update_state, apply_error="You are in a session")
+    assert client("/api/update")["apply_error"] == "You are in a session"
