@@ -70,7 +70,7 @@ def build(session: dict, sector_corners: dict | None = None, min_clean_laps: int
 
     # 3. where the typical lap loses to your own best sectors
     losses = sorted([s for s in sectors if s["typical_loss"] >= MIN_LOSS_S], key=lambda s: -s["typical_loss"])
-    if losses:
+    if losses and not low:
         top = losses[:2]
         parts = [f"{s['short']} ({s['typical_loss']:.2f}s)" for s in top]
         items.append({"kind": "sectors", "title": "Where your normal lap loses time",
@@ -113,7 +113,7 @@ def build(session: dict, sector_corners: dict | None = None, min_clean_laps: int
                       "text": "Your best lap was your last settled lap. You were still getting faster when you stopped."})
 
     focus = low_laps_focus(min_clean_laps) if low else _focus(sectors, sector_corners)
-    return {"headline": _headline(st, best_p, losses, settled), "items": items, "focus": focus}
+    return {"headline": _headline(st, best_p, [] if low else losses, settled), "items": items, "focus": focus}
 
 
 def _headline(st: dict, best_p: dict | None, losses: list, settled: list) -> str:

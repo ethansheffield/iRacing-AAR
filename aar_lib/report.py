@@ -7,6 +7,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from jinja2.utils import htmlsafe_json_dumps
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
@@ -122,7 +123,7 @@ def _env() -> Environment:
     env.globals["loss_tone"] = loss_tone
     env.filters["laptime"] = fmt_laptime
     env.filters["signed"] = lambda v, d=2: "" if v is None else (f"+{v:.{d}f}" if v > 0 else f"{v:.{d}f}")
-    env.filters["tojson_safe"] = lambda v: Markup(json.dumps(v).replace("</", "<\\/"))
+    env.filters["tojson_safe"] = htmlsafe_json_dumps      # escapes < > & and apostrophe, like the built-in tojson
     return env
 
 

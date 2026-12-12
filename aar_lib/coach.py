@@ -255,7 +255,7 @@ _FIX_TITLES = {
 }
 
 
-def compose(focus: dict) -> dict:
+def compose(focus: dict, own_ref: bool = False) -> dict:
     out = {"fix": None, "stop": None}
     if focus["fix"]:
         f = focus["fix"]["flag"]
@@ -263,10 +263,10 @@ def compose(focus: dict) -> dict:
         for x in focus["fix"]["extra"]:
             if x.id == "ref_curb_use":
                 text += " " + x.text.split(". ")[0] + "."
-        how = techniques.how_to(f.id, f.evidence)
+        how = techniques.how_to(f.id, f.evidence, own_ref)
         curb = next((x for x in focus["fix"]["extra"] if x.id == "ref_curb_use"), None)
         if how and curb:
-            how["steps"] = [techniques.LIBRARY["ref_curb_use"]["steps"][0]] + how["steps"]
+            how["steps"] = [techniques.how_to("ref_curb_use", {}, own_ref)["steps"][0]] + how["steps"]
         gear = next((x for x in focus["fix"]["extra"] if x.id == "low_gear"), None)
         if how and gear:
             how["steps"] = [f"Stay in gear {gear.evidence['ref_gear']} (one fewer downshift). The car settles and needs less braking."] + how["steps"]
@@ -280,7 +280,7 @@ def compose(focus: dict) -> dict:
         names = ", ".join(short_place(f.shown) for f in fs if f.corner)
         text, ev = _stop_text(focus["stop"]["flag_id"], fs)
         top = max(fs, key=lambda f: f.severity_s)
-        how = techniques.how_to(focus["stop"]["flag_id"], top.evidence)
+        how = techniques.how_to(focus["stop"]["flag_id"], top.evidence, own_ref)
         if how:
             how["targets"] = [f"{top.shown}: {t}" for t in how["targets"]]
         out["stop"] = {"title": _STOP_TITLES[focus["stop"]["flag_id"]], "text": f"{text} Also at: {names}." if names else text, "how": how,
@@ -459,7 +459,7 @@ def build_coach(con, s: dict, session: dict | None, compare: dict, trend: dict |
     flags = all_flags(compare, session)
     shown = {r["name"]: r.get("label") or r["name"] for r in compare.get("corners") or []}
     focus = pick_focus(flags, _prev_corner_flags(con, s))
-    items = compose(focus)
+    items = compose(focus, own_ref=ref_label is not None)
     if ref_label:
         items = {k: _relabel_all(v, ref_label["long"], ref_label["word"]) for k, v in items.items()}
     block = update_block(con, s, items["fix"], compare["me"]["lap_id"], compare["ref"]["lap_id"]) if blocks else None

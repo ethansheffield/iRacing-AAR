@@ -24,7 +24,7 @@ def test_instability_flag_only_when_reference_calm():
 
 def test_step_targets_move_halfway_not_all_the_way():
     how = techniques.how_to("overbraking", {"me_peak_pct": 87, "ref_peak_pct": 68, "me_min_kph": 134, "ref_min_kph": 167})
-    assert "80%" in how["targets"][0]
+    assert "75%" in how["targets"][0]       # halfway 77.5, rounded down to 5%
     assert "144 km/h" in how["targets"][1]        # capped at +10 km/h per session
     assert len(how["steps"]) >= 4
 

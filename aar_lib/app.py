@@ -36,6 +36,7 @@ from .watch import WatchCfg, run_watch
 
 TEMPLATES = Path(__file__).parent / "templates"
 ASSETS = Path(__file__).parent / "assets" / "fonts"
+CHARTJS = Path(__file__).parent / "assets" / "chart.umd.js"      # Chart.js 4.4.1 (MIT), served once for every report
 APP_DIR = Path(__file__).resolve().parent.parent
 HELPER_SRC = Path(__file__).parent / "update_helper.py"
 UPDATE_FIRST_DELAY_S = 30
@@ -764,9 +765,12 @@ def make_handler(core: Core, extra: dict):
                 if p == "/api/checks":
                     return self._send(200, [list(r) for r in doctor.run(s, online=bool(s.get("G61_TOKEN")))])
                 if p.startswith("/assets/"):
-                    f = ASSETS / Path(unquote(p[len("/assets/"):])).name
+                    name = Path(unquote(p[len("/assets/"):])).name
+                    f = ASSETS / name
                     if f.suffix == ".woff2" and f.exists():
                         return self._send(200, f.read_bytes(), "font/woff2")
+                    if name == CHARTJS.name and CHARTJS.exists():
+                        return self._send(200, CHARTJS.read_bytes(), "application/javascript")
                     return self._send(404, {"error": "not found"})
                 if p.startswith("/reports/"):
                     f = Path(s["REPORTS_DIR"]) / Path(unquote(p[len("/reports/"):])).name
