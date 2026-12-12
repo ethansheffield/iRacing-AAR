@@ -384,3 +384,13 @@ def test_rollback_pip_failure_is_reported_but_code_stays_restored(app, staged, d
     ok, error = uh.apply_detail(app, data, "2.0.0", "2.1.0", run, lambda: True, lines.append)
     assert ok is False and (app / "old_only.py").exists() and not (app / "new_only.py").exists()
     assert "still on 2.0.0" in error and "old packages" in error and uh.ROLLBACK_FAILED not in error
+
+
+def test_release_docs_have_the_signing_steps():
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    section = text.split("## Publishing a release", 1)[1].split("\n## ", 1)[0]
+    for s in ("tools/sign_release.py newkey", "tools/sign_release.py sign", "RELEASE_PUBLIC_KEY_HEX",
+              "aar-X.Y.Z.sig", "archive/refs/tags/vX.Y.Z.zip", "This update is not signed"):
+        assert s in section, s
+    assert "nothing needs uploading" not in section
+    assert "—" not in section and "–" not in section
