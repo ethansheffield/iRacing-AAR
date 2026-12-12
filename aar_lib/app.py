@@ -37,6 +37,8 @@ from .watch import WatchCfg, run_watch
 TEMPLATES = Path(__file__).parent / "templates"
 ASSETS = Path(__file__).parent / "assets" / "fonts"
 CHARTJS = Path(__file__).parent / "assets" / "chart.umd.js"      # Chart.js 4.4.1 (MIT), served once for every report
+ICONS = Path(__file__).parent / "assets" / "icon"
+ICON_TYPES = {".ico": "image/x-icon", ".png": "image/png", ".svg": "image/svg+xml"}
 APP_DIR = Path(__file__).resolve().parent.parent
 HELPER_SRC = Path(__file__).parent / "update_helper.py"
 UPDATE_FIRST_DELAY_S = 30
@@ -778,6 +780,9 @@ def make_handler(core: Core, extra: dict):
                         return self._send(200, f.read_bytes(), "font/woff2")
                     if name == CHARTJS.name and CHARTJS.exists():
                         return self._send(200, CHARTJS.read_bytes(), "application/javascript")
+                    icon = ICONS / name
+                    if icon.suffix in ICON_TYPES and icon.is_file():
+                        return self._send(200, icon.read_bytes(), ICON_TYPES[icon.suffix])
                     return self._send(404, {"error": "not found"})
                 if p.startswith("/reports/"):
                     f = Path(s["REPORTS_DIR"]) / Path(unquote(p[len("/reports/"):])).name
