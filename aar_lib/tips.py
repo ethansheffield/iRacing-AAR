@@ -185,6 +185,7 @@ FOLLOW = {
 NOT_JUDGED_LAPS = "only {n} clean lap{s}, and a verdict needs {need}"
 NOT_JUDGED_COACH = "the coach rules did not run on every clean lap: {why}"
 NOT_JUDGED_PEAK = "the reference lap changed, so peak brake values are not comparable"
+NOT_JUDGED_COACH_REF = "the reference lap changed, and the coach rules measure against it"
 NOT_JUDGED_DIRECTION = "the stored target is on the wrong side of where you were"
 # Coach overbraking compares pedal travel (0..1); never against another driver's rig
 COACH_PEDAL_SKIP = ("not compared: coach overbraking reads pedal travel, and the reference is not your own lap "
@@ -1142,16 +1143,18 @@ def _moved_text(tip: dict, delta: float) -> str:
 
 def _not_judged_why(tip: dict, summary: dict, coach_cands: list[dict] | None, cond: dict) -> str | None:
     """Why this session cannot judge a stored tip, or None. Fewer than MIN_FOLLOW_LAPS clean laps; a coach tip when
-    the coach rules did not run on every clean lap; a peak tip when the reference lap changed (pedal travel and bar
-    are never compared with each other)."""
+    the coach rules did not run on every clean lap or the reference lap changed; a peak tip when the reference lap
+    changed (pedal travel and bar are never compared with each other)."""
     n = (summary or {}).get("clean_count")
     if n is not None and int(n) < MIN_FOLLOW_LAPS:
         return fill(NOT_JUDGED_LAPS, {"n": int(n), "s": "" if int(n) == 1 else "s", "need": MIN_FOLLOW_LAPS})
     if tip.get("measure") == "coach_share" and coach_cands is None:
         return fill(NOT_JUDGED_COACH, {"why": cond.get("coach_skip") or "not run"})
+    ref_changed = tip.get("ref_id") and cond.get("ref_id") and tip["ref_id"] != cond["ref_id"]
+    if tip.get("measure") == "coach_share" and ref_changed:
+        return NOT_JUDGED_COACH_REF          # coach shares are fired against the reference, so not comparable (#3)
     if tip.get("measure") == "peak":
         unit = ((((summary or {}).get("metrics") or {}).get(tip["zone_id"]) or {}).get("peak") or {}).get("unit")
-        ref_changed = tip.get("ref_id") and cond.get("ref_id") and tip["ref_id"] != cond["ref_id"]
         if ref_changed or (unit and tip.get("unit") and unit != tip["unit"]):
             return NOT_JUDGED_PEAK
     return None

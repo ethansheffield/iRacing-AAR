@@ -201,3 +201,45 @@ def test_lap_corners_has_gear_and_low_gear_repeats(tmp_path):
     got = con.execute("SELECT apex_gear, ref_apex_gear FROM lap_corners WHERE lap_id='L1'").fetchone()
     assert tuple(got) == (3, 4)
     assert ("low_gear", "C2") in coach._prev_corner_flags(con, db.session(con, 2))
+
+
+# ---------------------------------------------------------------- review follow-ups
+
+from tests.test_w14_tips import G61, _coach_laps, _laps, _pick, _ref, _summary  # noqa: E402
+
+
+def _coach_tip(flag, **kw):
+    return _tip(source="coach", metric=f"coach:{flag}", zone_id="S1Z1", measure="coach_share", unit="share",
+                own_value=0.8, target_value=0.2, phase="coach", phase_loss_s=0.3, ref_id="ibt-OLDPB", direction="down",
+                short_text=f"stop {flag} at S2 zone 1", **kw)
+
+
+def test_coach_share_tip_not_judged_when_reference_changed():
+    now = _summary(_laps(), [_ref()])
+    # the reviewer's repro: coach:overbraking stored against an own PB, now a Garage 61 reference, coach ran
+    chk = tips.check_tip(_coach_tip("overbraking"), now, [], dict(G61, ref_id="g61-lap"), old_value=0.8)
+    assert chk["outcome"] == "not_judged" and chk["status"] is None and chk["repeat"]
+    # coasting against a slower new own reference (it fires less) is not passed as done
+    cands = tips.coach_candidates(_coach_laps("coasting", "C2", "S1Z1", 0.1, n=1)
+                                  | {f"S9R1L{i}": {"flags": [], "compared": {"C2": "S1Z1"}} for i in range(1, 5)})
+    chk = tips.check_tip(_coach_tip("coasting"), now, cands, dict(OWN, ref_id="ibt-NEWPB"), old_value=0.8)
+    assert chk["outcome"] == "not_judged"
+    # same reference: judged as before
+    chk = tips.check_tip(_coach_tip("coasting"), now, cands, dict(OWN, ref_id="ibt-OLDPB"), old_value=0.8)
+    assert chk["outcome"] != "not_judged"
+
+
+def test_coach_overbraking_kept_for_own_garage61_lap():
+    con = db.connect(":memory:")
+    con.execute("INSERT INTO laps (lap_id, is_own, lap_time_s, created_at) VALUES ('g61-mine', 1, 99.5, 'x')")
+    con.execute("INSERT INTO laps (lap_id, is_own, lap_time_s, created_at) VALUES ('g61-other', 0, 99.5, 'x')")
+    mine = tips.reference_conditions(con, {}, {"lap_id": "g61-mine", "lap_time_s": 99.5}, log=lambda *_: None)
+    other = tips.reference_conditions(con, {}, {"lap_id": "g61-other", "lap_time_s": 99.5}, log=lambda *_: None)
+    assert mine["ref_kind"] == "own" and other["ref_kind"] == "g61"
+    s = _summary(_laps(), [_ref()])
+    cands = tips.coach_candidates(_coach_laps("overbraking", "C2", "S2Z1", 0.4))
+    why = {c["id"]: c.get("why") for c in _pick(s, cands, cond=dict(OWN, ref_kind=mine["ref_kind"]))["candidates"]}
+    assert why.get("coach:overbraking") != tips.COACH_PEDAL_SKIP
+    why = {c["id"]: c.get("why") for c in _pick(s, cands, cond=dict(G61, ref_kind=other["ref_kind"]))["candidates"]}
+    assert why.get("coach:overbraking") == tips.COACH_PEDAL_SKIP
+
