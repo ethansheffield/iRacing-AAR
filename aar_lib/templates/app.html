@@ -57,6 +57,12 @@ main.locked{overflow:hidden}
 .btn:hover{border-color:#3A4452}
 .btn.pri{border-color:var(--ink)}
 .btn:disabled{opacity:.35;cursor:default}
+#updateBanner{display:none;background:var(--panel2);border:1px solid var(--border);border-left:3px solid var(--ref);padding:8px 12px;font:13px var(--font);color:var(--ink)}
+#updateBanner .row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#updateBanner.bad{border-left-color:var(--bad)}#updateBanner.ok{border-left-color:var(--good)}
+#updateBanner .msg{font-weight:700}#updateBanner .small{color:var(--sub);font-size:13px;margin-top:4px}
+#updateBanner details summary{cursor:pointer;color:var(--ref);font-weight:700}
+#updateBanner details .notes{white-space:pre-wrap;margin-top:6px;color:var(--sub);max-height:220px;overflow:auto}
 .filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 8px}
 select,input[type=search]{background:var(--panel2);border:1px solid var(--border);color:var(--ink);padding:6px 8px;font:13px var(--font);min-width:150px}
 label.tg{font-size:13px;color:var(--sub);display:inline-flex;gap:6px;align-items:center;cursor:pointer}
@@ -133,6 +139,7 @@ tr.det td{background:#0A0D11;padding:12px 16px}
       <button class="btn" onclick="post('/api/sync').then(()=>toast('Checking for new sessions'))">Sync now</button><button class="btn" onclick="quit()">Quit</button>
     </div>
   </header>
+  <div id="updateBanner" role="status"></div>
   <main id="main">
     <section class="view on" id="v-sessions">
       <div id="hero"></div>
@@ -253,7 +260,9 @@ function toast(msg,ok=true){const t=$('toast');t.innerHTML=msg;t.style.borderLef
 
 const STATES={starting:['Starting','#9AA6B2'],idle:['Watching','#3DF5A0'],driving:['On track','#FFD23F'],waiting:['Session over','#5AC8FA'],syncing:['Reading your session','#5AC8FA'],ready:['Report ready','#3DF5A0'],error:['Needs attention','#FF6B4A'],stopped:['Stopped','#9AA6B2']};
 let lastHist={};
+let pollN=0;
 async function poll(){
+  if(pollN++%15===0)loadUpdate();
   try{
     const r=await (await fetch('/api/state?since='+lastEvent)).json();
     const st=r.state||{}, info=st.info||{}, [label,color]=STATES[st.name]||[st.name,'#8a8f99'];
@@ -281,12 +290,68 @@ async function poll(){
       ['Read .ibt telemetry',s.IBT_IMPORT?'on':'off'],['History import',s.IBT_HISTORY_IMPORT?'on':'off'],
       ['Recent window',s.IBT_RECENT_DAYS?s.IBT_RECENT_DAYS+' days':'all'],
       ['Garage 61 token',r.token_set?'set':'not set (G61_TOKEN in the settings file)'],['Pull own sessions from Garage 61',s.G61_SYNC_OWN_SESSIONS?'on':'off'],
-      ['Garage 61 requests today',`${r.api_used} of ${r.api_budget}`],['Local AI wording',s.OLLAMA_ENABLED?'on':'off'],['Version',r.version||'']]
-      .map(([k,v])=>`<div>${esc(k)}</div><div class="mono">${esc(v)}</div>`).join('');
+      ['Garage 61 requests today',`${r.api_used} of ${r.api_budget}`],['Local AI wording',s.OLLAMA_ENABLED?'on':'off'],['Version',{h:versionRow(r.version)}]]
+      .map(([k,v])=>`<div>${esc(k)}</div><div class="mono">${v&&v.h!==undefined?v.h:esc(v)}</div>`).join('');
     for(const e of (r.events||[])){lastEvent=Math.max(lastEvent,e.id);
       if(!firstPoll){toast(`Report ready. <a href="#" style="color:var(--good)" onclick="openReport('${esc(e.report)}');return false">Open it</a>`);loadSessions()}}
     firstPoll=false;
   }catch(e){$('state').textContent='App stopped';$('dot').style.background='#9AA6B2'}
+}
+// ---------------------------------------------------------------- updates
+let upd=null,updLater=false,updApplied=false;
+async function loadUpdate(){try{upd=await (await fetch('/api/update')).json()}catch(e){return}renderUpdate()}
+function updDismissed(at){return store.get('updDismissed',null)===at}
+function updDismiss(){if(upd&&upd.last_result)store.set('updDismissed',upd.last_result.at);renderUpdate()}
+function updLaterClick(){updLater=true;renderUpdate()}
+function versionRow(cur){
+  if(!upd)return esc(cur||'')+' <button class="btn" onclick="updCheck()">Check for updates</button>';
+  let t=`${upd.current||cur||''}`;
+  if(upd.latest){const c=upd.checked_at?new Date(upd.checked_at*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'never';t+=` (latest ${upd.latest}, checked ${c})`}
+  if(upd.error)t+=`, ${upd.error}`;
+  return esc(t)+' <button class="btn" onclick="updCheck()">Check for updates</button>';
+}
+async function updCheck(){try{await post('/api/update/check');toast('Checking for updates')}catch(e){}setTimeout(loadUpdate,3000)}
+async function updApply(){
+  const b=$('updApplyBtn');if(b)b.disabled=true;
+  try{const r=await post('/api/update/apply');
+    if(r.ok){updApplied=true;renderUpdate();return}
+    toast(esc(r.error||'Update could not start'),false)}catch(e){toast('Update could not start',false)}
+  loadUpdate();
+}
+function renderUpdate(){
+  const el=$('updateBanner');if(!el)return;
+  const u=upd;if(!u){el.style.display='none';return}
+  const wasOpen=!!($('updNotes')&&$('updNotes').open);
+  const lr=u.last_result;let cls='',msg='',buttons='',notes=false,small='';
+  if(u.busy==='applying'||updApplied){msg='Updating, the app reopens in about a minute.'}
+  else if(lr&&!lr.ok&&!updDismissed(lr.at)){
+    cls='bad';
+    msg=/ROLLBACK FAILED/.test(lr.error||'')
+      ?`Update to ${esc(lr.to)} could not be rolled back cleanly. Your previous version is in the .update\\backup folder of the app. See INSTALL.txt.`
+      :`Update to ${esc(lr.to)} failed, still on ${esc(lr.from)}. See update.log`;
+    buttons='<button class="btn" onclick="updDismiss()">OK</button>';
+  }
+  else if(u.newer&&u.required){
+    msg=`Required update ${esc(u.latest)} ready. It installs next time you open the app.`;notes=true;buttons=updNowBtn(u);
+  }
+  else if(u.newer&&!updLater){
+    msg=`Version ${esc(u.latest)} is ready (you have ${esc(u.current)})`;notes=true;buttons=updNowBtn(u)+'<button class="btn" onclick="updLaterClick()">Later</button>';
+  }
+  else if(lr&&lr.ok&&lr.to===u.current&&!updDismissed(lr.at)){
+    cls='ok';msg=`Updated to ${esc(u.current)}`;buttons='<button class="btn" onclick="updDismiss()">OK</button>';
+  }
+  else{el.style.display='none';el.innerHTML='';return}
+  if(u.apply_error&&notes)small=`<div class="small">${esc(u.apply_error)}</div>`;
+  const nb=notes?`<details id="updNotes"${wasOpen?' open':''}><summary>What's new</summary><div class="notes">${esc(u.notes||'No notes for this release.')}</div></details>`:'';
+  el.className=cls;el.style.display='block';
+  el.innerHTML=`<div class="row"><span class="msg">${msg}</span>${nb}${buttons}</div>${small}`;
+}
+function updNowBtn(u){
+  if(u.dev_copy)return '<span class="sub">Dev copy: update with git</span>';
+  if(u.block_reason==='Updates install on Windows only')return '<button class="btn pri" onclick="window.open(upd.html_url,\'_blank\')">Open release page</button>';
+  if(u.busy==='downloading')return '<button class="btn pri" id="updApplyBtn" disabled>Downloading...</button>';
+  const dis=u.block_reason?` disabled title="${esc(u.block_reason)}"`:'';
+  return `<button class="btn pri" id="updApplyBtn"${dis} onclick="updApply()">Update now</button>`;
 }
 let logLines=[];
 function renderLog(lines){logLines=lines;const bad=/fail|error|skipped|crash|could not|paused/i;

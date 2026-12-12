@@ -413,3 +413,11 @@ def test_refusal_in_apply_thread_goes_to_apply_error_and_clears(tmp_path):
 def test_api_update_exposes_apply_error(core, client):
     core.update_state = dict(core.update_state, apply_error="You are in a session")
     assert client("/api/update")["apply_error"] == "You are in a session"
+
+
+def test_banner_markup_present():
+    html = (Path(app.__file__).parent / "templates" / "app.html").read_text(encoding="utf-8")
+    for s in ('id="updateBanner"', "/api/update/apply", "/api/update/check", "Later", "It installs next time you open the app.",
+              "Dev copy: update with git", "Open release page", "ROLLBACK FAILED", "pre-wrap"):
+        assert s in html
+    assert "—" not in html and "–" not in html
