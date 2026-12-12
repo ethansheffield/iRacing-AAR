@@ -341,7 +341,7 @@ def _key_bytes(public_key_hex: str | None) -> bytes | None:
         key = bytes.fromhex((public_key_hex or "").strip())
     except (TypeError, ValueError, AttributeError):
         return None
-    return key if len(key) == 32 else None
+    return key if len(key) == 32 and signing.valid_public_key(key) else None
 
 
 def unpack(zip_path: Path, work: Path) -> Path:

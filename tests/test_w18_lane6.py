@@ -432,3 +432,17 @@ def test_decompress_rejects_noncanonical_zero_x_with_sign_bit():
     enc = int.to_bytes((p - 1) | (1 << 255), 32, "little")      # y = p - 1 gives x = 0, so sign bit 1 is invalid
     assert signing._decompress(enc) is None
     assert signing._decompress(int.to_bytes(p - 1, 32, "little")) is not None
+
+
+@pytest.mark.parametrize("bad_key", ["01" + "00" * 31, "00" * 32])
+def test_small_order_release_key_refused(tmp_path, bad_key):
+    assert signing.valid_public_key(bytes.fromhex(bad_key)) is False
+    assert updater.release_key_set(bad_key) is False
+    z = make_zip(tmp_path)
+    with pytest.raises(UpdateError, match="not signed"):
+        stage(z, tmp_path / "staged", "2.2.0", signature=b"\0" * 64, public_key_hex=bad_key)
+
+
+def test_real_release_key_is_valid():
+    assert signing.valid_public_key(bytes.fromhex(TEST_PUB_HEX)) is True
+    assert updater.release_key_set(TEST_PUB_HEX) is True

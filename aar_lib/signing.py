@@ -92,6 +92,16 @@ def _decompress(s: bytes):
     return (x, y, 1, x * y % _P)
 
 
+def valid_public_key(pub: bytes) -> bool:
+    """True when pub decodes to a curve point that is not of small order (8 * A is not the neutral
+    element). A small order key would accept signatures nobody made with a real secret. Never raises."""
+    try:
+        a = _decompress(bytes(pub)) if isinstance(pub, (bytes, bytearray)) else None
+        return a is not None and not _equal(_mul(8, a), (0, 1, 1, 0))
+    except Exception:
+        return False
+
+
 def _expand(seed: bytes) -> tuple[int, bytes]:
     if not isinstance(seed, (bytes, bytearray)) or len(seed) != 32:
         raise ValueError("ed25519 seed must be 32 bytes")
