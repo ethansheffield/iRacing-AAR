@@ -245,6 +245,8 @@ def lap_extras(me, ref) -> dict:
     tyres = {}
     for pos in TYRE_POS:
         vals = [_num(me, f"{pos}tireTemp[{i}]") for i in range(3)]
+        if not all(v is not None for v in vals):       # .ibt laps: carcass temps tempCL/CM/CR, same left to right order
+            vals = [_num(me, f"{pos}temp{s}") for s in ("CL", "CM", "CR")]
         if all(v is not None for v in vals):
             # iRacing order is left to right across the tyre; report inside, middle, outside
             t = [round(float(v.mean()), 1) for v in vals]

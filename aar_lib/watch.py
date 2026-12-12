@@ -30,6 +30,7 @@ class WatchCfg:
     auto_open: bool = True
     lock_file: str = "data/watch.lock"
     stop_file: str = "data/watch.stop"
+    g61_sync: bool = True       # Garage 61 sync is on; only then is the Garage 61 agent worth mentioning
 
 
 class IRacingState:
@@ -148,8 +149,10 @@ def run_watch(wcfg: WatchCfg, do_sync, do_run, inbox_dir: str, log=print, sleep=
                 if d:
                     if not was_driving:
                         log("On track.")
+                    if state["name"] != "driving":
                         set_state("driving")
                     was_driving, left_at = True, None
+                    pending_since = next_try = None     # back on track: drop any post-session sync window
                 elif was_driving:
                     left_at = left_at or now
                     if now - left_at >= LEAVE_GRACE_S:
@@ -163,7 +166,7 @@ def run_watch(wcfg: WatchCfg, do_sync, do_run, inbox_dir: str, log=print, sleep=
                 sync_and_process("manual")
                 pending_since = next_try = None
 
-            if pending_since and now >= next_try:
+            if pending_since and not was_driving and now >= next_try:
                 set_state("syncing", reason="session")
                 got = _safe(do_sync, log)
                 if got:
@@ -171,8 +174,12 @@ def run_watch(wcfg: WatchCfg, do_sync, do_run, inbox_dir: str, log=print, sleep=
                     set_state("ready", report=str(reports[0])) if reports else set_state("idle", detection=ir.available)
                     pending_since = next_try = None
                 elif now - pending_since >= wcfg.sync_delay_s + wcfg.retry_minutes * 60:
-                    log("No new laps showed up on Garage 61. Is the Garage 61 agent running?")
-                    set_state("error", message="No new laps on Garage 61. Is the Garage 61 agent running?")
+                    if wcfg.g61_sync:
+                        msg = "No new laps on Garage 61. Is the Garage 61 agent running?"
+                    else:
+                        msg = "No new laps found after the session. Is iRacing saving telemetry (.ibt files)?"
+                    log(msg)
+                    set_state("error", message=msg)
                     pending_since = next_try = None
                 else:
                     next_try = now + 60

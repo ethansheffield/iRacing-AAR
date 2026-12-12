@@ -171,6 +171,7 @@ def sync(con, *, token: str, inbox_dir: str, base_url: str, days: int, max_reque
     since = datetime.fromisoformat(row["value"]) - timedelta(hours=6) if row else \
         datetime.now(timezone.utc) - timedelta(days=days)
     started = datetime.now(timezone.utc)
+    clean = False
 
     try:
         events = api.events_since(since) if own_sessions else []
@@ -222,8 +223,11 @@ def sync(con, *, token: str, inbox_dir: str, base_url: str, days: int, max_reque
             except G61Error as e:
                 log(f"Reference lap {lap_id} not reachable through the API ({e}). Download it from the website "
                     f"into the inbox instead.")
+        clean = True
     finally:
-        if own_sessions:
+        # Only a clean finish advances last_sync. After a cap, budget or network stop the old value stays, so the
+        # next sync lists the events not reached. Events already done are skipped through synced_events.
+        if own_sessions and clean:
             con.execute("INSERT OR REPLACE INTO sync_state VALUES ('last_sync', ?)", (started.isoformat(),))
             con.commit()
     return written

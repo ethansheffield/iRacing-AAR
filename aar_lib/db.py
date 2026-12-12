@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS lap_corners (
   lap_pct REAL, time_lost_s REAL, min_speed_kph REAL, ref_min_speed_kph REAL,
   brake_diff_m REAL, throttle_late_m REAL, peak_brake REAL, ref_peak_brake REAL,
   coast_m REAL, ref_coast_m REAL, ref_off_track INTEGER,
+  apex_gear INTEGER, ref_apex_gear INTEGER,
   PRIMARY KEY (lap_id, ref_lap_id, corner_name)
 );
 
@@ -185,6 +186,15 @@ _READY: set[str] = set()          # database files whose schema is already set u
 _READY_LOCK = threading.Lock()
 
 
+def _add_column(con, sql: str) -> None:
+    """Run one ALTER TABLE ... ADD COLUMN; another process that migrated first (duplicate column) is fine."""
+    try:
+        con.execute(sql)
+    except sqlite3.OperationalError as e:
+        if "duplicate column" not in str(e).lower():
+            raise
+
+
 def _init_schema(con) -> None:
     # brake_zones holds derived data only (rebuilt from the .ibt on demand). An early version keyed zones on the
     # corner name; drop it so the table is recreated with permanent zone ids. A table missing any current column
@@ -198,11 +208,15 @@ def _init_schema(con) -> None:
         _backfill_session_ref(con)
     cols = {r[1] for r in con.execute("PRAGMA table_info(sessions)")}
     if "hidden" not in cols:
-        con.execute("ALTER TABLE sessions ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+        _add_column(con, "ALTER TABLE sessions ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
     if "source" not in cols:
-        con.execute("ALTER TABLE sessions ADD COLUMN source TEXT")
+        _add_column(con, "ALTER TABLE sessions ADD COLUMN source TEXT")
     if "direction" not in {r[1] for r in con.execute("PRAGMA table_info(tips)")}:
-        con.execute("ALTER TABLE tips ADD COLUMN direction TEXT")       # tips saved before the direction was kept
+        _add_column(con, "ALTER TABLE tips ADD COLUMN direction TEXT")       # tips saved before the direction was kept
+    lc_cols = {r[1] for r in con.execute("PRAGMA table_info(lap_corners)")}
+    for col in ("apex_gear", "ref_apex_gear"):                         # #18: rows saved before keep NULL (unknown)
+        if col not in lc_cols:
+            _add_column(con, f"ALTER TABLE lap_corners ADD COLUMN {col} INTEGER")
     row = con.execute("SELECT MAX(version) FROM schema_version").fetchone()
     if row[0] is None:
         con.execute("INSERT INTO schema_version VALUES (?)", (SCHEMA_VERSION,))
@@ -275,6 +289,78 @@ def repair_names(con) -> int:
     return changed
 
 
+MIGRATION_BACKUPS_KEEP = 3       # aar-migration-*.db copies kept in <data>/backups (the updater keeps its own)
+
+
+class BackupError(Exception):
+    """The safety copy before a migration could not be written. The text is meant to be shown as is."""
+
+
+def _shape(con) -> dict[str, set[str]]:
+    return {t: {c[1] for c in con.execute(f"PRAGMA table_info('{t}')")}
+            for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+
+
+def _needs_migration(con) -> bool:
+    """An existing database missing a table or column _init_schema makes, or at an older schema version."""
+    have = _shape(con)
+    if "sessions" not in have:
+        return False                                   # new or empty file: nothing to keep
+    ref = sqlite3.connect(":memory:")
+    try:
+        ref.row_factory = sqlite3.Row
+        _init_schema(ref)
+        if "ibt_files" in have:                        # the .ibt tables live in ibt_sync; count their changes too
+            from . import ibt_sync
+            ibt_sync._con(ref)
+        want = _shape(ref)
+    finally:
+        ref.close()
+    if any(not cols <= have.get(t, set()) for t, cols in want.items()):
+        return True                                    # extra columns (a newer build's database) change nothing
+    row = con.execute("SELECT MAX(version) FROM schema_version").fetchone()
+    return row[0] is None or row[0] < SCHEMA_VERSION
+
+
+def backup_before_migration(con, path: str | Path, keep: int = MIGRATION_BACKUPS_KEEP) -> Path | None:
+    """Copy the database to <its folder>/backups/aar-migration-<time>.db when the schema is about to change.
+    Keeps the newest `keep`. Returns the copy, or None when nothing migrates. Raises BackupError if the copy
+    fails, so a migration never runs without one; a backup that cannot be pruned never blocks opening."""
+    if not _needs_migration(con):
+        return None
+    path = Path(path)
+    folder = path.parent / "backups"
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    dest = folder / f"{path.stem}-migration-{stamp}.db"
+    n = 2
+    while dest.exists():
+        dest = folder / f"{path.stem}-migration-{stamp}-{n}.db"
+        n += 1
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        dst = sqlite3.connect(dest)
+        try:
+            con.backup(dst)
+        finally:
+            dst.close()
+    except (OSError, sqlite3.Error) as e:
+        try:
+            dest.unlink(missing_ok=True)              # never leave a half written copy that looks like a backup
+        except OSError:
+            pass
+        raise BackupError(f"iRacing AAR needs to make a safety copy of your history before updating it, but could "
+                          f"not write to {folder}. Free some disk space or check that folder, then start the app "
+                          f"again. Your history has not been changed.") from e
+    old = sorted(folder.glob(f"{path.stem}-migration-*.db"), key=lambda p: p.name)
+    for p in old[:-keep] if keep > 0 else old:
+        if p != dest:
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass                                   # locked or read only: tried again at the next migration
+    return dest
+
+
 def connect(path: str | Path) -> sqlite3.Connection:
     """Open the database. Schema setup and migrations run once per file per process, not on every call
     (the app opens connections often)."""
@@ -289,7 +375,13 @@ def connect(path: str | Path) -> sqlite3.Connection:
         with _READY_LOCK:
             if not memory:
                 con.execute("PRAGMA journal_mode=WAL")       # the app reads while background work writes
+                backup_before_migration(con, path)          # #30: a copy before any schema change
             _init_schema(con)
+            if not memory and con.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ibt_files'").fetchone():
+                from . import ibt_sync
+                ibt_sync._con(con)                       # .ibt table changes right after the copy, not later
+                con.commit()
             if not memory:
                 _READY.add(key)
     return con
@@ -333,15 +425,52 @@ def upsert_lap(con, meta: dict, *, is_own: bool, source_file: str) -> None:
     con.commit()
 
 
-def link_lap_to_session(con, lap_id: str, lap_time_s: float, tolerance_s: float = 0.005) -> int | None:
-    """Match an own telemetry lap to a session export row by lap time."""
-    row = con.execute("""SELECT session_id, run, lap_no FROM session_laps
-                         WHERE lap_time_s > ? AND lap_time_s < ? ORDER BY ABS(lap_time_s - ?) LIMIT 1""",
-                      (lap_time_s - tolerance_s, lap_time_s + tolerance_s, lap_time_s)).fetchone()
-    if not row:
+def _track_key(name: str | None) -> str:
+    """Track names compared across sources: accents dropped, lowercase, letters and digits only."""
+    import unicodedata
+    text = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode().lower()
+    return "".join(c for c in text if c.isalnum())
+
+
+def link_lap_to_session(con, lap_id: str, lap_time_s: float, tolerance_s: float = 0.005,
+                        lap_date: str | None = None) -> int | None:
+    """Match an own telemetry lap to a session export row by lap time.
+    - same combo: any lap of the session within the tolerance;
+    - session with no combo yet (a Garage 61 export names no car or track): only the session's best lap, and the
+      session takes the lap's car and track;
+    - different combo: only the session's best lap on the same track (names compared by _track_key); the
+      session keeps its names.
+    A time match never renames a session that has a combo. With lap_date (YYYY-MM-DD) the session must also
+    have started within one day of it."""
+    lap = con.execute("SELECT car, track, combo FROM laps WHERE lap_id=?", (lap_id,)).fetchone()
+    combo = lap["combo"] if lap else None
+    rows = con.execute("""SELECT sl.session_id, sl.run, sl.lap_no, sl.lap_time_s, s.combo, s.track, s.best_lap_s
+                          FROM session_laps sl JOIN sessions s ON s.id = sl.session_id
+                          WHERE sl.lap_time_s > ? AND sl.lap_time_s < ?
+                          AND (? IS NULL OR s.started_at IS NULL
+                               OR ABS(julianday(substr(s.started_at, 1, 10)) - julianday(?)) <= 1)""",
+                       (lap_time_s - tolerance_s, lap_time_s + tolerance_s, lap_date, lap_date)).fetchall()
+
+    def rank(r) -> int | None:
+        is_best = r["best_lap_s"] is not None and abs(r["best_lap_s"] - lap_time_s) <= tolerance_s
+        if combo and r["combo"] == combo:
+            return 0
+        if r["combo"] is None:
+            return 1 if is_best else None
+        if lap and is_best and _track_key(r["track"]) and _track_key(r["track"]) == _track_key(lap["track"]):
+            return 2
         return None
+
+    ranked = [(rank(r), abs(r["lap_time_s"] - lap_time_s), r) for r in rows]
+    ranked = sorted((x for x in ranked if x[0] is not None), key=lambda x: x[:2])
+    if not ranked:
+        return None
+    row = ranked[0][2]
     con.execute("UPDATE laps SET session_id=?, run=?, lap_no=? WHERE lap_id=?",
                 (row["session_id"], row["run"], row["lap_no"], lap_id))
+    if row["combo"] is None and combo and lap["car"] and lap["track"]:
+        con.execute("UPDATE sessions SET car=?, track=?, combo=? WHERE id=? AND combo IS NULL",
+                    (lap["car"], lap["track"], combo, row["session_id"]))
     con.commit()
     return row["session_id"]
 
@@ -429,10 +558,14 @@ def reference_options(con, session: dict) -> dict:
 
 def save_corners(con, lap_id: str, ref_lap_id: str, rows: list[dict]) -> None:
     for r in rows:
-        con.execute("INSERT OR REPLACE INTO lap_corners VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        con.execute("""INSERT OR REPLACE INTO lap_corners (lap_id, ref_lap_id, corner_name, lap_pct, time_lost_s,
+                       min_speed_kph, ref_min_speed_kph, brake_diff_m, throttle_late_m, peak_brake, ref_peak_brake,
+                       coast_m, ref_coast_m, ref_off_track, apex_gear, ref_apex_gear)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (lap_id, ref_lap_id, r["name"], r["lap_pct"], r["time_lost_s"], r["me_min_kph"],
                      r["ref_min_kph"], r["brake_diff_m"], r["throttle_late_m"], r["me_peak_brake"],
-                     r["ref_peak_brake"], r["me_coast_m"], r["ref_coast_m"], int(r["ref_off_track"])))
+                     r["ref_peak_brake"], r["me_coast_m"], r["ref_coast_m"], int(r["ref_off_track"]),
+                     r.get("me_apex_gear"), r.get("ref_apex_gear")))
     con.commit()
 
 

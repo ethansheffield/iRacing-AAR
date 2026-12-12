@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import techniques
+from . import stability, techniques
 
 # ---------- thresholds (documented in docs/metrics.md) ----------
 OVERDRIVE_BRAKE_LATER_M = 5        # brake_diff_m below minus this
@@ -48,7 +48,9 @@ class Flag:
 
 # ---------- rules ----------
 
-def corner_flags(rows: list[dict]) -> list[Flag]:
+def corner_flags(rows: list[dict], *, same_rig: bool) -> list[Flag]:
+    """same_rig: the reference is your own lap (braking._same_rig). Overbraking compares pedal travel (Brake 0..1),
+    so it only fires on the same rig, never against another driver's pedal (#10)."""
     out: list[Flag] = []
     for r in rows:
         name, lost = r["name"], max(float(r["time_lost_s"]), 0.0)
@@ -65,7 +67,8 @@ def corner_flags(rows: list[dict]) -> list[Flag]:
                             f"You brake {e['brake_later_m']}m later than the reference but apex "
                             f"{round(dmin)} km/h slower ({e['me_min_kph']} vs {e['ref_min_kph']}) and reach full "
                             f"throttle {e['throttle_late_m']}m later. Brake a touch earlier and carry speed to the apex."))
-        if r["me_peak_brake"] - r["ref_peak_brake"] > OVERBRAKE_PEAK_DIFF and dmin > OVERBRAKE_MIN_SPEED_KPH:
+        if same_rig and r["me_peak_brake"] - r["ref_peak_brake"] > OVERBRAKE_PEAK_DIFF \
+                and dmin > OVERBRAKE_MIN_SPEED_KPH:
             e = ev | {"me_peak_pct": round(r["me_peak_brake"] * 100), "ref_peak_pct": round(r["ref_peak_brake"] * 100)}
             out.append(Flag("overbraking", name, lost, e,
                             f"Peak brake {e['me_peak_pct']}% vs {e['ref_peak_pct']}% and minimum speed "
@@ -133,6 +136,14 @@ def lockup_starts(speed, lf_speed, rf_speed, brake, min_len: int = MIN_EVENT_SAM
     return _events(lockup_mask(speed, lf_speed, rf_speed, brake), min_len)
 
 
+WHEEL_CORNER_GAP = 0.05           # a lockup or wheelspin belongs to a corner within 5% of the lap
+
+
+def corner_at(corners: list[dict], pct: float) -> dict | None:
+    """The corner a wheel event at pct belongs to (nearest, across start/finish), else None."""
+    return stability.nearest_corner(corners, pct, WHEEL_CORNER_GAP)
+
+
 def wheel_flags(own_df, corners: list[dict]) -> list[Flag]:
     """Lockups and wheelspin from wheel speeds. Own laps only (reference CSVs lack wheel speeds)."""
     need = {"LFspeed", "RFspeed", "LRspeed", "RRspeed", "Speed", "Brake", "Throttle", "LapDistPct"}
@@ -144,15 +155,10 @@ def wheel_flags(own_df, corners: list[dict]) -> list[Flag]:
     lock = lockup_mask(v, own_df["LFspeed"].to_numpy(), own_df["RFspeed"].to_numpy(), own_df["Brake"].to_numpy())
     spin = fast & (own_df["Throttle"].to_numpy() > WHEELSPIN_THROTTLE) & (rear > v * WHEELSPIN_RATIO)
     pct = own_df["LapDistPct"].to_numpy()
-
-    def corner_at(p):
-        best = min(corners, key=lambda c: abs(c["lap_pct"] - p), default=None)
-        return best if best and abs(best["lap_pct"] - p) < 0.05 else None
-
     out = []
     for kind, mask, verb in (("lockup", lock, "Front lockup"), ("wheelspin", spin, "Rear wheelspin")):
-        for s in _events(mask, MIN_EVENT_SAMPLES):
-            row = corner_at(pct[s])
+        for s in _events(mask, stability.min_samples(MIN_EVENT_SAMPLES, stability.sample_rate_hz(own_df))):
+            row = corner_at(corners, pct[s])
             name = row["name"] if row else None
             lab = (row.get("label") or name) if row else None
             e = {"lap_pct": round(float(pct[s]) * 100), "corner": name}
@@ -177,9 +183,9 @@ def stability_flags(stab: dict | None) -> list[Flag]:
     return out
 
 
-def all_flags(compare: dict, session: dict | None) -> list[Flag]:
+def all_flags(compare: dict, session: dict | None, *, same_rig: bool) -> list[Flag]:
     rows = compare["corners"]
-    return corner_flags(rows) + sector_flags(session["sectors"] if session else None) + \
+    return corner_flags(rows, same_rig=same_rig) + sector_flags(session["sectors"] if session else None) + \
         wheel_flags(compare.get("_me_df"), rows) + stability_flags(compare.get("stability"))
 
 
@@ -199,14 +205,16 @@ def _prev_corner_flags(con, s: dict) -> set[tuple[str, str]]:
     ref = {"lap_id": ref_id} if ref_id else None
     if not lap or not ref:
         return set()
+    from .braking import _same_rig      # braking imports coach, so not at module level
     rows = []
     for c in con.execute("SELECT * FROM lap_corners WHERE lap_id=? AND ref_lap_id=?", (lap["lap_id"], ref["lap_id"])):
         rows.append({"name": c["corner_name"], "time_lost_s": c["time_lost_s"], "me_min_kph": c["min_speed_kph"],
                      "ref_min_kph": c["ref_min_speed_kph"], "brake_diff_m": c["brake_diff_m"],
                      "throttle_late_m": c["throttle_late_m"], "me_peak_brake": c["peak_brake"],
                      "ref_peak_brake": c["ref_peak_brake"], "me_coast_m": c["coast_m"], "ref_coast_m": c["ref_coast_m"],
-                     "ref_off_track": bool(c["ref_off_track"])})
-    return {(f.id, f.corner) for f in corner_flags(rows)}
+                     "ref_off_track": bool(c["ref_off_track"]),
+                     "me_apex_gear": c["apex_gear"], "ref_apex_gear": c["ref_apex_gear"]})   # NULL on old rows
+    return {(f.id, f.corner) for f in corner_flags(rows, same_rig=_same_rig(con, ref))}
 
 
 def pick_focus(flags: list[Flag], repeated: set[tuple[str, str]]) -> dict:
@@ -255,7 +263,7 @@ _FIX_TITLES = {
 }
 
 
-def compose(focus: dict) -> dict:
+def compose(focus: dict, own_ref: bool = False) -> dict:
     out = {"fix": None, "stop": None}
     if focus["fix"]:
         f = focus["fix"]["flag"]
@@ -263,10 +271,10 @@ def compose(focus: dict) -> dict:
         for x in focus["fix"]["extra"]:
             if x.id == "ref_curb_use":
                 text += " " + x.text.split(". ")[0] + "."
-        how = techniques.how_to(f.id, f.evidence)
+        how = techniques.how_to(f.id, f.evidence, own_ref)
         curb = next((x for x in focus["fix"]["extra"] if x.id == "ref_curb_use"), None)
         if how and curb:
-            how["steps"] = [techniques.LIBRARY["ref_curb_use"]["steps"][0]] + how["steps"]
+            how["steps"] = [techniques.how_to("ref_curb_use", {}, own_ref)["steps"][0]] + how["steps"]
         gear = next((x for x in focus["fix"]["extra"] if x.id == "low_gear"), None)
         if how and gear:
             how["steps"] = [f"Stay in gear {gear.evidence['ref_gear']} (one fewer downshift). The car settles and needs less braking."] + how["steps"]
@@ -277,13 +285,20 @@ def compose(focus: dict) -> dict:
                       "time_lost_s": f.evidence.get("time_lost_s")}
     if focus["stop"]:
         fs = focus["stop"]["flags"]
-        names = ", ".join(short_place(f.shown) for f in fs if f.corner)
+        places = [short_place(f.shown) for f in fs if f.corner]
+        names = ", ".join(places)
         text, ev = _stop_text(focus["stop"]["flag_id"], fs)
+        if len(places) > 1:
+            where = f" Also at: {names}."
+        elif places and fs[0].shown not in text:       # one corner (#16): name it once, never "Also at" itself
+            where = f" At: {names}."
+        else:
+            where = ""
         top = max(fs, key=lambda f: f.severity_s)
-        how = techniques.how_to(focus["stop"]["flag_id"], top.evidence)
+        how = techniques.how_to(focus["stop"]["flag_id"], top.evidence, own_ref)
         if how:
             how["targets"] = [f"{top.shown}: {t}" for t in how["targets"]]
-        out["stop"] = {"title": _STOP_TITLES[focus["stop"]["flag_id"]], "text": f"{text} Also at: {names}." if names else text, "how": how,
+        out["stop"] = {"title": _STOP_TITLES[focus["stop"]["flag_id"]], "text": text + where, "how": how,
                        "evidence": {"corners": names} | ev, "flag_id": focus["stop"]["flag_id"],
                        "corners": [f.corner for f in fs if f.corner]}
     return out
@@ -361,8 +376,11 @@ def word_it(item: dict, cfg: dict) -> tuple[str, str]:
 
 # ---------- training blocks ----------
 
-def _block_target(fix: dict) -> tuple[str, float, str]:
+def _block_target(fix: dict, *, same_rig: bool) -> tuple[str, float, str] | None:
+    """None when the fix cannot be a block: overbraking against another rig (pedal travel is not comparable)."""
     ev, fid = fix["evidence"], fix["flag_id"]
+    if fid == "overbraking" and not same_rig:
+        return None
     if fid == "overbraking":
         return "peak_brake_gap", 0.05, f"peak brake within 5 points of the reference at {fix.get('label') or fix['corner']}"
     if fid == "coasting":
@@ -387,10 +405,16 @@ def _metric_value(con, metric: str, corner: str, lap_id: str, ref_lap_id: str):
             "time_lost_s": c["time_lost_s"]}[metric]
 
 
-def update_block(con, s: dict, fix: dict | None, lap_id: str, ref_lap_id: str) -> dict | None:
-    """Advance or start the training block for this combo. Safe to call repeatedly for one session."""
+def update_block(con, s: dict, fix: dict | None, lap_id: str, ref_lap_id: str, *, same_rig: bool) -> dict | None:
+    """Advance or start the training block for this combo. Safe to call repeatedly for one session.
+    same_rig False: an active overbraking block (stored before #10) ends as expired, since its peak brake gap would
+    be judged against another driver's pedal, and no new overbraking block starts."""
     blk = con.execute("SELECT * FROM focus_blocks WHERE combo=? AND status='active' ORDER BY id DESC LIMIT 1",
                       (s["combo"],)).fetchone()
+    if blk and not same_rig and blk["metric"] == "peak_brake_gap":
+        con.execute("UPDATE focus_blocks SET status='expired' WHERE id=?", (blk["id"],))
+        con.commit()
+        blk = None
     if blk and blk["last_session_id"] != s["id"] and blk["started_session_id"] != s["id"]:
         val = _metric_value(con, blk["metric"], blk["corner_name"], lap_id, ref_lap_id)
         hit = val is not None and val <= blk["target"]
@@ -403,8 +427,9 @@ def update_block(con, s: dict, fix: dict | None, lap_id: str, ref_lap_id: str) -
         blk = con.execute("SELECT * FROM focus_blocks WHERE id=?", (blk["id"],)).fetchone()
         if blk["status"] != "active":
             blk = None
-    if not blk and fix:
-        metric, target, text = _block_target(fix)
+    target_ = _block_target(fix, same_rig=same_rig) if (not blk and fix) else None
+    if target_:
+        metric, target, text = target_
         bid = con.execute("""INSERT INTO focus_blocks (combo, flag_id, corner_name, label, metric, target,
                              started_session_id, sessions_planned, sessions_done, hits_in_row, last_session_id)
                              VALUES (?,?,?,?,?,?,?,3,1,0,?)""",
@@ -453,16 +478,19 @@ def _relabel_all(obj, long: str, word: str):
 # ---------- entry point used by the pipeline ----------
 
 def build_coach(con, s: dict, session: dict | None, compare: dict, trend: dict | None, cfg: dict,
-                ref_label: dict | None = None, blocks: bool = True, min_clean_laps: int = 3) -> dict:
+                ref_label: dict | None = None, blocks: bool = True, min_clean_laps: int = 3, *,
+                same_rig: bool) -> dict:
     """ref_label: set when the reference is your own lap ({"long": "your best lap", "word": "PB"}).
-    blocks: training blocks need a fixed reference, so they only run against a Garage 61 reference."""
-    flags = all_flags(compare, session)
+    blocks: training blocks need a fixed reference, so they only run against a Garage 61 reference.
+    same_rig: the reference is your own lap (braking._same_rig); overbraking only compares on the same rig."""
+    flags = all_flags(compare, session, same_rig=same_rig)
     shown = {r["name"]: r.get("label") or r["name"] for r in compare.get("corners") or []}
     focus = pick_focus(flags, _prev_corner_flags(con, s))
-    items = compose(focus)
+    items = compose(focus, own_ref=ref_label is not None)
     if ref_label:
         items = {k: _relabel_all(v, ref_label["long"], ref_label["word"]) for k, v in items.items()}
-    block = update_block(con, s, items["fix"], compare["me"]["lap_id"], compare["ref"]["lap_id"]) if blocks else None
+    block = update_block(con, s, items["fix"], compare["me"]["lap_id"], compare["ref"]["lap_id"],
+                         same_rig=same_rig) if blocks else None
 
     sources = set()
     for k in ("fix", "stop"):

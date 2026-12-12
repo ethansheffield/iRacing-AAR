@@ -16,6 +16,7 @@ from pathlib import Path
 CHANNELS_CHECK_NAME = "Phase 1 channels"
 CHANNELS_DEFAULT_RECENT_DAYS = 7     # used when the settings carry no IBT_RECENT_DAYS
 CHANNELS_MAX_FILE_OPENS = 5          # cars with no stored probe: read at most this many .ibt headers in total
+UPDATES_NO_KEY = "Updates are switched off until a release key is set (see Publishing a release in README.md)"
 
 
 def _check(name, fn):
@@ -38,7 +39,7 @@ def run(cfg: dict, online: bool = True) -> list[tuple[str, str, str]]:
 
     def packages():
         missing = []
-        for mod in ("pandas", "numpy", "scipy", "jinja2", "requests"):
+        for mod in ("pandas", "numpy", "scipy", "jinja2", "requests", "yaml"):
             try:
                 importlib.import_module(mod)
             except ImportError:
@@ -177,7 +178,10 @@ def run(cfg: dict, online: bool = True) -> list[tuple[str, str, str]]:
             return ("PASS", "chart library reachable") if r.ok else ("WARN", f"chart CDN returned {r.status_code}; charts may not draw")
         out.append(_check("Report charts", charts))
 
-    if online and cfg.get("UPDATE_CHECK", True):
+    from . import updater as _updater
+    if cfg.get("UPDATE_CHECK", True) and not _updater.release_key_set(_updater.RELEASE_PUBLIC_KEY_HEX):
+        out.append(("WARN", "Updates", UPDATES_NO_KEY))
+    elif online and cfg.get("UPDATE_CHECK", True):
         def updates():
             import time
             import requests

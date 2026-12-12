@@ -36,6 +36,7 @@ from .watch import WatchCfg, run_watch
 
 TEMPLATES = Path(__file__).parent / "templates"
 ASSETS = Path(__file__).parent / "assets" / "fonts"
+CHARTJS = Path(__file__).parent / "assets" / "chart.umd.js"      # Chart.js 4.4.1 (MIT), served once for every report
 APP_DIR = Path(__file__).resolve().parent.parent
 HELPER_SRC = Path(__file__).parent / "update_helper.py"
 UPDATE_FIRST_DELAY_S = 30
@@ -65,6 +66,7 @@ class Core:
         self.version = version
         self.windows = sys.platform.startswith("win")
         self.http = None                           # one requests.Session, made on first use
+        self.release_key = updater.RELEASE_PUBLIC_KEY_HEX   # tests pass their own key
         self.launcher = launch_detached            # replaced in tests so no real process starts
         self.update_busy: str | None = None        # None, "checking", "downloading" or "applying"
         self._update_lock = threading.Lock()       # one check, download or apply at a time
@@ -146,7 +148,8 @@ class Core:
         """Start from the cached check (same version only), so a known update shows before the first check."""
         cache = _read_json(self.update_file)
         state = {"current": self.version, "latest": None, "newer": False, "required": False, "notes": "",
-                 "zipball_url": None, "html_url": None, "checked_at": None, "error": None, "retry_at": None,
+                 "zipball_url": None, "html_url": None, "sig_url": None, "checked_at": None, "error": None,
+                 "retry_at": None,
                  "apply_error": None}
         if cache.get("current") == self.version:
             state.update({k: cache.get(k) for k in updater.STATE_KEYS if k in cache})
@@ -159,6 +162,8 @@ class Core:
         st.setdefault("apply_error", None)
         latest = st.get("latest")
         st["staged"] = bool(latest) and staged_version(self.app_dir) == latest
+        if st["staged"] and not updater.staged_required(self.app_dir / ".update" / "staged"):
+            st["required"] = False      # "[required]" in the notes only counts when the signature says so
         st["dev_copy"] = (self.app_dir / ".git").exists()
         st["busy"] = "applying" if self._applying else self.update_busy
         last = _read_json(self.update_file).get("last_result")
@@ -187,8 +192,9 @@ class Core:
             return
         upd = self.app_dir / ".update"
         self.log(f"Downloading update {latest}")
+        sig = updater.fetch_signature(st.get("sig_url"), self.http_session(), self.release_key)
         zip_path = updater.download(url, upd / "download.zip", self.http_session())
-        updater.stage(zip_path, upd / "staged", latest)
+        updater.stage(zip_path, upd / "staged", latest, signature=sig, public_key_hex=self.release_key)
         self.log(f"Update {latest} downloaded and checked")
 
     def run_check(self, force: bool = False) -> None:
@@ -282,7 +288,8 @@ class Core:
         s = self.s
         wcfg = WatchCfg(sync_delay_s=s["SYNC_DELAY_AFTER_SESSION_S"] if s.get("G61_SYNC_OWN_SESSIONS") else 25,
                         retry_minutes=s["SYNC_RETRY_MINUTES"], poll_minutes=s["POLL_MINUTES"], auto_open=False,
-                        lock_file=s["LOCK_FILE"], stop_file=s["STOP_FILE"])
+                        lock_file=s["LOCK_FILE"], stop_file=s["STOP_FILE"],
+                        g61_sync=bool(s.get("G61_TOKEN") and s.get("G61_SYNC_OWN_SESSIONS")))
         try:
             run_watch(wcfg, do_sync=self.sync_fn, do_run=self.run_pipeline, inbox_dir=s["INBOX_DIR"],
                       log=self.log, stop_event=self.stop, sync_now=self.sync_now, on_state=self.on_state)
@@ -664,6 +671,8 @@ def pending_required_install(app_dir: Path, data_dir: Path, current: str, drivin
         return None
     if staged_version(app_dir) != latest:
         return None
+    if not updater.staged_required(Path(app_dir) / ".update" / "staged"):
+        return None           # not signed as required: friends are asked first
     if attempt_marker(app_dir, latest).exists():
         return None           # already launched once for this version: never loop, Update now still works
     last = cache.get("last_result")
@@ -763,9 +772,12 @@ def make_handler(core: Core, extra: dict):
                 if p == "/api/checks":
                     return self._send(200, [list(r) for r in doctor.run(s, online=bool(s.get("G61_TOKEN")))])
                 if p.startswith("/assets/"):
-                    f = ASSETS / Path(unquote(p[len("/assets/"):])).name
+                    name = Path(unquote(p[len("/assets/"):])).name
+                    f = ASSETS / name
                     if f.suffix == ".woff2" and f.exists():
                         return self._send(200, f.read_bytes(), "font/woff2")
+                    if name == CHARTJS.name and CHARTJS.exists():
+                        return self._send(200, CHARTJS.read_bytes(), "application/javascript")
                     return self._send(404, {"error": "not found"})
                 if p.startswith("/reports/"):
                     f = Path(s["REPORTS_DIR"]) / Path(unquote(p[len("/reports/"):])).name
@@ -962,6 +974,14 @@ def run_app(s: dict, sync_fn, api_used, version: str = "") -> None:
     if second_launch(data_dir, open_window=lambda u: open_window(s, u), note=notify,
                      log=lambda m: _append_log(s["LOG_FILE"], m)):
         return
+    try:
+        db.connect(s["DB_PATH"]).close()              # any schema migration and its safety copy happen here, first
+    except db.BackupError as e:
+        _append_log(s["LOG_FILE"], str(e))
+        notify("iRacing AAR", str(e))
+        return
+    except Exception:
+        pass                                          # any other database error shows where it is used, as before
     core = Core(s, sync_fn, s["LOG_FILE"], version=version or VERSION)
     server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(core, {"api_used": api_used, "version": version}))
     url = f"http://127.0.0.1:{server.server_address[1]}/"

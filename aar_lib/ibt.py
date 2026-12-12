@@ -51,7 +51,10 @@ class IBT:
         return self._col(self._rows[a:b], name)
 
     def channels(self, names: list[str]) -> dict[str, np.ndarray]:
-        """Several whole-file channels in one pass over the file, in chunks. Missing names are left out."""
+        """Several whole-file channels in one pass over the file, in chunks. Missing names are left out.
+        Raises ValueError after close(), since the data is no longer mapped."""
+        if self._rows is None:
+            raise ValueError(f"IBT file is closed: cannot read channels from {self.path}")
         spec = {}
         for n in names:
             if n in self.vars:

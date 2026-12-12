@@ -18,8 +18,9 @@ def _halfway(me: float, ref: float, step: float, cap: float | None = None) -> fl
 
 
 def _peak_target(me_pct: float, ref_pct: float) -> int:
-    t = _halfway(me_pct, ref_pct, 5)
-    return int(math.floor(t / 5) * 5) if t < me_pct else int(t)
+    if ref_pct < me_pct:
+        return int(math.floor((me_pct + ref_pct) / 2 / 5) * 5)       # rounded down to 5%
+    return int(_halfway(me_pct, ref_pct, 5))
 
 
 SESSION_PLAN = "Three blocks of 5 laps on this corner. Drive the rest of the lap at about 90% so your attention stays here."
@@ -74,10 +75,16 @@ LIBRARY = {
         "targets": lambda e: [f"Full throttle about {max(e['throttle_late_m'] // 2, 5)}m sooner than now"],
     },
     "ref_curb_use": {
-        "why": "The reference goes over the curbs or uses track limits here, so part of his speed is line, not braking.",
+        "why": "The reference goes over the curbs or uses track limits here, so part of its speed is line, not braking.",
         "steps": [
-            "Load his ghost (Garage 61 ghost lap) and follow it through this corner only, at your own pace.",
-            "Copy the line first: where he turns in, which curbs he uses.",
+            "Load the reference lap's ghost in Garage 61 and follow it through this corner only, at your own pace.",
+            "Copy the line first: where the reference turns in and which curbs it uses.",
+            "Only then work on braking with the drills above.",
+        ],
+        # reference is your own PB: nothing to load in Garage 61
+        "own_steps": [
+            "Watch your PB lap's line through this corner in the replay, or follow your own best line.",
+            "Copy the line first: where the reference turns in and which curbs it uses.",
             "Only then work on braking with the drills above.",
         ],
         "targets": lambda e: ["Match the reference line through this corner before changing braking"],
@@ -121,7 +128,7 @@ LIBRARY = {
 }
 
 
-def how_to(flag_id: str, evidence: dict) -> dict | None:
+def how_to(flag_id: str, evidence: dict, own_ref: bool = False) -> dict | None:
     item = LIBRARY.get(flag_id)
     if not item:
         return None
@@ -129,4 +136,4 @@ def how_to(flag_id: str, evidence: dict) -> dict | None:
         targets = item["targets"](evidence)
     except (KeyError, TypeError):
         targets = []
-    return {"why": item["why"], "steps": item["steps"], "targets": targets, "plan": SESSION_PLAN}
+    return {"why": item["why"], "steps": item["own_steps"] if own_ref and "own_steps" in item else item["steps"], "targets": targets, "plan": SESSION_PLAN}

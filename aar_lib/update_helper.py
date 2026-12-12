@@ -401,6 +401,7 @@ def apply_detail(app_dir: Path, data_dir: Path, version_from: str, version_to: s
     log(f"database backup: {db_copy}" if db_copy else "no database yet, database backup skipped")
 
     started = False
+    pip_ran = False
     try:
         log(f"moving the old version to {backup} and copying the new files in")
         started = True
@@ -414,6 +415,7 @@ def apply_detail(app_dir: Path, data_dir: Path, version_from: str, version_to: s
         py = venv_python(app_dir)
         if requirements_changed(app_dir, backup):
             log("requirements.txt changed: running pip install")
+            pip_ran = True              # even a failed pip may have changed packages
             rc, _ = run([py, "-m", "pip", "install", "-r", "requirements.txt", "--quiet"])
             if rc != 0:
                 raise RuntimeError(f"pip install exited with {rc}")
@@ -435,15 +437,30 @@ def apply_detail(app_dir: Path, data_dir: Path, version_from: str, version_to: s
         except Exception as re_err:
             return fail(f"{msg}; {ROLLBACK_FAILED} ({type(re_err).__name__}: {re_err}), "
                         f"the old files are in {backup}")
-        return fail(f"{msg}; still on {version_from}")
+        return fail(f"{msg}; still on {version_from}" + (_reinstall_old_packages(run, py, log) if pip_ran else ""))
 
-    for leftover in (staged, download, *sorted((app_dir / ".update").glob(ATTEMPT_MARKER_GLOB))):
+    for leftover in (staged, app_dir / ".update" / "staged.required", download, *sorted((app_dir / ".update").glob(ATTEMPT_MARKER_GLOB))):
         try:
             _remove(leftover)
         except OSError as e:
             log(f"could not delete {leftover} ({type(e).__name__}: {e})")
     log(f"updated to {version_to}")
     return True, None
+
+
+def _reinstall_old_packages(run, py: str, log) -> str:
+    """After a rollback, put back the packages the restored requirements.txt asks for (#31).
+    Returns "" on success, else a note for the error message. Never raises."""
+    log("reinstalling the old packages from the restored requirements.txt")
+    try:
+        rc, _ = run([py, "-m", "pip", "install", "-r", "requirements.txt", "--quiet"])
+    except Exception as e:
+        rc = f"{type(e).__name__}: {e}"
+    if rc == 0:
+        log("old packages reinstalled")
+        return ""
+    log(f"could not reinstall the old packages ({rc})")
+    return f"; the old packages could not be reinstalled (pip exit {rc}), run install.bat again"
 
 
 def apply(app_dir: Path, data_dir: Path, version_from: str, version_to: str, run, wait_exit, log) -> bool:

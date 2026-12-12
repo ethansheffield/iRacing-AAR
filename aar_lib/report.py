@@ -7,6 +7,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from jinja2.utils import htmlsafe_json_dumps
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
@@ -15,7 +16,7 @@ G61_APP_URL = "https://garage61.net/app"
 
 # Bump when the template or the report's content changes. Reports with an older stamp are rebuilt the next
 # time they are opened from the app (never all at once).
-REPORT_VERSION = 14
+REPORT_VERSION = 15
 _VERSION_RE = re.compile(rb'<meta name="aar-report-version" content="(\d+)"')
 
 # Plain-language help shown behind the (i) icons in the report and the app. Keep in step with docs/metrics.md.
@@ -122,7 +123,7 @@ def _env() -> Environment:
     env.globals["loss_tone"] = loss_tone
     env.filters["laptime"] = fmt_laptime
     env.filters["signed"] = lambda v, d=2: "" if v is None else (f"+{v:.{d}f}" if v > 0 else f"{v:.{d}f}")
-    env.filters["tojson_safe"] = lambda v: Markup(json.dumps(v).replace("</", "<\\/"))
+    env.filters["tojson_safe"] = htmlsafe_json_dumps      # escapes < > & and apostrophe, like the built-in tojson
     return env
 
 
@@ -555,4 +556,18 @@ def render(out_path: str | Path, *, title: str, subtitle: str = "", compare: dic
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
+    _share_chartjs(out.parent)
     return out
+
+
+CHARTJS = Path(__file__).parent / "assets" / "chart.umd.js"
+
+
+def _share_chartjs(folder: Path) -> None:
+    """One copy of Chart.js beside the reports, for a report opened as a file (the app serves /assets instead)."""
+    dest = folder / CHARTJS.name
+    try:
+        if CHARTJS.exists() and (not dest.exists() or dest.stat().st_size != CHARTJS.stat().st_size):
+            dest.write_bytes(CHARTJS.read_bytes())
+    except OSError:
+        pass                                           # charts then need the app; the report itself is written

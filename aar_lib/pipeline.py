@@ -1,8 +1,10 @@
 """`aar.py run`: inbox -> SQLite -> combined session reports."""
 from __future__ import annotations
 
+import os
 import re
 import shutil
+import sqlite3
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -32,14 +34,49 @@ class Cfg:
     min_clean_laps: int = 3            # MIN_CLEAN_LAPS_FOR_STATS: below it the report shows "--" for spread stats
 
 
-def _move(path: Path, processed_dir: str) -> Path:
+def _dest(path: Path, processed_dir: str) -> Path:
+    """Where _move puts `path`. Known before the move so the DB can point there first."""
     dest_dir = Path(processed_dir) / date.today().isoformat()
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / path.name
     if dest.exists():
         dest = dest_dir / f"{path.stem}_{path.stat().st_mtime_ns}{path.suffix}"
+    return dest
+
+
+def _move(path: Path, processed_dir: str, dest: Path | None = None) -> Path:
+    dest = dest or _dest(path, processed_dir)
     shutil.move(str(path), dest)
     return dest
+
+
+def _repair_session_files(con, processed_dir: str) -> int:
+    """Sessions whose export path was never committed (a kill between the move and the commit in older builds)
+    get it back from processed/. Runs once per database: newer builds commit the path before the move.
+    Returns rows repaired."""
+    con.execute("CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT)")
+    if con.execute("SELECT 1 FROM sync_state WHERE key='session_files_repaired'").fetchone():
+        return 0
+    missing = con.execute("""SELECT id, export_file FROM sessions WHERE export_file IS NOT NULL
+                             AND id NOT IN (SELECT session_id FROM session_files)""").fetchall()
+    fixed = 0
+    if missing and Path(processed_dir).exists():
+        found: dict[str, list[str]] = {}                # one walk of processed/: file name -> paths
+        for folder, _dirs, names in os.walk(processed_dir):
+            for n in names:
+                found.setdefault(n, []).append(os.path.join(folder, n))
+        for r in missing:
+            name = Path(r["export_file"])
+            hits = found.get(name.name, []) + [p for n, ps in found.items()    # plus copies renamed on a clash
+                                                 if n.startswith(f"{name.stem}_") and n.endswith(name.suffix)
+                                                 for p in ps]
+            if hits:
+                newest = max(hits, key=lambda p: (os.path.getmtime(p), p))      # the latest ingest of that export
+                con.execute("INSERT OR REPLACE INTO session_files VALUES (?,?)", (r["id"], newest))
+                fixed += 1
+    con.execute("INSERT OR REPLACE INTO sync_state VALUES ('session_files_repaired', ?)", (db.now(),))
+    con.commit()
+    return fixed
 
 
 def _compare_kwargs(cfg: Cfg) -> dict:
@@ -89,6 +126,14 @@ def _compare_lap(con, cfg: Cfg, lap_row: dict, ref: dict, metrics_only: bool = F
 
 def run(cfg: Cfg, log=print) -> list[Path]:
     con = db.connect(cfg.db_path)
+    try:
+        return _run(con, cfg, log)
+    finally:
+        con.close()
+
+
+def _run(con, cfg: Cfg, log) -> list[Path]:
+    _repair_session_files(con, cfg.processed_dir)
     inbox = Path(cfg.inbox_dir)
     files = sorted([*inbox.glob("*.csv"), *inbox.glob("*.csv.gz")]) if inbox.exists() else []
     if not files:
@@ -120,9 +165,12 @@ def run(cfg: Cfg, log=print) -> list[Path]:
         if sess.get("car") and sess.get("track"):      # .ibt exports carry the real names (filenames are lossy)
             db.set_session_combo(con, sid, sess["car"], sess["track"], f"{slug(sess['car'])}__{slug(sess['track'])}")
         touched_sessions.add(sid)
-        moved = _move(Path(m["path"]), cfg.processed_dir)
-        con.execute("INSERT OR REPLACE INTO session_files VALUES (?,?)", (sid, str(moved)))
+        # the path is committed before the move: a kill in between leaves the file in the inbox, and the next
+        # run ingests it again and rewrites the path
+        dest = _dest(Path(m["path"]), cfg.processed_dir)
+        con.execute("INSERT OR REPLACE INTO session_files VALUES (?,?)", (sid, str(dest)))
         con.commit()
+        _move(Path(m["path"]), cfg.processed_dir, dest)
         log(f"Session: {Path(m['path']).name} -> id {sid}")
 
     # 2. laps (references first so own laps compare against the newest reference)
@@ -130,6 +178,9 @@ def run(cfg: Cfg, log=print) -> list[Path]:
         try:
             _ingest_lap(con, cfg, m, touched_sessions, combos_with_new_ref, log)
         except Exception as e:
+            if _transient(e) and Path(m["path"]).exists():   # busy or locked: the next run tries it again
+                log(f"Skipped {Path(m['path']).name} for now: {e}. Tried again next run.")
+                continue
             if Path(m["path"]).exists():
                 _move(Path(m["path"]), str(Path(cfg.processed_dir).parent / "failed"))
             log(f"Skipped {Path(m['path']).name}: {e}")
@@ -186,25 +237,51 @@ def _session_for_tag(con, lap_id: str):
     return con.execute("SELECT id, car, track FROM sessions WHERE export_file LIKE ?", (f"% - {tag}.csv",)).fetchone()
 
 
+def _transient(e: Exception) -> bool:
+    """A database that is only busy or locked right now. Any other database error is permanent for this file."""
+    msg = str(e).lower()
+    return isinstance(e, sqlite3.OperationalError) and ("locked" in msg or "busy" in msg)
+
+
 def _ingest_lap(con, cfg: Cfg, m: dict, touched_sessions: set, combos_with_new_ref: set, log) -> None:
     own = is_own_lap(m, cfg.my_driver_name)
     tagged = _session_for_tag(con, m["lap_id"]) if own else None
     if tagged and tagged["car"] and tagged["track"]:
         m = m | {"car": tagged["car"], "track": tagged["track"],
                  "combo": f"{slug(tagged['car'])}__{slug(tagged['track'])}"}
-    moved = _move(Path(m["path"]), cfg.processed_dir)
     was_known = db.lap_known(con, m["lap_id"])
-    db.upsert_lap(con, m, is_own=own, source_file=str(moved))
+    src = Path(m["path"])
+    moved = _move(src, cfg.processed_dir)
+    try:
+        db.upsert_lap(con, m, is_own=own, source_file=str(moved))
+    except Exception as e:
+        con.rollback()
+        try:
+            shutil.move(str(moved), str(src))  # no DB row: the file goes back to the inbox, never lost in processed/
+        except OSError as back:
+            log(f"Could not put {src.name} back in the inbox, it is at {moved}: {back} (after: {e})")
+        raise
+    try:
+        _link_or_reference(con, m, own, tagged, was_known, touched_sessions, combos_with_new_ref, log)
+    except sqlite3.Error as e:
+        con.rollback()
+        step = "session link" if own else "reference"
+        log(f"Lap {src.name} was stored, but its {step} step failed: {e}. This is not retried automatically; "
+            f"the file is at {moved}.")
+
+
+def _link_or_reference(con, m: dict, own: bool, tagged, was_known: bool, touched_sessions: set,
+                       combos_with_new_ref: set, log) -> None:
     if own:
         sid = None
         if tagged:
             sid = tagged["id"]
             con.execute("UPDATE laps SET session_id=? WHERE lap_id=?", (sid, m["lap_id"]))
             con.commit()
-        if sid is None:
-            sid = db.link_lap_to_session(con, m["lap_id"], m["lap_time_s"])
-        if sid:
             db.set_session_combo(con, sid, m["car"], m["track"], m["combo"])
+        if sid is None:
+            sid = db.link_lap_to_session(con, m["lap_id"], m["lap_time_s"])   # a session with a car and track is never renamed (rules in db.link_lap_to_session)
+        if sid:
             touched_sessions.add(sid)
         log(f"Own lap {m['lap_time_s']:.3f}s{' linked to session ' + str(sid) if sid else ' (no session match)'}")
     else:
@@ -290,10 +367,12 @@ def render_session(con, cfg: Cfg, sid: int, log=print) -> Path | None:
 
     coach = None
     if cfg.coach is not None and comp and labels["kind"] != "prev_best":
+        from . import braking as bk
         from . import coach as coach_mod
         coach = coach_mod.build_coach(con, s, sess, comp, trend_section, cfg.coach,
                                       ref_label=None if labels["kind"] == "g61" else labels,
-                                      blocks=labels["kind"] == "g61", min_clean_laps=cfg.min_clean_laps)
+                                      blocks=labels["kind"] == "g61", min_clean_laps=cfg.min_clean_laps,
+                                      same_rig=bk._same_rig(con, ref))
         if labels["kind"] != "g61" and ins and ins.get("focus") and not (coach.get("focus") or {}).get("targets"):
             coach["focus"] = ins["focus"] | {"title": "Next session: " + ins["focus"]["title"]}
 
@@ -454,9 +533,17 @@ def _ibt_paths_for(con, export_file: str) -> list[str]:
     if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ibt_files'").fetchone():
         return []
     tag = Path(export_file).stem.rsplit(" - ", 1)[-1]
-    rows = con.execute("SELECT path, session_key, laps FROM ibt_files WHERE session_key IS NOT NULL "
-                       "ORDER BY (COALESCE(laps, 0) > 0) DESC, name").fetchall()
-    return [r["path"] for r in rows if hashlib.sha1(r["session_key"].encode()).hexdigest()[:10] == tag]
+    sql = "SELECT path, session_key, laps, name FROM ibt_files WHERE session_key IS NOT NULL"
+    if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ibt_segments'").fetchone():
+        # later sessions of a file that ran on across a session change
+        sql += (" UNION ALL SELECT s.path, s.session_key, s.laps, f.name FROM ibt_segments s "
+                "LEFT JOIN ibt_files f ON f.path = s.path")
+    rows = con.execute(f"SELECT * FROM ({sql}) ORDER BY (COALESCE(laps, 0) > 0) DESC, name").fetchall()
+    out: list[str] = []
+    for r in rows:
+        if hashlib.sha1(r["session_key"].encode()).hexdigest()[:10] == tag and r["path"] not in out:
+            out.append(r["path"])
+    return out
 
 
 def ensure_session_meta(con, s: dict, log=print) -> dict | None:
@@ -506,21 +593,26 @@ def _ibt_group_for(con, export_file: str) -> list | None:
     from . import ibt_sync
     ibt_sync._con(con)                                  # older databases lack the summary column
     files = []
-    for r in con.execute("SELECT path, session_key, summary FROM ibt_files WHERE laps > 0 AND session_key IS NOT NULL"):
+    # ibt_segments: later sessions of a file that ran on across a session change
+    for r in con.execute("SELECT path, session_key, summary FROM ibt_files WHERE laps > 0 AND session_key IS NOT NULL "
+                         "UNION ALL SELECT path, session_key, summary FROM ibt_segments WHERE laps > 0"):
         if hashlib.sha1(r["session_key"].encode()).hexdigest()[:10] != tag:
             continue
         fl = ibt_import.summary_from_json(r["path"], r["summary"])
+        if fl is None and not Path(r["path"]).exists():         # deleted: an older summary beats losing the run
+            fl = ibt_import.summary_from_json(r["path"], r["summary"], any_version=True)
         if fl is None and Path(r["path"]).exists():
             # No stored summary, or one of an older version: read the file for this report only. It is not saved:
             # a summary is stored only by ibt_sync.import_files, which also rebuilds the session export. Saving it
             # here made the one-time re-import skip the file while its session kept the old numbers.
             try:
-                fl = ibt_import.laps_from_file(r["path"])
+                whole = ibt_import.laps_from_file(r["path"])
+                fl = next((g for g in [whole] + whole.segments if g.session_key == r["session_key"]), None)
             except Exception:
                 fl = None
         if fl is not None:
             files.append(fl)
-    return sorted(files, key=lambda f: f.meta["start"] or 0) or None
+    return sorted(files, key=ibt_import.start_sort_key) or None
 
 
 def typical_lap_compare(con, cfg: Cfg, s: dict, sess: dict, best_lap: dict, log=print) -> dict | None:
@@ -570,7 +662,7 @@ def typical_lap_compare(con, cfg: Cfg, s: dict, sess: dict, best_lap: dict, log=
                          **_compare_kwargs(cfg))
     from . import coach as coach_mod
     rows = comp["sectors"]
-    flags = sorted(coach_mod.corner_flags(comp["corners"]), key=lambda f: -f.severity_s)
+    flags = sorted(coach_mod.corner_flags(comp["corners"], same_rig=True), key=lambda f: -f.severity_s)  # own laps
     notes, seen = [], set()
     for f in flags:
         if f.corner in seen or f.severity_s < 0.05:

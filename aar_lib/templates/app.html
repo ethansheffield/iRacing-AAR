@@ -349,7 +349,7 @@ function renderUpdate(){
     cls='ok';msg=`Updated to ${esc(u.current)}`;buttons='<button class="btn" onclick="updDismiss()">OK</button>';
   }
   else{el.style.display='none';el.innerHTML='';return}
-  if(u.apply_error&&notes)small=`<div class="small">${esc(u.apply_error)}</div>`;
+  if(notes&&(u.apply_error||(u.required&&!u.staged&&u.error)))small=`<div class="small">${esc(u.apply_error||u.error)}</div>`;
   const nb=notes?`<details id="updNotes"${wasOpen?' open':''}><summary>What's new</summary><div class="notes">${esc(u.notes||'No notes for this release.')}</div></details>`:'';
   el.className=cls;el.style.display='block';
   el.innerHTML=`<div class="row"><span class="msg">${msg}</span>${nb}${buttons}</div>${small}`;

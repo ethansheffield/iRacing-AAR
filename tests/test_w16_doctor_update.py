@@ -11,6 +11,7 @@ def cfg(tmp_path, monkeypatch):
     (tmp_path / "config.py").write_text("# test")
     (tmp_path / "data").mkdir()
     sqlite3.connect("data/aar.db").close()
+    monkeypatch.setattr(updater, "RELEASE_PUBLIC_KEY_HEX", "11" * 32)   # a key is set (lane 6, #33)
     return {"G61_TOKEN": "", "MY_DRIVER_NAME": "Me", "INBOX_DIR": "data/inbox", "PROCESSED_DIR": "data/processed",
             "TRACKS_DIR": "data/tracks", "REPORTS_DIR": "reports", "DB_PATH": "data/aar.db",
             "G61_DAILY_REQUEST_BUDGET": 150, "G61_BASE_URL": "x", "DATA_DIR": str(tmp_path / "data"),
