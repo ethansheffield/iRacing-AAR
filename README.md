@@ -130,6 +130,8 @@ Each release:
    (the same files as the release's "Source code (zip)"; the signature covers the files inside, so either zip works).
 5. Set `ZIP_FILE` at the top of `tools/sign_release.py` to that zip's full path and run
    `python tools/sign_release.py sign`. It writes `aar-X.Y.Z.sig` next to the zip and prints its name.
+   It refuses when `RELEASE_PUBLIC_KEY_HEX` in that release's `aar_lib/updater.py` is not your key, because such a
+   release would lock friends out of every later update; paste the key it prints, commit and tag again.
 6. Drag `aar-X.Y.Z.sig` onto the draft release's assets box, then Publish. If you publish without it, friends see
    the not signed message until you upload the file and their next check (daily, or Check for updates).
 

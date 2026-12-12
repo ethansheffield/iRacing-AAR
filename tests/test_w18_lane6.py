@@ -112,8 +112,12 @@ RELEASE_FILES = {
 }
 
 
-def make_release_zip(path: Path, top="ethansheffield-iRacing-AAR-abc123", files=None, extra=None) -> Path:
+def make_release_zip(path: Path, top="ethansheffield-iRacing-AAR-abc123", files=None, extra=None,
+                     pub: str | None = "") -> Path:
+    """pub: the RELEASE_PUBLIC_KEY_HEX baked into aar_lib/updater.py inside the zip (None: no updater.py)."""
     files = dict(RELEASE_FILES if files is None else files, **(extra or {}))
+    if pub is not None:
+        files["aar_lib/updater.py"] = f'"""u"""\nRELEASE_PUBLIC_KEY_HEX = "{pub}"\n'
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w") as z:
         if top:
@@ -132,7 +136,7 @@ def test_sign_release_roundtrip(tmp_path, capsys):
         sr.new_key(key)                                   # never overwrites a key
     assert signing.public_key(bytes.fromhex(key.read_text().strip())).hex() == pub_hex
 
-    z = make_release_zip(tmp_path / "dl" / "iRacing-AAR-2.2.0.zip")
+    z = make_release_zip(tmp_path / "dl" / "iRacing-AAR-2.2.0.zip", pub=pub_hex)
     sig_path, asset = sr.sign_zip(z, key)
     assert asset == "aar-2.2.0.sig" and sig_path == z.parent / asset
 
@@ -144,7 +148,7 @@ def test_sign_release_roundtrip(tmp_path, capsys):
     assert signing.verify(bytes.fromhex(pub_hex), digest, sig) is True
 
     # the same files under another top folder (GitHub re-zipped) still verify
-    z2 = make_release_zip(tmp_path / "dl2" / "other.zip", top="iRacing-AAR-2.2.0")
+    z2 = make_release_zip(tmp_path / "dl2" / "other.zip", top="iRacing-AAR-2.2.0", pub=pub_hex)
     sig2, _ = sr.sign_zip(z2, key)
     assert sig2.read_text().strip() == sig_path.read_text().strip()
 
@@ -152,15 +156,32 @@ def test_sign_release_roundtrip(tmp_path, capsys):
 def test_sign_release_main_commands(tmp_path, capsys, monkeypatch):
     sr = load_sign_release()
     key = tmp_path / "release.key"
-    z = make_release_zip(tmp_path / "r.zip")
     monkeypatch.setattr(sr, "KEY_FILE", key)
-    monkeypatch.setattr(sr, "ZIP_FILE", str(z))
     assert sr.main(["newkey"]) == 0
-    assert signing.public_key(bytes.fromhex(key.read_text().strip())).hex() in capsys.readouterr().out
+    pub_hex = signing.public_key(bytes.fromhex(key.read_text().strip())).hex()
+    assert pub_hex in capsys.readouterr().out
+    z = make_release_zip(tmp_path / "r.zip", pub=pub_hex)
+    monkeypatch.setattr(sr, "ZIP_FILE", str(z))
     assert sr.main(["sign"]) == 0
     assert "aar-2.2.0.sig" in capsys.readouterr().out and (tmp_path / "aar-2.2.0.sig").is_file()
     monkeypatch.setattr(sr, "ZIP_FILE", "")
     assert sr.main(["sign"]) != 0                         # no zip set: clear message, no crash
+
+
+@pytest.mark.parametrize("baked", ["", "wrong", None])
+def test_sign_release_refuses_zip_without_this_key(tmp_path, baked):
+    sr = load_sign_release()
+    key = tmp_path / "release.key"
+    pub_hex = sr.new_key(key)
+    if baked == "wrong":
+        baked = signing.public_key(b"\x05" * 32).hex()
+    z = make_release_zip(tmp_path / "dl" / "r.zip", pub=baked)
+    with pytest.raises(SystemExit) as e:
+        sr.sign_zip(z, key)
+    assert "RELEASE_PUBLIC_KEY_HEX" in str(e.value) and pub_hex in str(e.value)
+    assert not list((tmp_path / "dl").glob("*.sig"))
+    ok = make_release_zip(tmp_path / "dl" / "ok.zip", pub=pub_hex.upper())     # case does not matter
+    assert sr.sign_zip(ok, key)[0].is_file()
 
 
 # ---------------------------------------------------------------- 6.3 updater verifies before staging

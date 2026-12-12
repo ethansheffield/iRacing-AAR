@@ -12,6 +12,7 @@ anyone with it can sign updates, and without it you cannot sign new ones.
 from __future__ import annotations
 
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -25,6 +26,17 @@ ZIP_FILE = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aar_lib import signing, updater  # noqa: E402
+
+_KEY_LINE = re.compile(r'^RELEASE_PUBLIC_KEY_HEX\s*=\s*["\']([^"\']*)["\']', re.M)
+
+
+def baked_key(top: Path) -> str:
+    """RELEASE_PUBLIC_KEY_HEX as written in <top>/aar_lib/updater.py, lower case; "" when missing."""
+    try:
+        m = _KEY_LINE.search((Path(top) / "aar_lib" / "updater.py").read_text(encoding="utf-8"))
+    except OSError:
+        return ""
+    return m.group(1).strip().lower() if m else ""
 
 
 def new_key(key_file: Path) -> str:
@@ -63,6 +75,12 @@ def sign_zip(zip_path: Path, key_file: Path) -> tuple[Path, str]:
         version = updater.read_version(top)
         if not version:
             raise SystemExit(f"{zip_path} has no readable VERSION in aar_lib/version.py")
+        mine = signing.public_key(seed).hex()
+        if baked_key(top) != mine:
+            # A release whose updater.py carries another key (or none) would lock every friend out of
+            # all later updates once installed, so it is never signed.
+            raise SystemExit(f"Not signed: RELEASE_PUBLIC_KEY_HEX in aar_lib/updater.py of this release is not your "
+                             f"key. Paste this into it, commit, tag a new release and sign that zip:\n{mine}")
         digest = signing.manifest_digest(top)
     sig = signing.sign(seed, digest)
     asset = f"aar-{version}.sig"
