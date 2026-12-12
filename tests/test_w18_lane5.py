@@ -38,3 +38,16 @@ def test_technique_text_g61_reference_neutral():
     assert "Load the reference lap's ghost in Garage 61" in text
 
 
+
+# ---- #15
+
+def test_insights_no_typical_lap_below_min_clean():
+    laps = [([s + (0.6 if i == 1 else 0.0) * (k == 0) for k, s in enumerate(S5)], None) for i in range(2)]
+    import tempfile, pathlib
+    with tempfile.TemporaryDirectory() as d:
+        sess = _session(pathlib.Path(d), laps)
+        assert sess["stats"]["valid_clean_laps"] < 3
+        ins = insights.build(sess, {}, min_clean_laps=3)
+    texts = [ins["headline"]] + [it["text"] for it in ins["items"]]
+    assert not any("typical lap" in t.lower() or "normal lap" in t.lower() for t in texts), texts
+    assert ins["focus"].get("low_laps")
