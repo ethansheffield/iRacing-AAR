@@ -967,6 +967,14 @@ def run_app(s: dict, sync_fn, api_used, version: str = "") -> None:
     if second_launch(data_dir, open_window=lambda u: open_window(s, u), note=notify,
                      log=lambda m: _append_log(s["LOG_FILE"], m)):
         return
+    try:
+        db.connect(s["DB_PATH"]).close()              # any schema migration and its safety copy happen here, first
+    except db.BackupError as e:
+        _append_log(s["LOG_FILE"], str(e))
+        notify("iRacing AAR", str(e))
+        return
+    except Exception:
+        pass                                          # any other database error shows where it is used, as before
     core = Core(s, sync_fn, s["LOG_FILE"], version=version or VERSION)
     server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(core, {"api_used": api_used, "version": version}))
     url = f"http://127.0.0.1:{server.server_address[1]}/"

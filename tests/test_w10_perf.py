@@ -91,7 +91,8 @@ def test_indexes_exist_and_schema_runs_once(tmp_path):
 
 def test_link_lap_to_session_matches_by_lap_time_window(tmp_path):
     con = db.connect(":memory:")
-    sid = con.execute("INSERT INTO sessions (export_file, created_at) VALUES ('x', 'now')").lastrowid
+    # a session with no combo only matches its best lap (#8)
+    sid = con.execute("INSERT INTO sessions (export_file, created_at, best_lap_s) VALUES ('x', 'now', 100.002)").lastrowid
     con.execute("INSERT INTO session_laps VALUES (?,?,?,?,?)", (sid, 1, 3, 100.002, None))
     con.execute("INSERT INTO laps (lap_id, is_own, created_at) VALUES ('L1', 1, 'now')")
     con.commit()
