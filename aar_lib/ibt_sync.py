@@ -17,17 +17,36 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS car_info (car TEXT PRIMARY KEY, car_path TEXT, user_id INTEGER);
 CREATE TABLE IF NOT EXISTS ibt_files (
   path TEXT PRIMARY KEY, name TEXT, size INTEGER, mtime REAL,
-  session_key TEXT, laps INTEGER, status TEXT, error TEXT, imported_at TEXT, summary TEXT
+  session_key TEXT, laps INTEGER, status TEXT, error TEXT, imported_at TEXT, summary TEXT, tries INTEGER
 );
 """
 SETTLE_S = 20          # a file modified more recently than this may still be written by iRacing
+ERROR_RETRY_S = 15 * 60   # a file that failed to read (locked by antivirus, OneDrive, iRacing) is tried again after this
+ERROR_MAX_TRIES = 3       # ... up to this many reads in all; after that it is left alone until it changes
 
 
 def _con(con):
     con.executescript(SCHEMA)
-    if "summary" not in {r[1] for r in con.execute("PRAGMA table_info(ibt_files)")}:
+    cols = {r[1] for r in con.execute("PRAGMA table_info(ibt_files)")}
+    if "summary" not in cols:
         con.execute("ALTER TABLE ibt_files ADD COLUMN summary TEXT")      # older databases
+    if "tries" not in cols:
+        con.execute("ALTER TABLE ibt_files ADD COLUMN tries INTEGER")     # older databases: NULL counts as one try
     return con
+
+
+def _attempted(text) -> float:
+    try:
+        return datetime.fromisoformat(text).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _retry_due(con, now: float) -> set[str]:
+    """Files that failed to read, fewer than ERROR_MAX_TRIES times, whose backoff has passed: read them again."""
+    rows = con.execute("SELECT path, imported_at FROM ibt_files WHERE status='error' AND COALESCE(tries, 1) < ?",
+                       (ERROR_MAX_TRIES,)).fetchall()
+    return {r["path"] for r in rows if now - _attempted(r["imported_at"]) >= ERROR_RETRY_S}
 
 
 def _stale(con) -> set[str]:
@@ -52,6 +71,8 @@ def pending(con, iracing_dir: str, max_age_days: float | None = None, now: float
     known = {r["path"]: (r["size"], r["mtime"]) for r in con.execute("SELECT path, size, mtime FROM ibt_files")}
     # Files read with an older lap summary version are read again (start lap flag, pit lane fix, iRacing -1 laps).
     stale = _stale(con)
+    # Files that failed to read are tried again once the backoff has passed, a few times at most.
+    stale |= _retry_due(con, now)
     out = []
     for p in folder.glob("*.ibt"):
         try:
@@ -82,6 +103,7 @@ def import_files(con, files: list[Path], *, inbox_dir: str, driver_name: str, lo
             break
         st = p.stat()
         summary = None
+        prev = con.execute("SELECT status, size, mtime, tries FROM ibt_files WHERE path=?", (str(p),)).fetchone()
         try:
             fl = ibt_import.laps_from_file(p)
             status, err, key, n = ("ok" if fl.laps else "no laps"), None, fl.session_key, len(fl.laps)
@@ -101,11 +123,16 @@ def import_files(con, files: list[Path], *, inbox_dir: str, driver_name: str, lo
         except Exception as e:                                 # a corrupt or half-written file
             status, err, key, n = "error", f"{type(e).__name__}: {e}", None, 0
             log(f"Could not read {p.name}: {err}")
+        tries = None
+        if status == "error":                                  # failed reads of the same unchanged file, counted
+            same = prev is not None and prev["status"] == "error" and prev["size"] == st.st_size \
+                and abs((prev["mtime"] or 0) - st.st_mtime) < 1
+            tries = (prev["tries"] or 1) + 1 if same else 1
         con.execute("""INSERT OR REPLACE INTO ibt_files
-                       (path, name, size, mtime, session_key, laps, status, error, imported_at, summary)
-                       VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                       (path, name, size, mtime, session_key, laps, status, error, imported_at, summary, tries)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                     (str(p), p.name, st.st_size, st.st_mtime, key, n, status, err,
-                     datetime.now(timezone.utc).isoformat(timespec="seconds"), summary))
+                     datetime.now(timezone.utc).isoformat(timespec="seconds"), summary, tries))
         con.commit()
         if pause_s:
             time.sleep(pause_s)
@@ -220,14 +247,17 @@ def load_older(con, *, iracing_dir: str, inbox_dir: str, driver_name: str, recen
 
 
 def progress(con, iracing_dir: str, recent_days: float | None = None) -> tuple[int, int]:
-    """(files read, files on disk). With recent_days, only files from that window are counted."""
+    """(files read, files on disk). With recent_days, only files from that window are counted.
+    A file that failed to read and is due for another try is not counted as read. During its backoff it is,
+    so the background worker (which works while read < on disk) does not spin with nothing to read."""
     _con(con)
+    retry = _retry_due(con, time.time())
     folder = Path(iracing_dir) / "telemetry"
     if not folder.exists():
         return 0, 0
     if recent_days is None:
         total = len(list(folder.glob("*.ibt")))
-        done = con.execute("SELECT COUNT(*) FROM ibt_files").fetchone()[0] - len(_stale(con))
+        done = con.execute("SELECT COUNT(*) FROM ibt_files").fetchone()[0] - len(_stale(con) | retry)
         return max(0, min(done, total)), total
     cutoff = time.time() - recent_days * 86400
     recent = []
@@ -237,5 +267,5 @@ def progress(con, iracing_dir: str, recent_days: float | None = None) -> tuple[i
                 recent.append(str(p))
         except OSError:
             continue
-    known = {r["path"] for r in con.execute("SELECT path FROM ibt_files")} - _stale(con)
+    known = {r["path"] for r in con.execute("SELECT path FROM ibt_files")} - _stale(con) - retry
     return sum(1 for x in recent if x in known), len(recent)

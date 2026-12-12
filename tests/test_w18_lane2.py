@@ -99,3 +99,97 @@ def test_rebuild_skips_best_lap_file_when_its_ibt_is_gone(tmp_path):
     names = [x.name for x in inbox.iterdir()]
     assert any("Export" in n for n in names)
     assert not any(n.endswith(".csv.gz") for n in names)     # its telemetry was already written the first time
+
+
+# ---------------------------------------------------------------- #7 errored files are retried
+
+def _tel(tmp_path):
+    tel = tmp_path / "ir" / "telemetry"
+    tel.mkdir(parents=True)
+    return tel
+
+
+def _old(p, age=3600):
+    import time
+    t = time.time() - age
+    os.utime(p, (t, t))
+
+
+def _error_row(con, p, tries, attempted_at):
+    st = p.stat()
+    con.execute("INSERT OR REPLACE INTO ibt_files (path, name, size, mtime, laps, status, error, imported_at, tries) "
+                "VALUES (?,?,?,?,0,'error','PermissionError: locked',?,?)",
+                (str(p), p.name, st.st_size, st.st_mtime,
+                 datetime.fromtimestamp(attempted_at, tz=timezone.utc).isoformat(timespec="seconds"), tries))
+    con.commit()
+
+
+def test_pending_requeues_error_after_backoff(tmp_path):
+    import time
+    tel = _tel(tmp_path)
+    p = tel / "x.ibt"
+    write_ibt(p, session_rows())
+    _old(p)
+    con = db.connect(":memory:")
+    ibt_sync._con(con)
+    now = time.time()
+    _error_row(con, p, 1, now - 60)
+    assert ibt_sync.pending(con, str(tmp_path / "ir"), now=now) == []                  # still backing off
+    _error_row(con, p, 1, now - ibt_sync.ERROR_RETRY_S - 1)
+    assert ibt_sync.pending(con, str(tmp_path / "ir"), now=now) == [p]
+    ibt_sync.import_files(con, [p], inbox_dir=str(tmp_path / "in"), driver_name="Me", log=_quiet)
+    r = con.execute("SELECT status, tries FROM ibt_files").fetchone()
+    assert r["status"] == "ok" and not r["tries"]
+
+
+def test_error_files_not_counted_done(tmp_path):
+    import time
+    tel = _tel(tmp_path)
+    p = tel / "x.ibt"
+    write_ibt(p, session_rows())
+    _old(p)
+    con = db.connect(":memory:")
+    ibt_sync._con(con)
+    _error_row(con, p, 1, time.time() - ibt_sync.ERROR_RETRY_S - 1)                   # due for another read
+    assert ibt_sync.progress(con, str(tmp_path / "ir")) == (0, 1)
+    assert ibt_sync.progress(con, str(tmp_path / "ir"), recent_days=7) == (0, 1)
+    assert ibt_sync.pending(con, str(tmp_path / "ir")) == [p]                           # and the worker gets it
+    _error_row(con, p, 1, time.time())                       # backing off: counted, so the worker does not spin
+    assert ibt_sync.progress(con, str(tmp_path / "ir")) == (1, 1)
+    _error_row(con, p, ibt_sync.ERROR_MAX_TRIES, time.time())                           # given up: nothing left to do
+    assert ibt_sync.progress(con, str(tmp_path / "ir")) == (1, 1)
+
+
+def test_error_gives_up_after_max_tries(tmp_path):
+    import time
+    tel = _tel(tmp_path)
+    p = tel / "bad.ibt"
+    p.write_bytes(b"not an ibt file")
+    _old(p)
+    con = db.connect(":memory:")
+    later = time.time() + 10 * ibt_sync.ERROR_RETRY_S
+    for n in range(1, ibt_sync.ERROR_MAX_TRIES + 1):
+        assert ibt_sync.pending(con, str(tmp_path / "ir"), now=later) == [p]
+        ibt_sync.import_files(con, [p], inbox_dir=str(tmp_path / "in"), driver_name="Me", log=_quiet)
+        assert con.execute("SELECT tries FROM ibt_files").fetchone()[0] == n
+    assert ibt_sync.pending(con, str(tmp_path / "ir"), now=later) == []
+
+
+def test_old_ibt_files_table_migrates_and_retries_errors(tmp_path):
+    import sqlite3
+    import time
+    tel = _tel(tmp_path)
+    p = tel / "x.ibt"
+    write_ibt(p, session_rows())
+    _old(p)
+    st = p.stat()
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.execute("CREATE TABLE ibt_files (path TEXT PRIMARY KEY, name TEXT, size INTEGER, mtime REAL, "
+                "session_key TEXT, laps INTEGER, status TEXT, error TEXT, imported_at TEXT)")      # before summary, tries
+    con.execute("INSERT INTO ibt_files VALUES (?,?,?,?,NULL,0,'error','OSError: locked','2026-01-01T00:00:00+00:00')",
+                (str(p), p.name, st.st_size, st.st_mtime))
+    con.commit()
+    assert ibt_sync.pending(con, str(tmp_path / "ir"), now=time.time()) == [p]
+    rows = con.execute("SELECT path, status FROM ibt_files").fetchall()
+    assert [(r["path"], r["status"]) for r in rows] == [(str(p), "error")]
