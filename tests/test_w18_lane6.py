@@ -423,3 +423,12 @@ def test_doctor_no_key_warning_when_key_set_or_updates_off(cfg, monkeypatch):
     monkeypatch.setattr(updater, "RELEASE_PUBLIC_KEY_HEX", "")
     cfg["UPDATE_CHECK"] = False
     assert "Updates" not in _doctor_rows(cfg, False)
+
+
+# ---------------------------------------------------------------- security review follow ups (#33)
+
+def test_decompress_rejects_noncanonical_zero_x_with_sign_bit():
+    p = 2 ** 255 - 19
+    enc = int.to_bytes((p - 1) | (1 << 255), 32, "little")      # y = p - 1 gives x = 0, so sign bit 1 is invalid
+    assert signing._decompress(enc) is None
+    assert signing._decompress(int.to_bytes(p - 1, 32, "little")) is not None

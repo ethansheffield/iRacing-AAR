@@ -56,7 +56,7 @@ def _equal(a, b) -> bool:
 def _recover_x(y: int, sign: int) -> int | None:
     if y >= _P:
         return None
-    x2 = (y * y - 1) * pow(_D * y * y + 1, _P - 2, _P)
+    x2 = (y * y - 1) * pow(_D * y * y + 1, _P - 2, _P) % _P
     if x2 == 0:
         return None if sign else 0
     x = pow(x2, (_P + 3) // 8, _P)
