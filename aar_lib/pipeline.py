@@ -67,10 +67,12 @@ def _repair_session_files(con, processed_dir: str) -> int:
                 found.setdefault(n, []).append(os.path.join(folder, n))
         for r in missing:
             name = Path(r["export_file"])
-            hits = found.get(name.name) or [p for n, ps in found.items()       # renamed on a clash by _move
-                                             if n.startswith(f"{name.stem}_") and n.endswith(name.suffix) for p in ps]
+            hits = found.get(name.name, []) + [p for n, ps in found.items()    # plus copies renamed on a clash
+                                                 if n.startswith(f"{name.stem}_") and n.endswith(name.suffix)
+                                                 for p in ps]
             if hits:
-                con.execute("INSERT OR REPLACE INTO session_files VALUES (?,?)", (r["id"], sorted(hits)[-1]))
+                newest = max(hits, key=lambda p: (os.path.getmtime(p), p))      # the latest ingest of that export
+                con.execute("INSERT OR REPLACE INTO session_files VALUES (?,?)", (r["id"], newest))
                 fixed += 1
     con.execute("INSERT OR REPLACE INTO sync_state VALUES ('session_files_repaired', ?)", (db.now(),))
     con.commit()
@@ -278,7 +280,7 @@ def _link_or_reference(con, m: dict, own: bool, tagged, was_known: bool, touched
             con.commit()
             db.set_session_combo(con, sid, m["car"], m["track"], m["combo"])
         if sid is None:
-            sid = db.link_lap_to_session(con, m["lap_id"], m["lap_time_s"])   # same combo only, never renames
+            sid = db.link_lap_to_session(con, m["lap_id"], m["lap_time_s"])   # a session with a car and track is never renamed (rules in db.link_lap_to_session)
         if sid:
             touched_sessions.add(sid)
         log(f"Own lap {m['lap_time_s']:.3f}s{' linked to session ' + str(sid) if sid else ' (no session match)'}")

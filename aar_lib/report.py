@@ -556,4 +556,18 @@ def render(out_path: str | Path, *, title: str, subtitle: str = "", compare: dic
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
+    _share_chartjs(out.parent)
     return out
+
+
+CHARTJS = Path(__file__).parent / "assets" / "chart.umd.js"
+
+
+def _share_chartjs(folder: Path) -> None:
+    """One copy of Chart.js beside the reports, for a report opened as a file (the app serves /assets instead)."""
+    dest = folder / CHARTJS.name
+    try:
+        if CHARTJS.exists() and (not dest.exists() or dest.stat().st_size != CHARTJS.stat().st_size):
+            dest.write_bytes(CHARTJS.read_bytes())
+    except OSError:
+        pass                                           # charts then need the app; the report itself is written

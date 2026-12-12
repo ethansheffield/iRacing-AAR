@@ -310,6 +310,9 @@ def _needs_migration(con) -> bool:
     try:
         ref.row_factory = sqlite3.Row
         _init_schema(ref)
+        if "ibt_files" in have:                        # the .ibt tables live in ibt_sync; count their changes too
+            from . import ibt_sync
+            ibt_sync._con(ref)
         want = _shape(ref)
     finally:
         ref.close()
@@ -374,6 +377,11 @@ def connect(path: str | Path) -> sqlite3.Connection:
                 con.execute("PRAGMA journal_mode=WAL")       # the app reads while background work writes
                 backup_before_migration(con, path)          # #30: a copy before any schema change
             _init_schema(con)
+            if not memory and con.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ibt_files'").fetchone():
+                from . import ibt_sync
+                ibt_sync._con(con)                       # .ibt table changes right after the copy, not later
+                con.commit()
             if not memory:
                 _READY.add(key)
     return con
