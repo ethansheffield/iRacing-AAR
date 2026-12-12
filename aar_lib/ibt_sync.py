@@ -185,6 +185,8 @@ def import_files(con, files: list[Path], *, inbox_dir: str, driver_name: str, lo
                 # earlier files of the same session come from the stored summary, not from the .ibt itself, so a
                 # run stays in the session (and keeps its run number) after its .ibt was deleted
                 fl = ibt_import.summary_from_json(path, r["summary"])
+                if fl is None and not Path(path).exists():      # deleted: an older summary beats losing the run
+                    fl = ibt_import.summary_from_json(path, r["summary"], any_version=True)
                 if fl is None and Path(path).exists():
                     try:
                         whole = ibt_import.laps_from_file(path)

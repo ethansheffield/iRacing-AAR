@@ -39,7 +39,8 @@ CORNER_CHANNELS = ["speed", "pressure", "rideHeight", "shockDefl", "shockVel", "
 # PlayerTrackSurface -> Garage 61 PositionType (0 unknown, 1 pit lane, 2 pit stall, 3 on track, 4 off track)
 SURFACE_TO_POSITION = {-1: 0, 0: 4, 1: 2, 2: 1, 3: 3}
 PIT_ENTRY_MIN_S = 2.0        # a mid-lap stretch on pit road this long or longer is a drive-through (shorter: flicker)
-SUMMARY_VERSION = 2          # stored lap summaries of an older version are read again from the .ibt
+SUMMARY_VERSION = 3          # stored lap summaries of an older version are read again from the .ibt
+                             # 3: Batch 1 (.ibt pit in rule, files split at session changes, SessionTime)
 SESSION_TYPES = {"practice": "Practice", "open practice": "Practice", "lone practice": "Practice",
                  "qualify": "Qualifying", "lone qualify": "Qualifying", "open qualify": "Qualifying",
                  "race": "Race", "warmup": "Warmup", "offline testing": "Test", "time trial": "Time Trial"}
@@ -285,10 +286,11 @@ def summary_to_json(fl: FileLaps) -> str:
     return json.dumps({"v": SUMMARY_VERSION, "session_key": fl.session_key, "meta": meta, "laps": fl.laps}, default=str)
 
 
-def summary_from_json(path: str | Path, text: str | None) -> FileLaps | None:
+def summary_from_json(path: str | Path, text: str | None, any_version: bool = False) -> FileLaps | None:
+    """any_version: also accept an older summary (for a file that was deleted and so cannot be read again)."""
     try:
         d = json.loads(text or "")
-        if d.get("v") != SUMMARY_VERSION:
+        if d.get("v") != SUMMARY_VERSION and not any_version:
             return None
         meta = d["meta"]
         meta["start"] = datetime.fromisoformat(meta["start"]) if meta.get("start") else None

@@ -599,6 +599,8 @@ def _ibt_group_for(con, export_file: str) -> list | None:
         if hashlib.sha1(r["session_key"].encode()).hexdigest()[:10] != tag:
             continue
         fl = ibt_import.summary_from_json(r["path"], r["summary"])
+        if fl is None and not Path(r["path"]).exists():         # deleted: an older summary beats losing the run
+            fl = ibt_import.summary_from_json(r["path"], r["summary"], any_version=True)
         if fl is None and Path(r["path"]).exists():
             # No stored summary, or one of an older version: read the file for this report only. It is not saved:
             # a summary is stored only by ibt_sync.import_files, which also rebuilds the session export. Saving it

@@ -54,3 +54,32 @@ def test_session_files_repair_takes_the_newest_copy(tmp_path):
     assert pipeline._repair_session_files(con, str(tmp_path / "p")) == 1
     got = con.execute("SELECT * FROM session_files WHERE session_id=?", (sid,)).fetchone()
     assert Path(got[1]).name == new.name
+
+
+def test_version_bump_keeps_runs_of_deleted_files(tmp_path, monkeypatch):
+    """After a SUMMARY_VERSION bump a deleted .ibt cannot be read again; its older stored summary is still used."""
+    import os
+    import pandas as pd
+    from aar_lib import ibt_import, pipeline
+    from test_w18_lane2 import write_ibt, session_rows, _quiet
+    p1, p2 = tmp_path / "a.ibt", tmp_path / "b.ibt"
+    write_ibt(p1, session_rows((40.0, 38.0, 39.0)))
+    write_ibt(p2, session_rows((37.5, 39.0)))
+    os.utime(p2, (p1.stat().st_mtime + 60,) * 2)
+    con = db.connect(":memory:")
+    inbox = tmp_path / "inbox"
+    ibt_sync.import_files(con, [p1, p2], inbox_dir=str(inbox), driver_name="Me", log=_quiet)
+    for x in inbox.iterdir():
+        x.unlink()
+    p1.unlink()
+    monkeypatch.setattr(ibt_import, "SUMMARY_VERSION", ibt_import.SUMMARY_VERSION + 1)
+    ibt_sync.import_files(con, [p2], inbox_dir=str(inbox), driver_name="Me", log=_quiet)   # re-read after the bump
+    exp = next(x for x in inbox.iterdir() if "Export" in x.name)
+    d = pd.read_csv(exp)
+    assert sorted(set(d.Run)) == [1, 2] and len(d) == 5
+    assert [len(g.laps) for g in pipeline._ibt_group_for(con, exp.name)] == [3, 2]
+
+
+def test_summary_version_is_3_for_the_batch1_reread():
+    from aar_lib import ibt_import
+    assert ibt_import.SUMMARY_VERSION == 3
