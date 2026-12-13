@@ -297,8 +297,10 @@ async function poll(){
     if(st.name==='error')sub=info.message||'';
     $('stateSub').textContent=sub;
     const h=r.history||{};lastHist=h;const pct=h.total?Math.round(100*h.done/h.total):0;
-    $('histLine').textContent=h.total?`History ${h.done}/${h.total}${h.running?' (reading)':''}`:'';
-    $('histBar').style.width=pct+'%';$('histBar2').style.width=pct+'%';$('histBig').textContent=`${h.done||0} / ${h.total||0} files`;
+    const scan=h.scanning&&h.scan_total, spct=scan?Math.round(100*h.scan_done/h.scan_total):0;
+    $('histLine').textContent=scan?`Finding your PBs ${h.scan_done}/${h.scan_total}`:
+      h.total?`History ${h.done}/${h.total}${h.running?' (reading)':''}`:'';
+    $('histBar').style.width=(scan?spct:pct)+'%';$('histBar2').style.width=pct+'%';$('histBig').textContent=`${h.done||0} / ${h.total||0} files`;
     const oldS=h.older_sessions||0, oldF=h.older_files||0;
     $('older').style.display=oldS?'block':'none';
     $('olderShow').textContent=showOlder?'Hide older sessions':`Show ${oldS} older session${oldS===1?'':'s'}`;

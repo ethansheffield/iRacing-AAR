@@ -4,6 +4,10 @@ Two ways in:
   new_sessions()   after you leave a session: reads files changed in the last couple of days
   history_step()   while idle: reads a few older files at a time until all history is in
 Both group files by session and write export + best-lap files into the inbox for the pipeline.
+
+The PB scan (scan_step, issue 48 pass 1) is a third, lighter way: on first launch it reads the lap times of every
+file not read yet, newest first, and keeps only each session's best lap per car and track in ibt_scan. No exports,
+no reports. The library uses those times for personal bests until the full import of that history arrives.
 """
 from __future__ import annotations
 
@@ -24,6 +28,12 @@ CREATE TABLE IF NOT EXISTS ibt_files (
 -- later sessions of a file that runs on across a session change (ibt_files holds the first one)
 CREATE TABLE IF NOT EXISTS ibt_segments (
   path TEXT, seg INTEGER, session_key TEXT, laps INTEGER, summary TEXT, PRIMARY KEY (path, seg)
+);
+-- PB scan (scan_step): one row per session part of a file (seg 0 is the first), best lap only. status 'ok' or
+-- 'error' (unreadable; left for the full import, which retries). size and mtime tell a changed file.
+CREATE TABLE IF NOT EXISTS ibt_scan (
+  path TEXT, seg INTEGER, size INTEGER, mtime REAL, combo TEXT, car TEXT, track TEXT, started_at TEXT,
+  best_lap_s REAL, status TEXT, scanned_at TEXT, PRIMARY KEY (path, seg)
 );
 """
 SETTLE_S = 20          # a file modified more recently than this may still be written by iRacing
@@ -311,3 +321,91 @@ def progress(con, iracing_dir: str, recent_days: float | None = None) -> tuple[i
             continue
     known = {r["path"] for r in con.execute("SELECT path FROM ibt_files")} - _stale(con) - retry
     return sum(1 for x in recent if x in known), len(recent)
+
+
+# ---------------------------------------------------------------- PB scan (issue 48, pass 1)
+
+def session_best(fl: ibt_import.FileLaps) -> float | None:
+    """The best lap of one session part, by the rule build_group uses for the saved best lap: clean laps that
+    are not pit or race start laps first, otherwise the best timed lap of those."""
+    cands = [l for l in fl.laps if not l["pit_in"] and not l["pit_out"] and not l.get("start_lap")
+             and (l.get("lap_time_s") or 0) > 0]
+    pool = [l for l in cands if l.get("clean")] or cands
+    return min(l["lap_time_s"] for l in pool) if pool else None
+
+
+def scan_pending(con, iracing_dir: str, now: float | None = None) -> list[Path]:
+    """Files the PB scan still has to read, newest first: not read by the full import and not scanned at this
+    size and mtime. Files still being written are skipped."""
+    _con(con)
+    folder = Path(iracing_dir) / "telemetry"
+    if not folder.exists():
+        return []
+    now = now or time.time()
+    full = {r["path"]: (r["size"], r["mtime"]) for r in
+            con.execute("SELECT path, size, mtime FROM ibt_files WHERE status != 'error'")}
+    scanned = {r["path"]: (r["size"], r["mtime"]) for r in
+               con.execute("SELECT path, size, mtime FROM ibt_scan WHERE seg = 0")}
+    out = []
+    for p in folder.glob("*.ibt"):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        if now - st.st_mtime < SETTLE_S:
+            continue
+        k = full.get(str(p)) or scanned.get(str(p))
+        if k and k[0] == st.st_size and abs((k[1] or 0) - st.st_mtime) < 1:
+            continue
+        out.append((st.st_mtime, p))
+    return [p for _, p in sorted(out, reverse=True)]
+
+
+def scan_step(con, iracing_dir: str, batch: int = 25, log=print, should_stop=lambda: False) -> int:
+    """Read the lap times of up to `batch` files from scan_pending and store each session part's best lap.
+    No pause between files: the friend is waiting for their PBs. Returns files still left."""
+    from .loaders import slug
+    files = scan_pending(con, iracing_dir)
+    for p in files[:batch]:
+        if should_stop():
+            break
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        con.execute("DELETE FROM ibt_scan WHERE path=?", (str(p),))
+        try:
+            fl = ibt_import.laps_from_file(p)
+            parts = [fl] + [g for g in fl.segments if g.laps]
+            for seg, g in enumerate(parts):
+                m = g.meta
+                start = m.get("start")
+                car, track = m.get("car") or "", m.get("track") or ""
+                con.execute("INSERT INTO ibt_scan VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                            (str(p), seg, st.st_size, st.st_mtime, f"{slug(car)}__{slug(track)}", car, track,
+                             start.isoformat() if start else None, session_best(g), "ok", stamp))
+        except Exception as e:                                  # corrupt or half-written: the full import retries
+            con.execute("INSERT INTO ibt_scan VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        (str(p), 0, st.st_size, st.st_mtime, None, None, None, None, None, "error", stamp))
+            log(f"PB scan could not read {p.name}: {type(e).__name__}: {e}")
+        con.commit()
+    return max(0, len(files) - batch)
+
+
+def scan_progress(con, iracing_dir: str) -> tuple[int, int]:
+    """(files read by the scan or the full import, files on disk)."""
+    folder = Path(iracing_dir) / "telemetry"
+    if not folder.exists():
+        return 0, 0
+    total = len(list(folder.glob("*.ibt")))
+    return max(0, total - len(scan_pending(con, iracing_dir))), total
+
+
+def scanned_bests(con) -> list[dict]:
+    """Best lap per scanned session part: combo, best_lap_s, started_at. Empty before the first scan."""
+    _con(con)
+    # a file the full import has read has its sessions in the sessions table: leave its scan rows out
+    return [dict(r) for r in con.execute(
+        "SELECT combo, best_lap_s, started_at FROM ibt_scan WHERE status='ok' AND best_lap_s IS NOT NULL "
+        "AND combo IS NOT NULL AND path NOT IN (SELECT path FROM ibt_files WHERE status != 'error')")]

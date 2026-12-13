@@ -65,7 +65,7 @@ Step 2 "Installing packages (first run takes a minute or two)"
 $venvPy = Join-Path $App ".venv\Scripts\python.exe"
 if (-not (Test-Path $venvPy)) { & $pyExe @pyArgs -m venv .venv }
 & $venvPy -m pip install --upgrade pip --quiet
-& $venvPy -m pip install -r requirements.txt --quiet
+& $venvPy -m pip install -r requirements.txt --disable-pip-version-check
 if ($LASTEXITCODE -ne 0) { Say "  Package install failed. See the messages above." "Red"; Read-Host "Press Enter to close"; exit 1 }
 Say "  Packages ready." "Green"
 
@@ -133,7 +133,7 @@ if ($token) {
         Say ("  Permissions: " + ($me.apiPermissions -join ", "))
     } catch {
         Say "  Garage 61 did not accept the token: $($_.Exception.Message)" "Yellow"
-        Say "  You can fix it later: edit G61_TOKEN at the top of aar.py, or run install.bat again." "Yellow"
+        Say "  You can fix it later: edit G61_TOKEN in $cfgPath, or run install.bat again." "Yellow"
     }
 } else {
     Say "  No token saved. That is fine: your laps come from iRacing's telemetry files." "Yellow"

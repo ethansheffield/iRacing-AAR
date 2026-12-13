@@ -310,8 +310,24 @@ class Core:
         cutoff_fn = lambda: db.cutoff_date(days)      # noqa: E731
         con = db.connect(s["DB_PATH"])
         time.sleep(5)
+        scan_finished = not s.get("IBT_PB_SCAN", True)
         while not self.stop.is_set():
             try:
+                if not scan_finished and not self.driving:
+                    # PB scan (issue 48 pass 1): lap times of all history, newest first, before anything else
+                    sdone, stotal = ibt_sync.scan_progress(con, s["IRACING_DIR"])
+                    self.history.update(scan_done=sdone, scan_total=stotal)
+                    if sdone < stotal:
+                        if not self.history.get("scanning"):
+                            self.log(f"Finding your personal bests in {stotal - sdone} telemetry files...")
+                        self.history.update(scanning=True, running=True)
+                        ibt_sync.scan_step(con, s["IRACING_DIR"], batch=25, log=self.log,
+                                           should_stop=lambda: self.stop.is_set() or self.driving)
+                        continue
+                    if self.history.get("scanning"):
+                        self.log("Personal bests found for all your telemetry files.")
+                    self.history.update(scanning=False, scan_done=stotal)
+                    scan_finished = True
                 done, total = ibt_sync.progress(con, s["IRACING_DIR"], days)
                 older = ibt_sync.older_count(con, s["IRACING_DIR"], days) if days else 0
                 cut = cutoff_fn()
@@ -382,9 +398,20 @@ def sessions_payload(s: dict, include_older: bool = False) -> list[dict]:
     for r in con.execute("SELECT session_id, run, lap_time_s FROM session_laps ORDER BY session_id, run, lap_no"):
         laps.setdefault(r[0], {}).setdefault(r[1], []).append(r[2])
     best_by_combo: dict = {}
+    # PB scan (issue 48): best laps of history the full import has not read yet. They count towards personal
+    # bests in date order, like sessions, but are not listed.
+    scanned = sorted(ibt_sync.scanned_bests(con), key=lambda x: x["started_at"] or "")
     out = []
+
+    def absorb(until: str | None) -> None:
+        while scanned and (until is None or (scanned[0]["started_at"] or "") < until):
+            x = scanned.pop(0)
+            if x["combo"] not in best_by_combo or x["best_lap_s"] < best_by_combo[x["combo"]]:
+                best_by_combo[x["combo"]] = x["best_lap_s"]
+
     for r in reversed(rows):                       # oldest first to mark personal bests as they happened
         r = dict(r)
+        absorb(r["started_at"] or "")
         pb = False
         if r["combo"] and r["best_lap_s"]:
             prev = best_by_combo.get(r["combo"])
@@ -401,6 +428,7 @@ def sessions_payload(s: dict, include_older: bool = False) -> list[dict]:
                     "sigma": sig, "laps": sum(len(v) for v in laps.get(r["id"], {}).values()),
                     "track_temp": r["track_temp"], "pb": pb and best_by_combo.get(r["combo"]) is not None,
                     "report": rep, "source": "iracing" if "iRacing - " in (r["export_file"] or "") else "garage61"})
+    absorb(None)
     for o in out:                                 # vs the all-time best on the combo (known only after the loop)
         b = best_by_combo.get(o["combo"])
         o["vs_pb"] = (o["best"] - b) if (b and o["best"]) else None
@@ -412,6 +440,10 @@ def combos_payload(s: dict) -> list[dict]:
     con = db.connect(s["DB_PATH"])
     out = []
     recent = db.cutoff_date(30)
+    scan_best: dict = {}                              # PB scan (issue 48): history not fully read yet
+    for x in ibt_sync.scanned_bests(con):
+        if x["combo"] not in scan_best or x["best_lap_s"] < scan_best[x["combo"]]:
+            scan_best[x["combo"]] = x["best_lap_s"]
     for r in con.execute("""SELECT combo, car, track, COUNT(*) n, MIN(best_lap_s) best, MAX(started_at) last
                             FROM sessions WHERE combo IS NOT NULL AND hidden = 0 GROUP BY combo ORDER BY last DESC"""):
         ref = db.reference_for(con, r["combo"])        # None when the default is your own PB (or nothing is set)
@@ -420,7 +452,9 @@ def combos_payload(s: dict) -> list[dict]:
                                (r["combo"],)).fetchone()
         car = con.execute("SELECT * FROM car_info WHERE car=?", (r["car"],)).fetchone() if _has(con, "car_info") else None
         colors = livery.colors_for(str(Path(s["DATA_DIR"]) / "cars"), s["IRACING_DIR"], car["car_path"], car["user_id"]) if car else None
-        out.append({"combo": r["combo"], "car": r["car"], "track": r["track"], "sessions": r["n"], "best": r["best"],
+        out.append({"combo": r["combo"], "car": r["car"], "track": r["track"], "sessions": r["n"],
+                    "best": min(x for x in (r["best"], scan_best.get(r["combo"])) if x is not None)
+                    if r["best"] is not None or r["combo"] in scan_best else None,
                     "last": (r["last"] or "")[:10], "last_at": r["last"], "recent": bool(recent and (r["last"] or "")[:10] >= recent),
                     "ref": dict(ref) if ref else None,
                     "ref_kind": "g61" if ref else ("pb" if own["n"] >= 2 else "none"),
