@@ -1,12 +1,17 @@
+import re
+
+
 def test_version_is_semver():
+    # never a fixed number here: tools/release.py sets VERSION and runs these tests before it commits
     from aar_lib.version import VERSION
-    assert VERSION == "2.1.0"
+    assert re.fullmatch(r"\d+\.\d+\.\d+", VERSION)
 
 
 def test_version_command_prints_version(capsys):
     import aar
+    from aar_lib.version import VERSION
     assert aar.main(["version"]) == 0
-    assert capsys.readouterr().out.strip() == "2.1.0"
+    assert capsys.readouterr().out.strip() == VERSION
 
 
 def test_example_config_has_update_settings():
