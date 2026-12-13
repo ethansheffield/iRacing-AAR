@@ -15,7 +15,7 @@ from aar_lib import signing
 
 # Ethan's release public key (hex, 64 characters), printed by `python tools/sign_release.py newkey`.
 # Empty means every update is refused as not signed.
-RELEASE_PUBLIC_KEY_HEX = ""
+RELEASE_PUBLIC_KEY_HEX = "fb4a9cb5ec6adc5ba45d2aa74add7cfd324d633b28ea0940f61d28fc8ddf76d0"
 NOT_SIGNED = "This update is not signed, so it was not installed."
 MAX_UNPACKED_BYTES = 200 * 1024 * 1024
 MAX_SIG_BYTES = 4096
