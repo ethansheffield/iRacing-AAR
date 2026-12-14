@@ -108,3 +108,7 @@ Built with Python, pandas, NumPy, SciPy, Jinja2, SQLite, Chart.js and pyirsdk.
 - [IBM Plex](https://github.com/IBM/plex) (SIL Open Font License) and [Chart.js](https://www.chartjs.org) (MIT), bundled in `aar_lib/assets/`
 
 Not affiliated with or endorsed by iRacing.com Motorsport Simulations or Garage 61.
+
+## License
+
+GPL-3.0. See [LICENSE](LICENSE). The bundled IBM Plex fonts and Chart.js keep their own licenses, listed above.
