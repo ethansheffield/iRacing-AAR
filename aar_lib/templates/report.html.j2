@@ -1107,7 +1107,7 @@ const S={{ session.chart|tojson_safe }}, LOW={{ low|tojson_safe }}, TYP={{ (sess
      x:{type:'linear',min:x0-0.5,max:x1+0.5,grid:{display:false},afterBuildTicks:s=>{if(every)s.ticks=xs.map(v=>({value:v}))},ticks:{stepSize:1,autoSkip:!every,maxRotation:0,callback:v=>lab[v]||''},title:{display:true,text:S.multi_run?'run and lap':'lap'}},
      y:{min:ymin,max:ymax,grid:{color:GRID},ticks:{stepSize:step,callback:fmt}}},
     plugins:{...base.plugins,tooltip:{...base.plugins.tooltip,filter:i=>!!(i.raw&&i.raw.p),callbacks:{
-      title:c=>c[0].raw.p?c[0].raw.p.label:'',
+      title:c=>c[0]&&c[0].raw&&c[0].raw.p?c[0].raw.p.label:'',
       label:c=>{const p=c.raw.p;if(!p)return'';let s=p.t==null?'no time':fmt3(p.t);if(p===best)s+=' (best)';if(p.status!=='clean')s+=', '+p.reason;else if(!p.settled)s+=', warm-up';if(c.raw.off&&p.t!=null)s+=' (off scale)';return s}}}}}});
   // min:x0,max:x1 with half a lap of room each side so the first and last lap markers are not cut
 })();

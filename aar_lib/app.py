@@ -38,6 +38,7 @@ TEMPLATES = Path(__file__).parent / "templates"
 ASSETS = Path(__file__).parent / "assets" / "fonts"
 CHARTJS = Path(__file__).parent / "assets" / "chart.umd.js"      # Chart.js 4.4.1 (MIT), served once for every report
 ICONS = Path(__file__).parent / "assets" / "icon"
+BG_PHOTO = Path(__file__).parent / "assets" / "app-bg.jpg"   # faint background photo for the app and reports
 ICON_TYPES = {".ico": "image/x-icon", ".png": "image/png", ".svg": "image/svg+xml"}
 APP_DIR = Path(__file__).resolve().parent.parent
 HELPER_SRC = Path(__file__).parent / "update_helper.py"
@@ -131,7 +132,10 @@ class Core:
                            lap_time_s=meta.get("lap_time_s"), own=is_own_lap(meta, self.s["MY_DRIVER_NAME"]))
                 con = db.connect(self.s["DB_PATH"])
                 try:
-                    ref = db.reference_for(con, meta["combo"])
+                    row = con.execute("SELECT combo FROM laps WHERE lap_id=?", (meta["lap_id"],)).fetchone()
+                    if row and row["combo"]:
+                        res["combo"] = row["combo"]          # may differ from the file name (track_alias)
+                    ref = db.reference_for(con, res["combo"])
                 finally:
                     con.close()
                 res["lap_id"] = meta["lap_id"]
@@ -872,6 +876,8 @@ def make_handler(core: Core, extra: dict):
                     f = ASSETS / name
                     if f.suffix == ".woff2" and f.exists():
                         return self._send(200, f.read_bytes(), "font/woff2")
+                    if name == BG_PHOTO.name and BG_PHOTO.exists():
+                        return self._send(200, BG_PHOTO.read_bytes(), "image/jpeg")
                     if name == CHARTJS.name and CHARTJS.exists():
                         return self._send(200, CHARTJS.read_bytes(), "application/javascript")
                     icon = ICONS / name

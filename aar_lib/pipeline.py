@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from . import db, insights, report
+from . import db, insights, report, track_alias
 from .compare import build_compare
 from .loaders import is_own_lap, parse_g61_filename, slug
 from .session import build_session
@@ -136,9 +136,6 @@ def _run(con, cfg: Cfg, log) -> list[Path]:
     _repair_session_files(con, cfg.processed_dir)
     inbox = Path(cfg.inbox_dir)
     files = sorted([*inbox.glob("*.csv"), *inbox.glob("*.csv.gz")]) if inbox.exists() else []
-    if not files:
-        log(f"Inbox empty: {inbox}")
-        return []
 
     metas = [parse_g61_filename(p) for p in files]
     exports = [m for m in metas if m["kind"] == "session_export"]
@@ -184,6 +181,17 @@ def _run(con, cfg: Cfg, log) -> list[Path]:
             if Path(m["path"]).exists():
                 _move(Path(m["path"]), str(Path(cfg.processed_dir).parent / "failed"))
             log(f"Skipped {Path(m['path']).name}: {e}")
+
+    # 2b. Garage 61 laps stored under a bracketed track name ('Monza (Grand Prix)') that match your sessions by
+    #     GPS move to your sessions' combo (laps from older builds, or added before you first drove there)
+    try:
+        combos_with_new_ref |= track_alias.reconcile(con, log=log)
+    except sqlite3.Error as e:
+        con.rollback()
+        log(f"Track name check failed: {e}")
+    if not files and not combos_with_new_ref:
+        log(f"Inbox empty: {inbox}")
+        return []
 
     # 3. a new reference means every own lap on that combo gets recompared
     #    Only sessions with no stored reference follow the new default (W9). A session whose report was built
@@ -249,6 +257,11 @@ def _ingest_lap(con, cfg: Cfg, m: dict, touched_sessions: set, combos_with_new_r
     if tagged and tagged["car"] and tagged["track"]:
         m = m | {"car": tagged["car"], "track": tagged["track"],
                  "combo": f"{slug(tagged['car'])}__{slug(tagged['track'])}"}
+    else:
+        alias = track_alias.alias_combo(con, m, m["path"])      # 'Track (Config)' vs iRacing's 'Track'
+        if alias:
+            log(f"Garage 61 calls the track {m['track']}; it matches your sessions there by GPS, filed with them.")
+            m = m | {"combo": alias}
     was_known = db.lap_known(con, m["lap_id"])
     src = Path(m["path"])
     moved = _move(src, cfg.processed_dir)
