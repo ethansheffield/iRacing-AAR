@@ -557,6 +557,7 @@ def render(out_path: str | Path, *, title: str, subtitle: str = "", compare: dic
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
     _share_chartjs(out.parent)
+    _share_photo(out.parent)
     return out
 
 
@@ -571,3 +572,16 @@ def _share_chartjs(folder: Path) -> None:
             dest.write_bytes(CHARTJS.read_bytes())
     except OSError:
         pass                                           # charts then need the app; the report itself is written
+
+
+BG_PHOTO = Path(__file__).parent / "assets" / "app-bg.jpg"
+
+
+def _share_photo(folder: Path) -> None:
+    """The background photo beside the reports, for a report opened as a file."""
+    dest = folder / BG_PHOTO.name
+    try:
+        if BG_PHOTO.exists() and (not dest.exists() or dest.stat().st_size != BG_PHOTO.stat().st_size):
+            dest.write_bytes(BG_PHOTO.read_bytes())
+    except OSError:
+        pass                                           # the report just has no photo when opened as a file

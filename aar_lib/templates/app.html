@@ -14,8 +14,15 @@
 :root{--bg:#050608;--panel:#0D1014;--panel2:#12161B;--border:#232A33;--grid:#1A2029;--ink:#E6EBF0;--sub:#9AA6B2;
 --me:#FFD23F;--ref:#5AC8FA;--good:#3DF5A0;--bad:#FF6B4A;--font:"Plex Condensed","IBM Plex Sans Condensed","Arial Narrow","Segoe UI",sans-serif}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.45 var(--font);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+html{background:var(--bg)}
+html,body{margin:0;height:100%;color:var(--ink);font:14px/1.45 var(--font);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
 a{color:var(--ref)}
+/* Background photo. Raise or lower --photo to taste (0.025 = faint). */
+:root{--photo:.025}
+/* Lighten overlay on top of everything: dark boxes and gaps take on the photo, anything brighter than it
+   (text, numbers, chart lines) is left exactly as is. Never takes clicks. */
+body::after{content:"";position:fixed;inset:0;z-index:9999;pointer-events:none;background:url(/assets/app-bg.jpg) center/cover no-repeat;opacity:var(--photo);mix-blend-mode:lighten}
+body:has(.viewer.on)::after{display:none}   /* the open report draws its own */
 button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,.info:focus-visible{outline:2px solid var(--ref);outline-offset:2px}
 .mono{font-variant-numeric:tabular-nums}
 .app{display:flex;flex-direction:column;height:100vh;padding:6px;gap:6px}
